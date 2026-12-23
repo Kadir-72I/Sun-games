@@ -172,6 +172,24 @@ export function attachMonopolyRoomServer(
 
   setInterval(() => {
     const now = Date.now();
+    for (const ws of wss.clients) {
+      const sock = ws as AliveWs;
+      if (sock.lastSeenAt && now - sock.lastSeenAt > 90_000) {
+        try {
+          sock.terminate();
+        } catch {
+          // ignore
+        }
+        continue;
+      }
+      if (sock.readyState === WebSocket.OPEN) {
+        try {
+          sock.ping();
+        } catch {
+          // ignore
+        }
+      }
+    }
     for (const [code, room] of rooms.entries()) {
       const before = room.players.length;
       room.players = room.players.filter(
@@ -255,6 +273,9 @@ export function attachMonopolyRoomServer(
   wss.on('connection', (rawWs) => {
     const ws = rawWs as AliveWs;
     ws.lastSeenAt = Date.now();
+    ws.on('pong', () => {
+      ws.lastSeenAt = Date.now();
+    });
     const id = `mn_${seq++}_${Math.random().toString(36).slice(2, 6)}`;
     wsMeta.set(ws, { id, roomCode: null, isSpectator: false });
     syncPort();

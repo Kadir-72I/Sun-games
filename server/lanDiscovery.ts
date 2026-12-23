@@ -93,6 +93,20 @@ class LanDiscoveryHub {
   }
 
   getLocalHostAddress(): string {
+    const cloudHost =
+      process.env.RENDER_EXTERNAL_HOSTNAME ||
+      process.env.RENDER_EXTERNAL_URL ||
+      process.env.RAILWAY_PUBLIC_DOMAIN ||
+      (process.env.FLY_APP_NAME ? `${process.env.FLY_APP_NAME}.fly.dev` : '') ||
+      process.env.PUBLIC_HOST ||
+      '';
+    if (cloudHost.trim()) {
+      return cloudHost
+        .trim()
+        .replace(/^https?:\/\//i, '')
+        .replace(/^wss?:\/\//i, '')
+        .replace(/\/.*$/, '');
+    }
     return `${getPrimaryLanIp()}:${this.httpPort}`;
   }
 

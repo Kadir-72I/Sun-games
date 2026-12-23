@@ -268,14 +268,22 @@ export function attachAmongSunRoomServer(
     }
   };
 
-  // Sweep stale sockets & expired reconnect slots every 15s
+  // Sweep stale sockets, keep proxy WebSockets alive via ping, & expire reconnect slots every 15s
   setInterval(() => {
     const now = Date.now();
     for (const ws of wss.clients) {
       const sock = ws as AliveWebSocket;
-      if (sock.lastSeenAt && now - sock.lastSeenAt > 45_000) {
+      if (sock.lastSeenAt && now - sock.lastSeenAt > 75_000) {
         try {
           sock.terminate();
+        } catch {
+          // ignore
+        }
+        continue;
+      }
+      if (sock.readyState === WebSocket.OPEN) {
+        try {
+          sock.ping();
         } catch {
           // ignore
         }
@@ -405,6 +413,9 @@ export function attachAmongSunRoomServer(
   wss.on('connection', (rawWs) => {
     const ws = rawWs as AliveWebSocket;
     ws.lastSeenAt = Date.now();
+    ws.on('pong', () => {
+      ws.lastSeenAt = Date.now();
+    });
     const id = `am_${nextPid++}_${Math.random().toString(36).slice(2, 6)}`;
     wsMeta.set(ws, { id, roomCode: null, isSpectator: false });
     syncPort();

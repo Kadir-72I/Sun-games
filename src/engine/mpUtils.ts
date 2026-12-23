@@ -66,8 +66,64 @@ export function normalizeMpHost(raw: string): string {
   return `${cleaned}:5173`;
 }
 
+function stripHostToHostname(raw: string): string {
+  const cleaned = raw
+    .trim()
+    .replace(/^https?:\/\//i, '')
+    .replace(/^wss?:\/\//i, '')
+    .replace(/\/.*$/, '');
+  if (!cleaned) return '';
+  // Handle IPv6 like [::1]:5173
+  if (cleaned.startsWith('[')) {
+    const end = cleaned.indexOf(']');
+    return (end > 0 ? cleaned.slice(1, end) : cleaned).toLowerCase();
+  }
+  return cleaned.split(':')[0].toLowerCase();
+}
+
+export function isPrivateOrLocalHost(raw: string): boolean {
+  const host = stripHostToHostname(raw);
+  if (!host) return true;
+  if (host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '0.0.0.0') {
+    return true;
+  }
+  if (host.endsWith('.local')) return true;
+  if (host.startsWith('192.168.') || host.startsWith('10.') || host.startsWith('169.254.')) {
+    return true;
+  }
+  if (/^172\.(1[6-9]|2\d|3[0-1])\./.test(host)) return true;
+  return false;
+}
+
+export function isPublicWebOrigin(): boolean {
+  if (typeof window === 'undefined') return false;
+  return window.location.protocol === 'https:' || !isPrivateOrLocalHost(window.location.hostname);
+}
+
+function isSameAsCurrentHost(raw: string): boolean {
+  if (typeof window === 'undefined') return false;
+  const cleaned = raw
+    .trim()
+    .replace(/^https?:\/\//i, '')
+    .replace(/^wss?:\/\//i, '')
+    .replace(/\/.*$/, '')
+    .toLowerCase();
+  return Boolean(cleaned) && cleaned === window.location.host.toLowerCase();
+}
+
 export function buildWsUrl(customHost: string, wsPath: string): string {
   const norm = normalizeMpHost(customHost);
+  // On a public HTTPS deployment (Render/Fly/Railway), never let a container private IP
+  // (like 10.x.x.x:10000) break WebSocket connections with Mixed Content or unreachable LAN IPs.
+  if (
+    typeof window !== 'undefined' &&
+    isPublicWebOrigin() &&
+    norm &&
+    (isPrivateOrLocalHost(norm) || isSameAsCurrentHost(norm))
+  ) {
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    return `${proto}//${window.location.host}${wsPath}`;
+  }
   if (norm.startsWith('wss://')) {
     return `${norm}${wsPath}`;
   }
@@ -90,10 +146,16 @@ export function buildInviteUrl(params: {
 }): string {
   const baseOrigin =
     typeof window !== 'undefined' ? window.location.origin : 'http://localhost:5173';
+  const publicOrigin = isPublicWebOrigin();
+  // On a public cloud deployment, ignore internal container IPs or redundant same-host params
+  const effectiveHost =
+    params.host && publicOrigin && (isPrivateOrLocalHost(params.host) || isSameAsCurrentHost(params.host))
+      ? undefined
+      : params.host;
   let origin = baseOrigin;
-  if (params.host) {
-    const clean = params.host.replace(/^wss?:\/\//i, '').replace(/^https?:\/\//i, '');
-    if (params.host.startsWith('wss://') || params.host.startsWith('https://')) {
+  if (effectiveHost) {
+    const clean = effectiveHost.replace(/^wss?:\/\//i, '').replace(/^https?:\/\//i, '');
+    if (effectiveHost.startsWith('wss://') || effectiveHost.startsWith('https://')) {
       origin = `https://${clean}`;
     } else if (
       typeof window !== 'undefined' &&
@@ -106,7 +168,7 @@ export function buildInviteUrl(params: {
   const url = new URL(origin);
   url.searchParams.set('game', params.gameId);
   url.searchParams.set('room', params.code.trim().toUpperCase());
-  if (params.host) url.searchParams.set('host', params.host.replace(/^https?:\/\//i, ''));
+  if (effectiveHost) url.searchParams.set('host', effectiveHost.replace(/^https?:\/\//i, ''));
   if (params.spectator) url.searchParams.set('spectator', '1');
   return url.toString();
 }
@@ -119,7 +181,11 @@ export function readUrlInvite(): PendingMpInvite | null {
     const room = sp.get('room')?.trim().toUpperCase();
     if (!rawGame || !room) return null;
     const gameId = MP_KEY_TO_GAME_ID[rawGame as MpGameKey] ?? rawGame;
-    const host = sp.get('host')?.trim() || undefined;
+    const rawHost = sp.get('host')?.trim() || undefined;
+    const host =
+      rawHost && isPublicWebOrigin() && (isPrivateOrLocalHost(rawHost) || isSameAsCurrentHost(rawHost))
+        ? undefined
+        : rawHost;
     const spectator = sp.get('spectator') === '1' || sp.get('spectator') === 'true';
     // Clean URL params so refreshing doesn't loop
     const cleanUrl = `${window.location.pathname}${window.location.hash}`;
@@ -161,7 +227,11 @@ export function buildPartyInviteUrl(code: string, host?: string): string {
     typeof window !== 'undefined' ? window.location.origin : 'http://localhost:5173';
   const url = new URL(origin);
   url.searchParams.set('party', code.trim().toUpperCase());
-  if (host) url.searchParams.set('host', host.replace(/^https?:\/\//i, ''));
+  const effectiveHost =
+    host && isPublicWebOrigin() && (isPrivateOrLocalHost(host) || isSameAsCurrentHost(host))
+      ? undefined
+      : host;
+  if (effectiveHost) url.searchParams.set('host', effectiveHost.replace(/^https?:\/\//i, ''));
   return url.toString();
 }
 
@@ -171,7 +241,11 @@ export function readUrlPartyInvite(): PendingPartyInvite | null {
     const sp = new URLSearchParams(window.location.search);
     const code = sp.get('party')?.trim().toUpperCase();
     if (!code) return null;
-    const host = sp.get('host')?.trim() || undefined;
+    const rawHost = sp.get('host')?.trim() || undefined;
+    const host =
+      rawHost && isPublicWebOrigin() && (isPrivateOrLocalHost(rawHost) || isSameAsCurrentHost(rawHost))
+        ? undefined
+        : rawHost;
     sp.delete('party');
     const rest = sp.toString();
     window.history.replaceState({}, '', `${window.location.pathname}${rest ? `?${rest}` : ''}${window.location.hash}`);

@@ -266,6 +266,14 @@ export function attachBrawlRoomServer(httpServer: HttpServer | null | undefined)
         } catch {
           // ignore
         }
+        continue;
+      }
+      if (s.readyState === WebSocket.OPEN) {
+        try {
+          s.ping();
+        } catch {
+          // ignore
+        }
       }
     }
   }, 15_000);
@@ -285,6 +293,9 @@ export function attachBrawlRoomServer(httpServer: HttpServer | null | undefined)
   wss.on('connection', (rawWs: WebSocket) => {
     const ws = rawWs as AliveWs;
     ws.lastSeenAt = Date.now();
+    ws.on('pong', () => {
+      ws.lastSeenAt = Date.now();
+    });
     const playerId = `br${nextId++}`;
     wsMeta.set(ws, { playerId, roomCode: null, isSpectator: false });
 
