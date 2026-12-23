@@ -1,0 +1,466 @@
+import { buildWsUrl, normalizeMpHost } from '../../../engine/mpUtils';
+import type {
+  AiAggression,
+  BattleReport,
+  DifficultyLevel,
+  ImperiumGameState,
+  ScenarioId,
+  TurnVisualEvent,
+} from '../types';
+import type {
+  ImperiumChatMessage,
+  ImperiumClientAction,
+  ImperiumRoomInfo,
+  PublicRoomListing,
+} from './protocol';
+
+export interface ImperiumMpCallbacks {
+  onOpen?: () => void;
+  onClose?: () => void;
+  onError?: (msg: string) => void;
+  onWelcome?: (playerId: string) => void;
+  onRoomsList?: (rooms: PublicRoomListing[], localHost: string) => void;
+  onRoomState?: (room: ImperiumRoomInfo) => void;
+  onMatchStart?: (room: ImperiumRoomInfo, state: ImperiumGameState) => void;
+  onSyncState?: (payload: {
+    room: ImperiumRoomInfo;
+    state: ImperiumGameState;
+    visualEvents: TurnVisualEvent[];
+    battles: BattleReport[];
+    turnResolved: boolean;
+    toastForNation?: { nationId: string; text: string; tone: 'ok' | 'err' | 'war' } | null;
+  }) => void;
+  onPlayerAction?: (fromId: string, nationId: string, action: ImperiumClientAction) => void;
+  onAllReady?: () => void;
+  onPlayerReconnected?: (playerId: string, nationId: string, name: string) => void;
+  onPlayerDisconnected?: (playerId: string, nationId: string, name: string) => void;
+  onPromotedHost?: (newHostId: string) => void;
+  onSpectatorJoined?: (room: ImperiumRoomInfo) => void;
+  onKicked?: (msg: string) => void;
+  onChat?: (msg: ImperiumChatMessage) => void;
+  onPing?: (rttMs: number) => void;
+}
+
+export function normalizeServerHost(raw: string): string {
+  return normalizeMpHost(raw);
+}
+
+export class ImperiumMpClient {
+  private ws: WebSocket | null = null;
+  private cb: ImperiumMpCallbacks = {};
+  private pingTimer: number | null = null;
+  private reconnectTimer: number | null = null;
+  private intentionallyClosed = false;
+  private retryAttempt = 0;
+  private everConnected = false;
+  private customHost = '';
+  private pendingJoin: {
+    code: string;
+    name: string;
+    nationId: string;
+    password?: string;
+    spectator?: boolean;
+  } | null = null;
+  public playerId = '';
+
+  getActiveHost(): string {
+    if (this.customHost) return this.customHost;
+    return typeof window !== 'undefined' ? window.location.host : 'localhost:5173';
+  }
+
+  isUsingCustomHost(): boolean {
+    return Boolean(this.customHost);
+  }
+
+  setServerHost(hostInput: string): void {
+    const normalized = normalizeServerHost(hostInput);
+    if (normalized === this.customHost && this.isConnectedOrConnecting()) return;
+    this.customHost = normalized;
+    this.intentionallyClosed = false;
+    this.retryAttempt = 0;
+    this.cleanupSocket();
+    this.openSocket();
+  }
+
+  connect(callbacks: ImperiumMpCallbacks): void {
+    this.cb = callbacks;
+    if (this.isConnectedOrConnecting()) {
+      this.requestRoomsList();
+      return;
+    }
+    this.intentionallyClosed = false;
+    this.retryAttempt = 0;
+    this.openSocket();
+  }
+
+  reconnectNow(): void {
+    this.intentionallyClosed = false;
+    this.retryAttempt = 0;
+    this.cleanupSocket();
+    this.openSocket();
+  }
+
+  /** Connects directly to another PC's Sun Games server on LAN/Wi-Fi/Tunnel and joins the room automatically! */
+  joinRoomAtHost(
+    host: string,
+    code: string,
+    name: string,
+    nationId = '',
+    password = '',
+    spectator = false,
+  ): void {
+    const normalized = normalizeServerHost(host);
+    const localHost = typeof window !== 'undefined' ? window.location.host : '';
+    const isSameAsCurrent =
+      (normalized && normalized === this.getActiveHost()) ||
+      (!normalized && !this.customHost) ||
+      (normalized === localHost && !this.customHost);
+
+    if (isSameAsCurrent && this.isConnected()) {
+      this.joinRoom(code, name, nationId, password, spectator);
+      return;
+    }
+
+    this.pendingJoin = { code: code.trim().toUpperCase(), name, nationId, password, spectator };
+    this.customHost = normalized === localHost ? '' : normalized;
+    this.intentionallyClosed = false;
+    this.retryAttempt = 0;
+    this.cleanupSocket();
+    this.openSocket();
+  }
+
+  private openSocket(): void {
+    this.cleanupSocket();
+
+    if (typeof window === 'undefined') return;
+    const host = this.getActiveHost();
+    if (!host || (window.location.protocol === 'file:' && !this.customHost)) {
+      this.cb.onError?.(
+        'Oyun doğrudan dosyadan açılmış — Çok Oyunculu için lütfen Sun-Games-Oyna.bat ile başlat!',
+      );
+      return;
+    }
+
+    const url = buildWsUrl(this.customHost, '/ws/imperium');
+
+    let ws: WebSocket;
+    try {
+      ws = new WebSocket(url);
+    } catch {
+      this.scheduleReconnect('WebSocket bağlantısı başlatılamadı — yeniden deneniyor...');
+      return;
+    }
+    this.ws = ws;
+
+    ws.onopen = () => {
+      if (this.ws !== ws) return;
+      this.retryAttempt = 0;
+      this.everConnected = true;
+      this.cb.onOpen?.();
+      this.send({ type: 'ping', t: performance.now() });
+      this.pingTimer = window.setInterval(() => {
+        this.send({ type: 'ping', t: performance.now() });
+      }, 3000);
+    };
+
+    ws.onerror = () => {
+      if (this.ws !== ws) return;
+      if (this.retryAttempt >= 1 || this.everConnected || this.customHost) {
+        this.cb.onError?.(
+          this.customHost
+            ? `${this.customHost} sunucusuna bağlanılamadı — IP adresini ve Windows Güvenlik Duvarını kontrol et!`
+            : 'Sunucu bağlantısı kesildi — otomatik yeniden bağlanılıyor...',
+        );
+      }
+    };
+
+    ws.onclose = () => {
+      if (this.ws !== ws) return;
+      this.stopPing();
+      this.ws = null;
+      this.cb.onClose?.();
+      if (!this.intentionallyClosed) {
+        this.scheduleReconnect(
+          this.retryAttempt >= 2
+            ? this.customHost
+              ? `${this.customHost} adresine ulaşılamıyor — tekrar deneniyor...`
+              : 'Sunucuya bağlanılamadı — Sun-Games sunucusunun açık olduğundan emin ol, tekrar deneniyor...'
+            : undefined,
+        );
+      }
+    };
+
+    ws.onmessage = (ev) => {
+      if (this.ws !== ws) return;
+      let data: Record<string, unknown>;
+      try {
+        data = JSON.parse(String(ev.data)) as Record<string, unknown>;
+      } catch {
+        return;
+      }
+      const type = data.type;
+      if (type === 'pong' && typeof data.t === 'number') {
+        this.cb.onPing?.(Math.max(1, Math.round(performance.now() - data.t)));
+        return;
+      }
+      if (type === 'welcome' && typeof data.playerId === 'string') {
+        this.playerId = data.playerId;
+        this.cb.onWelcome?.(data.playerId);
+        if (Array.isArray(data.rooms)) {
+          this.cb.onRoomsList?.(
+            data.rooms as PublicRoomListing[],
+            String(data.localHost ?? this.getActiveHost()),
+          );
+        }
+        // Complete deferred join after switching to remote LAN/Tunnel host!
+        if (this.pendingJoin) {
+          const pj = this.pendingJoin;
+          this.pendingJoin = null;
+          this.send({
+            type: pj.spectator ? 'join_spectator' : 'join_room',
+            code: pj.code,
+            name: pj.name,
+            nationId: pj.nationId,
+            password: pj.password ?? '',
+          });
+        }
+      } else if (type === 'rooms_list' && Array.isArray(data.rooms)) {
+        this.cb.onRoomsList?.(
+          data.rooms as PublicRoomListing[],
+          String(data.localHost ?? this.getActiveHost()),
+        );
+      } else if (type === 'redirect_host' && typeof data.host === 'string' && typeof data.code === 'string') {
+        const pj = this.pendingJoin;
+        this.joinRoomAtHost(
+          data.host,
+          data.code,
+          pj?.name || (typeof localStorage !== 'undefined' ? localStorage.getItem('imperium_mp_name') || 'Hükümdar' : 'Hükümdar'),
+          pj?.nationId || '',
+          pj?.password || '',
+          Boolean(data.spectator ?? pj?.spectator),
+        );
+      } else if (type === 'spectator_joined' && data.room) {
+        this.pendingJoin = null;
+        this.cb.onSpectatorJoined?.(data.room as ImperiumRoomInfo);
+      } else if (type === 'kicked' || type === 'room_closed') {
+        this.cb.onKicked?.(String(data.message ?? 'Odadan çıkarıldın.'));
+      } else if (type === 'error') {
+        const errText =
+          typeof data.message === 'string'
+            ? data.message
+            : typeof (data.error as { message?: string } | undefined)?.message === 'string'
+              ? (data.error as { message: string }).message
+              : 'Bağlantı hatası.';
+        this.cb.onError?.(errText);
+      } else if (type === 'room_state' && data.room) {
+        this.pendingJoin = null;
+        this.cb.onRoomState?.(data.room as ImperiumRoomInfo);
+      } else if (type === 'match_start' && data.room && data.state) {
+        this.cb.onMatchStart?.(data.room as ImperiumRoomInfo, data.state as ImperiumGameState);
+      } else if (type === 'sync_state' && data.room && data.state) {
+        this.cb.onSyncState?.({
+          room: data.room as ImperiumRoomInfo,
+          state: data.state as ImperiumGameState,
+          visualEvents: (data.visualEvents as TurnVisualEvent[]) ?? [],
+          battles: (data.battles as BattleReport[]) ?? [],
+          turnResolved: Boolean(data.turnResolved),
+          toastForNation:
+            (data.toastForNation as { nationId: string; text: string; tone: 'ok' | 'err' | 'war' } | null) ??
+            null,
+        });
+      } else if (type === 'player_action' && data.action) {
+        this.cb.onPlayerAction?.(
+          String(data.fromId ?? ''),
+          String(data.nationId ?? ''),
+          data.action as ImperiumClientAction,
+        );
+      } else if (type === 'all_ready') {
+        this.cb.onAllReady?.();
+      } else if (type === 'player_reconnected') {
+        this.cb.onPlayerReconnected?.(
+          String(data.playerId ?? ''),
+          String(data.nationId ?? ''),
+          String(data.name ?? ''),
+        );
+      } else if (type === 'player_disconnected') {
+        this.cb.onPlayerDisconnected?.(
+          String(data.playerId ?? ''),
+          String(data.nationId ?? ''),
+          String(data.name ?? ''),
+        );
+      } else if (type === 'promoted_host') {
+        this.cb.onPromotedHost?.(String(data.newHostId ?? ''));
+      } else if (type === 'chat') {
+        this.cb.onChat?.(data as unknown as ImperiumChatMessage);
+      }
+    };
+  }
+
+  private scheduleReconnect(errMsg?: string): void {
+    if (this.intentionallyClosed) return;
+    if (errMsg) this.cb.onError?.(errMsg);
+    if (this.reconnectTimer !== null) {
+      window.clearTimeout(this.reconnectTimer);
+    }
+    const delays = [800, 1500, 2500, 4000];
+    const delay = delays[Math.min(this.retryAttempt, delays.length - 1)];
+    this.retryAttempt++;
+    this.reconnectTimer = window.setTimeout(() => {
+      this.reconnectTimer = null;
+      if (!this.intentionallyClosed && !this.isConnectedOrConnecting()) {
+        this.openSocket();
+      }
+    }, delay);
+  }
+
+  private stopPing(): void {
+    if (this.pingTimer !== null) {
+      window.clearInterval(this.pingTimer);
+      this.pingTimer = null;
+    }
+  }
+
+  private cleanupSocket(): void {
+    this.stopPing();
+    if (this.reconnectTimer !== null) {
+      window.clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    if (this.ws) {
+      const old = this.ws;
+      this.ws = null;
+      old.onopen = null;
+      old.onclose = null;
+      old.onerror = null;
+      old.onmessage = null;
+      try {
+        old.close();
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  setCallbacks(callbacks: ImperiumMpCallbacks): void {
+    this.cb = callbacks;
+  }
+
+  disconnect(): void {
+    this.intentionallyClosed = true;
+    this.pendingJoin = null;
+    this.cleanupSocket();
+  }
+
+  isConnected(): boolean {
+    return this.ws !== null && this.ws.readyState === WebSocket.OPEN;
+  }
+
+  isConnectedOrConnecting(): boolean {
+    return (
+      this.ws !== null &&
+      (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)
+    );
+  }
+
+  private send(payload: unknown): void {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    try {
+      this.ws.send(JSON.stringify(payload));
+    } catch {
+      // ignore
+    }
+  }
+
+  requestRoomsList(): void {
+    this.send({ type: 'list_rooms' });
+  }
+
+  createRoom(opts: {
+    name: string;
+    nationId: string;
+    scenarioId: ScenarioId;
+    difficulty: DifficultyLevel;
+    aiAggression: AiAggression;
+    turnTimerSec: number;
+    password?: string;
+    isLoadedSave?: boolean;
+    savedLabel?: string;
+  }): void {
+    this.send({ type: 'create_room', ...opts });
+  }
+
+  joinRoom(
+    code: string,
+    name: string,
+    nationId = '',
+    password = '',
+    spectator = false,
+  ): void {
+    const upper = code.trim().toUpperCase();
+    this.pendingJoin = { code: upper, name, nationId, password, spectator };
+    this.send({
+      type: spectator ? 'join_spectator' : 'join_room',
+      code: upper,
+      name,
+      nationId,
+      password,
+    });
+  }
+
+  kickPlayer(targetId: string): void {
+    this.send({ type: 'kick_player', targetId });
+  }
+
+  leaveRoom(): void {
+    this.pendingJoin = null;
+    this.send({ type: 'leave_room' });
+    if (this.customHost) {
+      window.setTimeout(() => {
+        if (this.customHost) this.setServerHost('');
+      }, 120);
+    }
+  }
+
+  updateMember(patch: { name?: string; nationId?: string; ready?: boolean }): void {
+    this.send({ type: 'update_member', ...patch });
+  }
+
+  updateSettings(patch: {
+    scenarioId?: ScenarioId;
+    difficulty?: DifficultyLevel;
+    aiAggression?: AiAggression;
+    turnTimerSec?: number;
+    isLoadedSave?: boolean;
+    savedLabel?: string;
+  }): void {
+    this.send({ type: 'update_settings', ...patch });
+  }
+
+  startMatch(state: ImperiumGameState): void {
+    this.send({ type: 'start_match', state });
+  }
+
+  setTurnReady(ready: boolean): void {
+    this.send({ type: 'turn_ready', ready });
+  }
+
+  sendAction(action: ImperiumClientAction): void {
+    this.send({ type: 'player_action', action });
+  }
+
+  syncState(opts: {
+    state: ImperiumGameState;
+    visualEvents?: TurnVisualEvent[];
+    battles?: BattleReport[];
+    turnResolved?: boolean;
+    resetTurnReady?: boolean;
+    targetPlayerId?: string;
+    toastForNation?: { nationId: string; text: string; tone: 'ok' | 'err' | 'war' } | null;
+  }): void {
+    this.send({ type: 'sync_state', ...opts });
+  }
+
+  sendChat(text: string): void {
+    this.send({ type: 'chat', text });
+  }
+}

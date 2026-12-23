@@ -1,0 +1,174 @@
+@import "tailwindcss";
+
+@layer base {
+  :where(button, a, input, select, [role="button"], [tabindex="0"]):focus-visible {
+    outline: 2px solid var(--p-accent-bright);
+    outline-offset: 2px;
+  }
+
+  @media (max-width: 640px) {
+    html {
+      font-size: 16px;
+    }
+  }
+
+  :root,
+  :root[data-portal-theme="doomsday-emerald"] {
+    --font-display: 'Space Grotesk', 'Inter', system-ui, sans-serif;
+    --font-serif-game: 'Cinzel', Georgia, serif;
+    --font-sans: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    --p-bg: #050807;
+    --p-surface: #09100d;
+    --p-surface-2: #0a120e;
+    --p-surface-3: #0e1914;
+    --p-surface-hover: #13231b;
+    --p-input: #050907;
+    --p-footer: #070d0a;
+    --p-border: #172720;
+    --p-border-strong: #1f392d;
+    --p-text: #e9f4ee;
+    --p-text-strong: #f0faf4;
+    --p-text-muted: #89a698;
+    --p-text-subtle: #6d897b;
+    --p-accent: #10b981;
+    --p-accent-bright: #34d399;
+    --p-accent-text: #03120a;
+    --p-accent-soft: rgba(16, 185, 129, 0.14);
+    --p-accent-border: rgba(16, 185, 129, 0.42);
+    --p-accent-glow: rgba(16, 185, 129, 0.35);
+    --p-scrollbar-thumb: #1f3a2e;
+    --p-scrollbar-track: #070d0a;
+    --p-backdrop: rgba(2, 6, 4, 0.82);
+    --scrollbar-thumb: var(--p-scrollbar-thumb);
+    --scrollbar-track: var(--p-scrollbar-track);
+    --doom-bg: var(--p-bg);
+    --doom-surface: var(--p-surface);
+    --doom-emerald: var(--p-accent);
+    color-scheme: dark;
+  }
+
+  :root[data-portal-theme="doomsday-god-emperor"] {
+    --p-bg: #faf7ef;
+    --p-surface: #f4efe2;
+    --p-surface-2: #ffffff;
+    --p-surface-3: #efe7d4;
+    --p-surface-hover: #e7dcc2;
+    --p-input: #fffdf8;
+    --p-footer: #efe9d8;
+    --p-border: #dfd3b4;
+    --p-border-strong: #c9b27a;
+    --p-text: #241c0e;
+    --p-text-strong: #140f06;
+    --p-text-muted: #5d4d2f;
+    --p-text-subtle: #7c6945;
+    --p-accent: #c99414;
+    --p-accent-bright: #b07c08;
+    --p-accent-text: #fffdf6;
+    --p-accent-soft: rgba(201, 148, 20, 0.14);
+    --p-accent-border: rgba(184, 134, 11, 0.48);
+    --p-accent-glow: rgba(212, 160, 23, 0.32);
+    --p-scrollbar-thumb: #cbb47d;
+    --p-scrollbar-track: #f2ecdc;
+    --p-backdrop: rgba(24, 18, 8, 0.58);
+    --scrollbar-thumb: var(--p-scrollbar-thumb);
+    --scrollbar-track: var(--p-scrollbar-track);
+    --doom-bg: var(--p-bg);
+    --doom-surface: var(--p-surface);
+    --doom-emerald: var(--p-accent);
+    color-scheme: light;
+  }
+
+  html,
+  body,
+  #root {
+    min-height: 100%;
+    font-family: var(--font-sans);
+    background-color: var(--p-bg);
+    color: var(--p-text);
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  }
+
+  @supports not (scrollbar-color: auto) {
+    * {
+      scrollbar-width: auto;
+    }
+
+    ::-webkit-scrollbar {
+      width: 8px;
+      height: 8px;
+    }
+
+    ::-webkit-scrollbar-track {
+      background: var(--scrollbar-track);
+    }
+
+    ::-webkit-scrollbar-thumb {
+      background: var(--scrollbar-thumb);
+      border-radius: 4px;
+    }
+
+    ::-webkit-scrollbar-thumb:hover {
+      background: #2f5b47;
+    }
+  }
+
+  dialog:modal {
+    overscroll-behavior: contain;
+  }
+
+  dialog::backdrop {
+    overflow: hidden;
+    overscroll-behavior: contain;
+    background: var(--p-backdrop);
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes doom-mist-drift {
+  0% {
+    transform: translate3d(-4%, 0, 0) scale(1);
+    opacity: 0.34;
+  }
+  50% {
+    transform: translate3d(4%, -2%, 0) scale(1.06);
+    opacity: 0.52;
+  }
+  100% {
+    transform: translate3d(-4%, 0, 0) scale(1);
+    opacity: 0.34;
+  }
+}
+
+.doom-ambient-mist {
+  opacity: 0.32;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .doom-ambient-mist {
+    animation: doom-mist-drift 14s ease-in-out infinite;
+  }
+}
+
+.doom-ambient-mist[data-paused="true"] {
+  animation: none;
+  opacity: 0.16;
+}
+
+@media (forced-colors: active) {
+  .doom-ambient-mist {
+    display: none;
+  }
+}

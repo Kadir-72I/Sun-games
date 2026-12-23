@@ -1,0 +1,39 @@
+{
+  "name": "sun-games",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "build:server": "node -e \"import('esbuild').then(e=>e.build({entryPoints:['server/standalone.ts'],bundle:true,platform:'node',format:'cjs',packages:'external',outfile:'dist-server/server.cjs'}))\"",
+    "build:prod": "npm run build && npm run build:server",
+    "start": "node dist-server/server.cjs",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.49.4",
+    "lucide-react": "^0.511.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "three": "^0.187.0",
+    "topojson-client": "^3.1.0",
+    "world-atlas": "^2.0.2",
+    "ws": "^8.23.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.7",
+    "@types/react": "^19.1.4",
+    "@types/react-dom": "^19.1.5",
+    "@types/three": "^0.187.0",
+    "@types/topojson-client": "^3.1.5",
+    "@types/ws": "^8.18.2",
+    "@vitejs/plugin-react": "^4.5.0",
+    "country-state-city": "^3.2.1",
+    "tailwindcss": "^4.1.7",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5"
+  }
+}

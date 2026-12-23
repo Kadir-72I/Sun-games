@@ -1,0 +1,10 @@
+node_modules
+dist
+dist-server
+SunGames
+SunGames.zip
+release
+_backups
+.env.local
+.env.*.local
+data/sun-mp-leaderboard.json

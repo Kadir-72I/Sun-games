@@ -1,0 +1,230 @@
+/* SUN MONOPOLY — Royal Art Deco & Luxury Casino UI Layer */
+
+.mono-serif {
+  font-family: var(--font-serif-game, 'Cinzel', Georgia, serif);
+}
+
+.mono-glass {
+  background: linear-gradient(
+    155deg,
+    rgba(9, 28, 20, 0.86) 0%,
+    rgba(5, 16, 12, 0.90) 65%,
+    rgba(3, 10, 8, 0.94) 100%
+  );
+  border: 1px solid rgba(212, 168, 72, 0.34);
+  box-shadow:
+    inset 0 1px 0 rgba(254, 240, 178, 0.22),
+    0 14px 36px rgba(0, 0, 0, 0.62);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+.mono-glass-soft {
+  background: linear-gradient(
+    160deg,
+    rgba(8, 24, 17, 0.72) 0%,
+    rgba(4, 14, 10, 0.82) 100%
+  );
+  border: 1px solid rgba(212, 168, 72, 0.24);
+  box-shadow:
+    inset 0 1px 0 rgba(254, 240, 178, 0.14),
+    0 8px 24px rgba(0, 0, 0, 0.48);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.mono-mahogany {
+  background: linear-gradient(
+    165deg,
+    #251009 0%,
+    #140905 55%,
+    #0b0503 100%
+  );
+  border: 1.5px solid rgba(226, 180, 74, 0.55);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 238, 174, 0.35),
+    inset 0 0 28px rgba(0, 0, 0, 0.55),
+    0 24px 64px rgba(0, 0, 0, 0.82);
+}
+
+.mono-parchment {
+  background:
+    radial-gradient(circle at 20% 15%, rgba(255, 255, 255, 0.72), transparent 55%),
+    linear-gradient(175deg, #fbf6e8 0%, #f3e8ce 58%, #e8d8b5 100%);
+  color: #1f170d;
+  border: 2px solid #b58932;
+  box-shadow:
+    inset 0 0 0 4px rgba(181, 137, 50, 0.22),
+    inset 0 0 24px rgba(139, 98, 28, 0.16),
+    0 28px 70px rgba(0, 0, 0, 0.82);
+}
+
+.mono-gold-btn {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(180deg, #fce28b 0%, #e5ad31 52%, #b97d14 100%);
+  color: #160e02;
+  border: 1px solid rgba(255, 246, 200, 0.78);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.65),
+    0 8px 24px rgba(229, 173, 49, 0.38),
+    0 2px 6px rgba(0, 0, 0, 0.65);
+  transition: transform 0.14s ease, filter 0.16s ease, box-shadow 0.16s ease;
+}
+
+.mono-gold-btn::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    112deg,
+    transparent 20%,
+    rgba(255, 255, 255, 0.45) 48%,
+    transparent 76%
+  );
+  transform: translateX(-135%);
+  animation: mono-sheen 3.4s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.mono-gold-btn:hover:not(:disabled) {
+  filter: brightness(1.07);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.8),
+    0 12px 30px rgba(234, 179, 8, 0.55),
+    0 3px 10px rgba(0, 0, 0, 0.7);
+}
+
+.mono-gold-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.mono-emerald-btn {
+  background: linear-gradient(180deg, #34d399 0%, #10b981 55%, #047857 100%);
+  color: #03150e;
+  border: 1px solid rgba(167, 243, 208, 0.65);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.42),
+    0 8px 22px rgba(16, 185, 129, 0.35);
+  transition: transform 0.14s ease, filter 0.16s ease;
+}
+
+.mono-emerald-btn:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.mono-emerald-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.mono-turn-card {
+  border-color: rgba(250, 204, 21, 0.85) !important;
+  box-shadow:
+    0 0 0 1px rgba(250, 204, 21, 0.32),
+    0 0 22px rgba(234, 179, 8, 0.28),
+    0 12px 28px rgba(0, 0, 0, 0.62) !important;
+}
+
+.mono-portrait-drop {
+  filter: drop-shadow(0 5px 8px rgba(0, 0, 0, 0.58));
+}
+
+@keyframes mono-sheen {
+  0%, 62% {
+    transform: translateX(-135%);
+  }
+  100% {
+    transform: translateX(135%);
+  }
+}
+
+@keyframes mono-cash-float {
+  0% {
+    opacity: 0;
+    transform: translateY(6px) scale(0.85);
+  }
+  18% {
+    opacity: 1;
+    transform: translateY(-2px) scale(1.06);
+  }
+  78% {
+    opacity: 1;
+    transform: translateY(-18px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-28px) scale(0.94);
+  }
+}
+
+.mono-cash-delta {
+  animation: mono-cash-float 2.1s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes mono-card-flip {
+  0% {
+    opacity: 0;
+    transform: perspective(1000px) rotateY(-82deg) scale(0.84) translateY(18px);
+  }
+  65% {
+    opacity: 1;
+    transform: perspective(1000px) rotateY(8deg) scale(1.03) translateY(-4px);
+  }
+  100% {
+    opacity: 1;
+    transform: perspective(1000px) rotateY(0deg) scale(1) translateY(0);
+  }
+}
+
+.mono-card-flip-in {
+  animation: mono-card-flip 0.56s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes mono-modal-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.92) translateY(12px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.mono-modal-in {
+  animation: mono-modal-pop 0.24s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes mono-wax-stamp {
+  0% {
+    opacity: 0;
+    transform: rotate(-18deg) scale(1.7);
+  }
+  70% {
+    opacity: 1;
+    transform: rotate(-12deg) scale(0.94);
+  }
+  100% {
+    opacity: 1;
+    transform: rotate(-12deg) scale(1);
+  }
+}
+
+.mono-wax-seal {
+  animation: mono-wax-stamp 0.36s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes mono-drawer-in {
+  0% {
+    opacity: 0;
+    transform: translateX(28px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.mono-drawer-in {
+  animation: mono-drawer-in 0.24s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}

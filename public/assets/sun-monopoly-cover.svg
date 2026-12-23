@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" width="1280" height="720">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="42%" r="68%">
+      <stop offset="0%" stop-color="#144432"/>
+      <stop offset="55%" stop-color="#081c14"/>
+      <stop offset="100%" stop-color="#030906"/>
+    </radialGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#fef08a"/>
+      <stop offset="50%" stop-color="#eab308"/>
+      <stop offset="100%" stop-color="#a16207"/>
+    </linearGradient>
+    <linearGradient id="board" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f8f5ec"/>
+      <stop offset="100%" stop-color="#e5dcc2"/>
+    </linearGradient>
+  </defs>
+  <rect width="1280" height="720" fill="url(#bg)"/>
+  <circle cx="640" cy="360" r="290" fill="#10b981" opacity="0.12"/>
+  <circle cx="300" cy="180" r="140" fill="#eab308" opacity="0.1"/>
+  <circle cx="980" cy="540" r="180" fill="#10b981" opacity="0.12"/>
+  <!-- Stylized 2.5D Monopoly Board -->
+  <g transform="translate(640,420) scale(1,0.58) rotate(45)">
+    <rect x="-270" y="-270" width="540" height="540" rx="22" fill="url(#board)" stroke="url(#gold)" stroke-width="16"/>
+    <rect x="-195" y="-195" width="390" height="390" rx="10" fill="#0f2f22" stroke="#d4a017" stroke-width="4"/>
+    <rect x="-185" y="-262" width="60" height="54" fill="#ef4444"/>
+    <rect x="-115" y="-262" width="60" height="54" fill="#ef4444"/>
+    <rect x="10" y="-262" width="60" height="54" fill="#eab308"/>
+    <rect x="80" y="-262" width="60" height="54" fill="#eab308"/>
+    <rect x="208" y="-140" width="54" height="60" fill="#16a34a"/>
+    <rect x="208" y="-65" width="54" height="60" fill="#16a34a"/>
+    <rect x="208" y="45" width="54" height="60" fill="#1d4ed8"/>
+    <rect x="208" y="120" width="54" height="60" fill="#1d4ed8"/>
+  </g>
+  <!-- Rolling Gold Dice -->
+  <g transform="translate(545,255) rotate(-18)">
+    <rect x="-46" y="-46" width="92" height="92" rx="18" fill="url(#gold)" stroke="#713f12" stroke-width="4"/>
+    <circle cx="-22" cy="-22" r="8" fill="#1c1917"/>
+    <circle cx="22" cy="-22" r="8" fill="#1c1917"/>
+    <circle cx="0" cy="0" r="8" fill="#1c1917"/>
+    <circle cx="-22" cy="22" r="8" fill="#1c1917"/>
+    <circle cx="22" cy="22" r="8" fill="#1c1917"/>
+  </g>
+  <g transform="translate(725,225) rotate(22)">
+    <rect x="-42" y="-42" width="84" height="84" rx="16" fill="url(#gold)" stroke="#713f12" stroke-width="4"/>
+    <circle cx="-19" cy="-19" r="7.5" fill="#1c1917"/>
+    <circle cx="19" cy="19" r="7.5" fill="#1c1917"/>
+    <circle cx="19" cy="-19" r="7.5" fill="#1c1917"/>
+    <circle cx="-19" cy="19" r="7.5" fill="#1c1917"/>
+  </g>
+  <!-- Golden Crown Token -->
+  <g transform="translate(640,350)">
+    <path d="M-48,28 L-58,-22 L-22,2 L0,-40 L22,2 L58,-22 L48,28 Z" fill="url(#gold)" stroke="#451a03" stroke-width="4" stroke-linejoin="round"/>
+    <rect x="-50" y="28" width="100" height="16" rx="6" fill="url(#gold)" stroke="#451a03" stroke-width="3"/>
+  </g>
+</svg>

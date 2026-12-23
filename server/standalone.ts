@@ -1,0 +1,358 @@
+import http from 'http';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { spawn } from 'child_process';
+import { attachSolarisRoomServer } from './mpPlugin';
+import { attachImperiumRoomServer } from './imperiumMp';
+import { attachBrawlRoomServer } from './brawlMp';
+import { attachBuckshotRoomServer } from './buckshotMp';
+import { attachAmongSunRoomServer } from './amongSunMp';
+import { attachMonopolyRoomServer } from './monopolyMp';
+import { attachPartyRoomServer } from './partyMp';
+import { handleMpApiRequest } from './mpApiRouter';
+import { lanDiscovery } from './lanDiscovery';
+
+const MIME: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
+  '.glb': 'model/gltf-binary',
+  '.gltf': 'model/gltf+json',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+  '.ogg': 'audio/ogg',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
+  '.wasm': 'application/wasm',
+};
+
+// Closed-source SUNPAK01 binary archive reader (serves entire game from a single packed .pak file!)
+const PAK_MAGIC = 'SUNPAK01';
+const PAK_KEY = [0x53, 0x75, 0x6e, 0x47, 0x61, 0x6d, 0x65, 0x73, 0x2d, 0x50, 0x41, 0x4b, 0x32, 0x30, 0x32, 0x36];
+
+interface PakEntry {
+  o: number;
+  s: number;
+  m: string;
+}
+
+class SunPakArchive {
+  private fd: number;
+  private entries = new Map<string, PakEntry>();
+
+  constructor(pakPath: string) {
+    this.fd = fs.openSync(pakPath, 'r');
+    const header = Buffer.alloc(12);
+    fs.readSync(this.fd, header, 0, 12, 0);
+    if (header.subarray(0, 8).toString('ascii') !== PAK_MAGIC) {
+      throw new Error('Gecersiz SUNPAK01 paketi');
+    }
+    const indexLen = header.readUInt32LE(8);
+    const indexBuf = Buffer.alloc(indexLen);
+    fs.readSync(this.fd, indexBuf, 0, indexLen, 12);
+    for (let i = 0; i < indexBuf.length; i++) {
+      indexBuf[i] ^= PAK_KEY[i & 15] ^ ((i * 7) & 0xff);
+    }
+    const parsed = JSON.parse(indexBuf.toString('utf8')) as Record<string, PakEntry>;
+    for (const [key, val] of Object.entries(parsed)) {
+      this.entries.set(key, val);
+    }
+  }
+
+  readAsset(rawUrl: string): { data: Buffer; mime: string; isHtml: boolean } | null {
+    const clean = '/' + rawUrl.replace(/^\/+/, '').replace(/\\/g, '/');
+    const key = clean === '/' ? '/index.html' : clean;
+    const entry = this.entries.get(key) ?? this.entries.get('/index.html');
+    if (!entry) return null;
+    const buf = Buffer.allocUnsafe(entry.s);
+    fs.readSync(this.fd, buf, 0, entry.s, entry.o);
+    for (let i = 0; i < buf.length; i++) {
+      buf[i] ^= PAK_KEY[i & 15] ^ ((i * 13) & 0xff);
+    }
+    const isHtml = entry.m.startsWith('text/html');
+    return { data: buf, mime: entry.m, isHtml };
+  }
+}
+
+// Global safety nets so a random client disconnect or malformed socket NEVER kills the server
+process.on('uncaughtException', (err) => {
+  console.error('[Sun Games Server] Yakalanan hata:', err?.message ?? err);
+});
+process.on('unhandledRejection', (reason) => {
+  console.error('[Sun Games Server] Yakalanan promise hatası:', reason);
+});
+
+const execDir = process.execPath ? path.dirname(path.resolve(process.execPath)) : process.cwd();
+const argScript = process.argv[1];
+const scriptDir =
+  argScript && !argScript.includes('~BUN') && !argScript.startsWith('/$bunfs')
+    ? path.dirname(path.resolve(argScript))
+    : execDir;
+
+// Prefer closed-source binary game.pak if present; otherwise fall back to loose dist/ directory
+const pakCandidates = [
+  process.env.SUN_PAK_FILE ? path.resolve(process.env.SUN_PAK_FILE) : '',
+  path.join(scriptDir, 'game.pak'),
+  path.join(scriptDir, 'data', 'game.pak'),
+].filter(Boolean);
+
+let pakArchive: SunPakArchive | null = null;
+for (const candidate of pakCandidates) {
+  if (fs.existsSync(candidate)) {
+    try {
+      pakArchive = new SunPakArchive(candidate);
+      break;
+    } catch (err) {
+      console.error('[Sun Games] Paket yukleme hatasi:', (err as Error)?.message);
+    }
+  }
+}
+
+const distCandidates = [
+  process.env.SUN_DIST_DIR ? path.resolve(process.env.SUN_DIST_DIR) : '',
+  path.resolve(process.cwd(), 'dist'),
+  path.resolve(scriptDir, '..', 'dist'),
+  path.resolve(scriptDir, 'dist'),
+].filter(Boolean);
+const distDir =
+  distCandidates.find((d) => fs.existsSync(path.join(d, 'index.html'))) ??
+  distCandidates[0];
+const BASE_PORT = Number(process.env.PORT || 5173);
+const MAX_PORT = BASE_PORT + 17; // Fallback range: 5173..5190
+const AUTO_OPEN = process.env.SUN_AUTO_OPEN === '1';
+
+let activePort = BASE_PORT;
+
+function getLanIpv4Addresses(): string[] {
+  const ips: string[] = [];
+  try {
+    const nets = os.networkInterfaces();
+    for (const iface of Object.values(nets)) {
+      if (!iface) continue;
+      for (const info of iface) {
+        if (info.family === 'IPv4' && !info.internal && info.address) {
+          ips.push(info.address);
+        }
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return ips;
+}
+
+function openDefaultBrowser(url: string): void {
+  try {
+    if (process.platform === 'win32') {
+      const child = spawn('cmd.exe', ['/c', 'start', '', url], {
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: true,
+      });
+      child.unref();
+    } else if (process.platform === 'darwin') {
+      const child = spawn('open', [url], { detached: true, stdio: 'ignore' });
+      child.unref();
+    } else {
+      const child = spawn('xdg-open', [url], { detached: true, stdio: 'ignore' });
+      child.unref();
+    }
+  } catch {
+    // Browser launch is best-effort
+  }
+}
+
+function probeExistingSunGames(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const req = http.get(
+      { host: '127.0.0.1', port, path: '/health', timeout: 750 },
+      (res) => {
+        let body = '';
+        res.on('data', (chunk) => {
+          body += chunk;
+        });
+        res.on('end', () => {
+          try {
+            const data = JSON.parse(body) as { ok?: boolean; among?: boolean };
+            resolve(Boolean(data?.ok && data?.among));
+          } catch {
+            resolve(false);
+          }
+        });
+      },
+    );
+    req.on('error', () => resolve(false));
+    req.on('timeout', () => {
+      req.destroy();
+      resolve(false);
+    });
+  });
+}
+
+const server = http.createServer((req, res) => {
+  try {
+    const rawUrl = (req.url || '/').split('?')[0];
+
+    // Health check endpoint for diagnostics / launcher readiness check
+    if (rawUrl === '/health') {
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store',
+      });
+      res.end(
+        JSON.stringify({
+          ok: true,
+          port: activePort,
+          packed: Boolean(pakArchive),
+          solaris: true,
+          imperium: true,
+          brawl: true,
+          buckshot: true,
+          among: true,
+          monopoly: true,
+          party: true,
+          tunnel: true,
+          leaderboard: true,
+        }),
+      );
+      return;
+    }
+
+    // Unified HTTP API router (/api/rooms, /api/ping, /api/tunnel/*, /api/leaderboard, /api/match-result)
+    if (handleMpApiRequest(req, res, activePort)) {
+      return;
+    }
+
+    // Closed-source binary .pak streaming mode (ZERO loose game files on disk!)
+    if (pakArchive) {
+      let decodedUrl = rawUrl;
+      try {
+        decodedUrl = decodeURIComponent(rawUrl);
+      } catch {
+        // keep rawUrl
+      }
+      const asset = pakArchive.readAsset(decodedUrl);
+      if (!asset) {
+        res.writeHead(404);
+        res.end('Not found');
+        return;
+      }
+      res.writeHead(200, {
+        'Content-Type': asset.mime,
+        'Content-Length': asset.data.length,
+        'Cache-Control': asset.isHtml ? 'no-cache' : 'public, max-age=3600',
+      });
+      res.end(asset.data);
+      return;
+    }
+
+    // Fallback loose dist/ mode for development
+    const safePath = path.normalize(rawUrl).replace(/^(\.\.[/\\])+/, '');
+    let filePath = path.join(distDir, safePath === '/' || safePath === '\\' ? 'index.html' : safePath);
+
+    if (!filePath.startsWith(distDir) || !fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+      filePath = path.join(distDir, 'index.html');
+    }
+
+    const ext = path.extname(filePath).toLowerCase();
+    res.writeHead(200, {
+      'Content-Type': MIME[ext] || 'application/octet-stream',
+      'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=3600',
+    });
+    const stream = fs.createReadStream(filePath);
+    stream.on('error', () => {
+      if (!res.headersSent) res.writeHead(500);
+      res.end('Dosya okunamadi');
+    });
+    stream.pipe(res);
+  } catch {
+    if (!res.headersSent) res.writeHead(500);
+    res.end('Sun Games Sunucu Hatasi');
+  }
+});
+
+// Attach all 7 multiplayer WebSocket room servers
+attachSolarisRoomServer(server as unknown as Parameters<typeof attachSolarisRoomServer>[0]);
+attachImperiumRoomServer(server);
+attachBrawlRoomServer(server);
+attachBuckshotRoomServer(server);
+attachAmongSunRoomServer(server);
+attachMonopolyRoomServer(server);
+attachPartyRoomServer(server);
+
+const onListening = () => {
+  lanDiscovery.setHttpPort(activePort);
+  const localUrl = `http://localhost:${activePort}`;
+  const lanIps = getLanIpv4Addresses();
+
+  console.log('');
+  console.log('  ======================================================');
+  console.log('    SUN GAMES HAZIR! Tarayicida aciliyor...');
+  console.log(`    Yerel Adres : ${localUrl}`);
+  for (const ip of lanIps) {
+    console.log(`    LAN / Ag    : http://${ip}:${activePort}`);
+  }
+  console.log('    Oyunu kapatmak icin bu pencereyi kapatabilirsin.');
+  console.log('  ======================================================');
+  console.log('');
+
+  if (AUTO_OPEN) {
+    setTimeout(() => openDefaultBrowser(localUrl), 350);
+  }
+};
+
+let triedIpv4Fallback = false;
+
+function startListening(port: number): void {
+  activePort = port;
+  triedIpv4Fallback = false;
+  try {
+    server.listen({ port: activePort, host: '::', ipv6Only: false }, onListening);
+  } catch {
+    triedIpv4Fallback = true;
+    server.listen(activePort, '0.0.0.0', onListening);
+  }
+}
+
+server.on('error', (err: NodeJS.ErrnoException) => {
+  if (!triedIpv4Fallback && (err.code === 'EAFNOSUPPORT' || err.code === 'EADDRNOTAVAIL')) {
+    triedIpv4Fallback = true;
+    server.listen(activePort, '0.0.0.0', onListening);
+    return;
+  }
+  if (err.code === 'EADDRINUSE') {
+    const busyPort = activePort;
+    probeExistingSunGames(busyPort).then((alreadyRunning) => {
+      if (alreadyRunning) {
+        const url = `http://localhost:${busyPort}`;
+        console.log(`\n  [BILGI] Sun Games zaten ${url} adresinde calisiyor!`);
+        if (AUTO_OPEN) {
+          console.log('  Varsayilan tarayici aciliyor...\n');
+          openDefaultBrowser(url);
+        }
+        process.exit(0);
+      }
+      if (busyPort < MAX_PORT) {
+        console.log(`  [BILGI] Port ${busyPort} mesgul, port ${busyPort + 1} deneniyor...`);
+        startListening(busyPort + 1);
+      } else {
+        console.error(`\n  [HATA] ${BASE_PORT}-${MAX_PORT} arasi tum portlar mesgul!`);
+        process.exit(1);
+      }
+    });
+    return;
+  }
+  console.error('[Sun Games Server] Dinleme hatasi:', err.message);
+});
+
+startListening(BASE_PORT);
