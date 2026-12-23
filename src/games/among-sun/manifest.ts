@@ -23,7 +23,7 @@ export const amongSunManifest: GameManifest = {
   coverImage: '/covers/among-sun.jpg?v=3',
   controlsHint:
     'WASD / Oklar: Hareket • E: Kullan / Görev / Kamera / Radar • R: Ceset Raporla • Q: Öldür • V: Havalandırma (1/2 Geçiş) • F: Sabotaj • X: Şekil Değiştir • C: Vitals • TAB: Harita',
-  featured: true,
+  featured: false,
   readSummaryStats: () => {
     const s = loadAmongSave();
     return {

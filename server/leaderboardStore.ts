@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 
-export type MpLeaderboardGame = 'among' | 'brawl' | 'imperium' | 'solaris' | 'buckshot' | 'monopoly';
+export type MpLeaderboardGame = 'among' | 'brawl' | 'imperium' | 'solaris' | 'buckshot' | 'monopoly' | 'strike';
 
 export interface PerGameStats {
   wins: number;
@@ -81,7 +81,7 @@ export function computeEloDelta(
   return Math.round(kFactor * (outcome - expected));
 }
 
-const VALID_GAMES = new Set<MpLeaderboardGame>(['among', 'brawl', 'imperium', 'solaris', 'buckshot', 'monopoly']);
+const VALID_GAMES = new Set<MpLeaderboardGame>(['among', 'brawl', 'imperium', 'solaris', 'buckshot', 'monopoly', 'strike']);
 
 export class LeaderboardStore {
   private filePath: string;

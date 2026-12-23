@@ -124,7 +124,7 @@ export function handleMpApiRequest(
     const sp = new URLSearchParams(rawQuery);
     const gameParam = (sp.get('game') || 'all') as 'all' | MpLeaderboardGame;
     const limit = Number(sp.get('limit') || 25);
-    const allowedGames = new Set(['all', 'among', 'brawl', 'imperium', 'solaris', 'buckshot', 'monopoly']);
+    const allowedGames = new Set(['all', 'among', 'brawl', 'imperium', 'solaris', 'buckshot', 'monopoly', 'strike']);
     const game = allowedGames.has(gameParam) ? gameParam : 'all';
     const data = leaderboardStore.getLeaderboard(game, limit);
     sendJson(res, 200, { ok: true, game, ...data });

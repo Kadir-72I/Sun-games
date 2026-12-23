@@ -102,6 +102,7 @@ interface RecentMatch {
 }
 
 const GAME_LABELS: Record<MpGameKey, { name: string; color: string }> = {
+  strike: { name: 'SUN STRIKE 2', color: '#f97316' },
   monopoly: { name: 'SUN MONOPOLY', color: '#eab308' },
   among: { name: 'AMONG SUN', color: '#22c55e' },
   brawl: { name: 'Sun Brawl', color: '#34d399' },

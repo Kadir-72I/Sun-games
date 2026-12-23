@@ -1,4 +1,5 @@
 import type { GameManifest } from '../engine/types';
+import { sunStrikeManifest } from './sun-strike/manifest';
 import { amongSunManifest } from './among-sun/manifest';
 import { buckshotManifest } from './buckshot-roulette/manifest';
 import { imperiumManifest } from './imperium-ages/manifest';
@@ -11,6 +12,7 @@ import { sunMonopolyManifest } from './sun-monopoly/manifest';
  * Every new full game added in future prompts registers a single manifest here.
  */
 export const GAME_REGISTRY: GameManifest[] = [
+  sunStrikeManifest,
   sunMonopolyManifest,
   amongSunManifest,
   buckshotManifest,

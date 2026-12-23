@@ -1,7 +1,7 @@
 import dgram from 'dgram';
 import os from 'os';
 
-export type SunGameMpKind = 'solaris' | 'imperium' | 'brawl' | 'buckshot' | 'among' | 'monopoly';
+export type SunGameMpKind = 'solaris' | 'imperium' | 'brawl' | 'buckshot' | 'among' | 'monopoly' | 'strike';
 
 export interface PublicRoomListing {
   game: SunGameMpKind;

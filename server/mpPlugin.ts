@@ -8,6 +8,7 @@ import { attachBrawlRoomServer } from './brawlMp';
 import { attachBuckshotRoomServer } from './buckshotMp';
 import { attachAmongSunRoomServer } from './amongSunMp';
 import { attachMonopolyRoomServer } from './monopolyMp';
+import { attachSunStrikeRoomServer } from './sunStrikeMp';
 import { attachPartyRoomServer } from './partyMp';
 import { handleMpApiRequest } from './mpApiRouter';
 import { lanDiscovery } from './lanDiscovery';
@@ -644,6 +645,7 @@ export function solarisMultiplayerPlugin(): Plugin {
       attachBuckshotRoomServer(server.httpServer);
       attachAmongSunRoomServer(server.httpServer);
       attachMonopolyRoomServer(server.httpServer);
+      attachSunStrikeRoomServer(server.httpServer);
       if (server.httpServer) attachPartyRoomServer(server.httpServer);
     },
     configurePreviewServer(server) {
@@ -654,6 +656,7 @@ export function solarisMultiplayerPlugin(): Plugin {
       attachBuckshotRoomServer(server.httpServer);
       attachAmongSunRoomServer(server.httpServer);
       attachMonopolyRoomServer(server.httpServer);
+      attachSunStrikeRoomServer(server.httpServer);
       if (server.httpServer) attachPartyRoomServer(server.httpServer);
     },
   };

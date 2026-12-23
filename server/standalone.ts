@@ -9,6 +9,7 @@ import { attachBrawlRoomServer } from './brawlMp';
 import { attachBuckshotRoomServer } from './buckshotMp';
 import { attachAmongSunRoomServer } from './amongSunMp';
 import { attachMonopolyRoomServer } from './monopolyMp';
+import { attachSunStrikeRoomServer } from './sunStrikeMp';
 import { attachPartyRoomServer } from './partyMp';
 import { handleMpApiRequest } from './mpApiRouter';
 import { lanDiscovery } from './lanDiscovery';
@@ -220,6 +221,7 @@ const server = http.createServer((req, res) => {
           buckshot: true,
           among: true,
           monopoly: true,
+          strike: true,
           party: true,
           tunnel: true,
           leaderboard: true,
@@ -288,6 +290,7 @@ attachBrawlRoomServer(server);
 attachBuckshotRoomServer(server);
 attachAmongSunRoomServer(server);
 attachMonopolyRoomServer(server);
+attachSunStrikeRoomServer(server);
 attachPartyRoomServer(server);
 
 const onListening = () => {

@@ -1,4 +1,4 @@
-export type MpGameKey = 'brawl' | 'imperium' | 'solaris' | 'buckshot' | 'among' | 'monopoly';
+export type MpGameKey = 'brawl' | 'imperium' | 'solaris' | 'buckshot' | 'among' | 'monopoly' | 'strike';
 
 export const MP_KEY_TO_GAME_ID: Record<MpGameKey, string> = {
   brawl: 'sun-brawl',
@@ -7,6 +7,7 @@ export const MP_KEY_TO_GAME_ID: Record<MpGameKey, string> = {
   buckshot: 'buckshot-roulette',
   among: 'among-sun',
   monopoly: 'sun-monopoly',
+  strike: 'sun-strike-2',
 };
 
 export const GAME_ID_TO_MP_KEY: Record<string, MpGameKey> = {
@@ -16,6 +17,7 @@ export const GAME_ID_TO_MP_KEY: Record<string, MpGameKey> = {
   'buckshot-roulette': 'buckshot',
   'among-sun': 'among',
   'sun-monopoly': 'monopoly',
+  'sun-strike-2': 'strike',
 };
 
 export interface MpChatMessage {
