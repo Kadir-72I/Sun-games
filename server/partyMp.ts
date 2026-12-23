@@ -97,7 +97,11 @@ function broadcastParty(party: PartyRoom, payload: unknown): void {
 export function attachPartyRoomServer(httpServer: {
   on: (event: string, listener: (...args: any[]) => void) => void;
 }): void {
-  const wss = new WebSocketServer({ noServer: true, maxPayload: 32 * 1024 });
+  const wss = new WebSocketServer({
+    noServer: true,
+    perMessageDeflate: false,
+    maxPayload: 32 * 1024,
+  });
   const parties = new Map<string, PartyRoom>();
   const socketInfo = new Map<AliveWebSocket, { memberId: string; party: PartyRoom | null }>();
   const chatLimiter = createRateLimiter(8, 5000);
@@ -107,6 +111,11 @@ export function attachPartyRoomServer(httpServer: {
   httpServer.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) => {
     const pathname = (req.url || '/').split('?')[0];
     if (pathname !== '/ws/party') return;
+    try {
+      (socket as Socket).setNoDelay?.(true);
+    } catch {
+      // ignore
+    }
     wss.handleUpgrade(req, socket as Socket, head, (ws) => {
       wss.emit('connection', ws, req);
     });

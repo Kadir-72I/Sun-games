@@ -217,7 +217,11 @@ export function attachAmongSunRoomServer(
 ): void {
   if (!httpServer) return;
 
-  const wss = new WebSocketServer({ noServer: true });
+  const wss = new WebSocketServer({
+    noServer: true,
+    perMessageDeflate: false,
+    maxPayload: 512 * 1024,
+  });
   const rooms = new Map<string, AmongRoom>();
   const wsMeta = new Map<
     AliveWebSocket,
@@ -779,20 +783,34 @@ export function attachAmongSunRoomServer(
       if (type === 'host_view') {
         if (room.hostId !== meta.id) return;
         const targetId = typeof msg.targetPlayerId === 'string' ? msg.targetPlayerId : '';
-        const payload = { type: 'host_view', view: msg.view };
+        let serialized: string;
+        try {
+          serialized = JSON.stringify({ type: 'host_view', view: msg.view });
+        } catch {
+          return;
+        }
+        const pushRaw = (sock: AliveWebSocket | null) => {
+          if (!sock || sock.readyState !== WebSocket.OPEN) return;
+          if (sock.bufferedAmount > MAX_CLIENT_BUFFER_BYTES) return;
+          try {
+            sock.send(serialized);
+          } catch {
+            // ignore
+          }
+        };
         if (targetId === '__SPECTATORS__') {
           for (const s of room.spectators) {
-            sendJson(s.ws, payload, true);
+            pushRaw(s.ws);
           }
           return;
         }
         if (targetId) {
           const target = room.players.find((p) => p.id === targetId);
-          if (target) sendJson(target.ws, payload, true);
+          if (target) pushRaw(target.ws);
           return;
         }
         for (const p of room.players) {
-          if (p.id !== meta.id) sendJson(p.ws, payload, true);
+          if (p.id !== meta.id) pushRaw(p.ws);
         }
         return;
       }

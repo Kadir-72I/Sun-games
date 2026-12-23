@@ -2,6 +2,7 @@ services:
   - type: web
     name: sun-games
     runtime: node
+    region: frankfurt
     plan: free
     buildCommand: npm install --include=dev && npm run build:prod
     startCommand: npm start

@@ -440,7 +440,7 @@ export const SunBrawlGame: React.FC<GameComponentProps> = () => {
         sim.update(dt);
         if (activeMatch.config.isMultiplayer) {
           netTimer += dt;
-          if (netTimer >= 0.04) {
+          if (netTimer >= 0.033) {
             netTimer = 0;
             mpClientRef.current?.send({ type: 'host_state', snap: sim.serializeSnapshot() }, true);
           }
@@ -450,7 +450,7 @@ export const SunBrawlGame: React.FC<GameComponentProps> = () => {
         if (!activeMatch.isSpectator) {
           netTimer += dt;
           const urgent = fire || autoFire || superFire || autoSuper || gadget || autoGadget || hyperFire || Boolean(pin);
-          if (urgent || netTimer >= 0.04) {
+          if (urgent || netTimer >= 0.033) {
             netTimer = 0;
             mpClientRef.current?.send({ type: 'client_input', input: playerInput }, !urgent);
           }

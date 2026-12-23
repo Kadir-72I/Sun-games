@@ -264,8 +264,9 @@ export class AmongMpClient {
     };
   }
 
-  send(payload: unknown): void {
+  send(payload: unknown, droppable = false): void {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    if (droppable && this.ws.bufferedAmount > 48 * 1024) return;
     try {
       this.ws.send(JSON.stringify(payload));
     } catch {
@@ -339,12 +340,12 @@ export class AmongMpClient {
     this.send({ type: 'match_end' });
   }
 
-  sendClientAction(action: AmongClientAction): void {
-    this.send({ type: 'client_action', action });
+  sendClientAction(action: AmongClientAction, droppable = false): void {
+    this.send({ type: 'client_action', action }, droppable);
   }
 
   sendHostView(view: PublicAmongView, targetPlayerId?: string): void {
-    this.send({ type: 'host_view', view, targetPlayerId });
+    this.send({ type: 'host_view', view, targetPlayerId }, true);
   }
 
   leaveRoom(): void {

@@ -122,7 +122,11 @@ export function attachMonopolyRoomServer(
   } | null,
 ): void {
   if (!httpServer) return;
-  const wss = new WebSocketServer({ noServer: true, maxPayload: 512 * 1024 });
+  const wss = new WebSocketServer({
+    noServer: true,
+    perMessageDeflate: false,
+    maxPayload: 512 * 1024,
+  });
   const rooms = new Map<string, MonopolyRoom>();
   const wsMeta = new Map<AliveWs, { id: string; roomCode: string | null; isSpectator: boolean }>();
   const chatLimiter = createRateLimiter(8, 5000);
@@ -214,6 +218,11 @@ export function attachMonopolyRoomServer(
   httpServer.on('upgrade', (req, socket, head) => {
     const pathname = (req.url || '').split('?')[0];
     if (pathname !== '/ws/monopoly') return;
+    try {
+      (socket as Socket).setNoDelay?.(true);
+    } catch {
+      // ignore
+    }
     wss.handleUpgrade(req, socket as Socket, head, (ws) => wss.emit('connection', ws, req));
   });
 

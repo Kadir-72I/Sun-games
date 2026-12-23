@@ -213,7 +213,7 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
   const [mpHostMigratedName, setMpHostMigratedName] = useState<string | null>(null);
   const [mpBotTakeovers, setMpBotTakeovers] = useState<Record<string, string>>({});
   const actorInterpRef = useRef(
-    new SnapshotInterpolator<PublicAmongView['actors'][number]>(65, 220),
+    new SnapshotInterpolator<PublicAmongView['actors'][number]>(38, 220),
   );
   const partyNotifiedCodeRef = useRef<string | null>(null);
 
@@ -734,7 +734,7 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
           isMpMatchRef.current &&
           mpClientRef.current &&
           mpRoomRef.current &&
-          now - lastBroadcast >= 50
+          now - lastBroadcast >= 33
         ) {
           lastBroadcast = now;
           for (const p of mpRoomRef.current.players) {
@@ -750,9 +750,10 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
         }
       } else if (isMpMatchRef.current && mpClientRef.current && !mpIsSpectator) {
         const last = lastMoveSentRef.current;
-        if (last.vx !== vx || last.vy !== vy || ((vx !== 0 || vy !== 0) && now - last.at >= 50)) {
+        const dirChanged = last.vx !== vx || last.vy !== vy;
+        if (dirChanged || ((vx !== 0 || vy !== 0) && now - last.at >= 120)) {
           lastMoveSentRef.current = { vx, vy, at: now };
-          mpClientRef.current.sendClientAction({ type: 'move', vx, vy });
+          mpClientRef.current.sendClientAction({ type: 'move', vx, vy }, !dirChanged);
         }
       }
 
