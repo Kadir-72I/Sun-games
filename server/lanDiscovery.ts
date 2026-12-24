@@ -27,7 +27,14 @@ const DISCOVERY_PORT = Number(process.env.SUN_LAN_DISCOVERY_PORT || 41234);
 const MULTICAST_ADDR = '239.255.41.23';
 const INSTANCE_ID = `${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
 
+let cachedLanIp = '';
+let cachedLanIpAt = 0;
+
 export function getPrimaryLanIp(): string {
+  const now = Date.now();
+  if (cachedLanIp && now - cachedLanIpAt < 30_000) {
+    return cachedLanIp;
+  }
   try {
     const nets = os.networkInterfaces();
     const candidates: string[] = [];
@@ -43,16 +50,24 @@ export function getPrimaryLanIp(): string {
         lower.includes('vmnet');
       for (const info of list) {
         if (info.family === 'IPv4' && !info.internal && info.address) {
-          if (!isVirtual) return info.address;
+          if (!isVirtual) {
+            cachedLanIp = info.address;
+            cachedLanIpAt = now;
+            return info.address;
+          }
           candidates.push(info.address);
         }
       }
     }
-    if (candidates.length > 0) return candidates[0];
+    if (candidates.length > 0) {
+      cachedLanIp = candidates[0];
+      cachedLanIpAt = now;
+      return candidates[0];
+    }
   } catch {
     // ignore
   }
-  return '127.0.0.1';
+  return cachedLanIp || '127.0.0.1';
 }
 
 function getBroadcastAddresses(): string[] {
