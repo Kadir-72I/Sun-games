@@ -1,11 +1,10 @@
 @echo off
-chcp 65001 >nul
-title SUN GAMES - sunstudio.com.tr Canli Sunucu
+title SUN GAMES - sunstudio.com.tr Canli Sunucu (Dusuk Ping Modu)
 cd /d "%~dp0"
 
 echo.
 echo ==============================================================
-echo   SUN GAMES — sunstudio.com.tr Canli Sunucu Baslatiliyor
+echo   SUN GAMES - sunstudio.com.tr Canli Sunucu (Dusuk Ping Modu)
 echo ==============================================================
 echo.
 
@@ -27,8 +26,7 @@ if errorlevel 1 (
   ) else if exist "C:\Program Files\cloudflared\cloudflared.exe" (
     set "CF_BIN=C:\Program Files\cloudflared\cloudflared.exe"
   ) else (
-    echo [HATA] cloudflared bulunamadi! Kurmak icin PowerShell'de:
-    echo        winget install Cloudflare.cloudflared
+    echo [HATA] cloudflared bulunamadi!
     pause
     exit /b 1
   )
@@ -36,24 +34,25 @@ if errorlevel 1 (
 
 echo [1/2] Sun Games sunucusu port 5173 uzerinde baslatiliyor...
 set PORT=5173
-start "Sun Games Server (Port 5173)" /min cmd /c "set PORT=5173 && node dist-server\server.cjs"
+set UV_THREADPOOL_SIZE=8
+start "Sun Games Server (Port 5173)" /min cmd /c "set PORT=5173 && set UV_THREADPOOL_SIZE=8 && node dist-server\server.cjs"
 timeout /t 2 /nobreak >nul
 
 if exist "%USERPROFILE%\.cloudflared\config.yml" (
-  echo [2/2] Kalici Cloudflare Tuneli ^(sunstudio^) baslatiliyor...
+  echo [2/2] Kalici Cloudflare Tuneli ^(sunstudio - IPv4 QUIC^) baslatiliyor...
   echo.
   echo  ==============================================================
-  echo   CANLI SITEN HAZIR:  https://sunstudio.com.tr
-  echo   Yedek Adres      :  https://www.sunstudio.com.tr
+  echo   ARKADASLARIN ICIN :  https://sunstudio.com.tr
+  echo   SENIN KENDI PC'N  :  http://localhost:5173  ^(1 ms!^)
   echo.
   echo   NOT: Bu pencere acik kaldigi surece siten ve oyun sunucun
-  echo        7/24 calisir ^(TR ici ~15-35 ms^). Kapatmak: Ctrl+C
+  echo        7/24 calisir. Kapatmak icin: Ctrl+C
   echo  ==============================================================
   echo.
-  "%CF_BIN%" tunnel run sunstudio
+  "%CF_BIN%" tunnel --edge-ip-version 4 --protocol quic run sunstudio
 ) else (
   echo [2/2] Gecici Cloudflare HTTPS tuneli aciliyor...
-  "%CF_BIN%" tunnel --url http://127.0.0.1:5173
+  "%CF_BIN%" tunnel --edge-ip-version 4 --protocol quic --url http://127.0.0.1:5173
 )
 
 echo.
