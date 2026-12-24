@@ -15,6 +15,7 @@ import {
 import type { GameManifest } from '../engine/types';
 import { formatPlayTime } from '../engine/math';
 import { coreAudio } from '../engine/audio';
+import { buildApiUrl } from '../engine/mpUtils';
 import { AudioPopover } from './AudioPopover';
 import { BackupModal } from './BackupModal';
 import { DoomsdaySmokeCanvas } from './DoomsdaySmokeCanvas';
@@ -120,7 +121,7 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
     let alive = true;
     const pollRooms = async () => {
       try {
-        const res = await fetch('/api/rooms', { cache: 'no-store' });
+        const res = await fetch(buildApiUrl('/api/rooms'), { cache: 'no-store' });
         if (res.ok && alive) {
           const data = (await res.json()) as { rooms?: unknown[] };
           setOpenRoomCount(Array.isArray(data.rooms) ? data.rooms.length : 0);

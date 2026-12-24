@@ -1,4 +1,4 @@
-import type { MpGameKey } from './mpUtils';
+import { buildApiUrl, type MpGameKey } from './mpUtils';
 import { isSupabaseConfigured } from './supabaseClient';
 import { recordCloudMatchResult, syncCloudProfile } from './supabaseDirectory';
 
@@ -151,7 +151,7 @@ export async function reportMpMatchResult(params: {
   let eloDelta = 0;
 
   try {
-    const res = await fetch('/api/match-result', {
+    const res = await fetch(buildApiUrl('/api/match-result'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({

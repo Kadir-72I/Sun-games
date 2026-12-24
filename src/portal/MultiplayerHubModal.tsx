@@ -34,6 +34,7 @@ import {
   type MpPlayerProfile,
 } from '../engine/mpProfile';
 import {
+  buildApiUrl,
   buildPartyInviteUrl,
   MP_KEY_TO_GAME_ID,
   normalizeMpHost,
@@ -204,7 +205,7 @@ export function MultiplayerHubModal({
         );
         return;
       }
-      const res = await fetch('/api/rooms', { cache: 'no-store' });
+      const res = await fetch(buildApiUrl('/api/rooms'), { cache: 'no-store' });
       if (res.ok) {
         const data = (await res.json()) as {
           localHost?: string;
@@ -224,7 +225,7 @@ export function MultiplayerHubModal({
 
   const fetchTunnel = useCallback(async () => {
     try {
-      const res = await fetch('/api/tunnel/status', { cache: 'no-store' });
+      const res = await fetch(buildApiUrl('/api/tunnel/status'), { cache: 'no-store' });
       if (res.ok) {
         const data = (await res.json()) as TunnelStatus;
         setTunnel(data);
@@ -243,7 +244,7 @@ export function MultiplayerHubModal({
         setLbMatches(data.recentMatches);
         return;
       }
-      const res = await fetch(`/api/leaderboard?game=${g}&limit=25`, { cache: 'no-store' });
+      const res = await fetch(buildApiUrl(`/api/leaderboard?game=${g}&limit=25`), { cache: 'no-store' });
       if (res.ok) {
         const data = (await res.json()) as { players?: LeaderboardRow[]; recentMatches?: RecentMatch[] };
         setLbRows(Array.isArray(data.players) ? data.players : []);
@@ -285,7 +286,7 @@ export function MultiplayerHubModal({
     setTunnelBusy(true);
     setTunnel((t) => ({ ...t, phase: 'starting', error: null, hint: null }));
     try {
-      const res = await fetch(`/api/tunnel/start?provider=${tunnelPref}`, { method: 'POST' });
+      const res = await fetch(buildApiUrl(`/api/tunnel/start?provider=${tunnelPref}`), { method: 'POST' });
       const data = (await res.json()) as TunnelStatus;
       setTunnel(data);
       setPublicUrl(data.phase === 'running' ? data.publicUrl : null);
@@ -299,7 +300,7 @@ export function MultiplayerHubModal({
   const stopTunnel = async () => {
     setTunnelBusy(true);
     try {
-      const res = await fetch('/api/tunnel/stop', { method: 'POST' });
+      const res = await fetch(buildApiUrl('/api/tunnel/stop'), { method: 'POST' });
       const data = (await res.json()) as TunnelStatus;
       setTunnel(data);
       setPublicUrl(null);

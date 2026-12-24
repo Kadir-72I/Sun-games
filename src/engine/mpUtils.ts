@@ -113,9 +113,28 @@ function isSameAsCurrentHost(raw: string): boolean {
   return Boolean(cleaned) && cleaned === window.location.host.toLowerCase();
 }
 
+function getConfiguredBackendHost(): string {
+  try {
+    const raw = (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_WS_HOST;
+    return typeof raw === 'string' ? normalizeMpHost(raw) : '';
+  } catch {
+    return '';
+  }
+}
+
+export function buildApiUrl(apiPath: string): string {
+  const configured = getConfiguredBackendHost();
+  if (!configured) return apiPath;
+  const clean = configured.replace(/^wss?:\/\//i, '').replace(/^https?:\/\//i, '');
+  const isLocal = isPrivateOrLocalHost(clean);
+  const proto = configured.startsWith('wss://') || !isLocal ? 'https:' : 'http:';
+  return `${proto}//${clean}${apiPath}`;
+}
+
 export function buildWsUrl(customHost: string, wsPath: string): string {
   const norm = normalizeMpHost(customHost);
-  // On a public HTTPS deployment (Render/Fly/Railway), never let a container private IP
+  const configured = getConfiguredBackendHost();
+  // On a public HTTPS deployment (Render/Cloudflare Pages/Fly), never let a container private IP
   // (like 10.x.x.x:10000) break WebSocket connections with Mixed Content or unreachable LAN IPs.
   if (
     typeof window !== 'undefined' &&
@@ -123,6 +142,10 @@ export function buildWsUrl(customHost: string, wsPath: string): string {
     norm &&
     (isPrivateOrLocalHost(norm) || isSameAsCurrentHost(norm))
   ) {
+    if (configured) {
+      const clean = configured.replace(/^wss?:\/\//i, '').replace(/^https?:\/\//i, '');
+      return `wss://${clean}${wsPath}`;
+    }
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     return `${proto}//${window.location.host}${wsPath}`;
   }
@@ -134,6 +157,12 @@ export function buildWsUrl(customHost: string, wsPath: string): string {
       !norm.includes(':') && !/^localhost$/i.test(norm) && !/^\d{1,3}(\.\d{1,3}){3}$/.test(norm);
     const proto = isDomainWithoutPort ? 'wss:' : 'ws:';
     return `${proto}//${norm}${wsPath}`;
+  }
+  if (configured) {
+    const clean = configured.replace(/^wss?:\/\//i, '').replace(/^https?:\/\//i, '');
+    const isLocal = isPrivateOrLocalHost(clean);
+    const proto = configured.startsWith('wss://') || !isLocal ? 'wss:' : 'ws:';
+    return `${proto}//${clean}${wsPath}`;
   }
   if (typeof window === 'undefined') return `ws://localhost:5173${wsPath}`;
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';

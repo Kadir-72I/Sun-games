@@ -504,7 +504,8 @@ test('CS2 Assists (>=40 HP), Flash Assists, Round History, MVP Stars & MR3 Overt
   });
   assert.ok(ct1.hp > 0 && ct1.hp <= 65, `Expected T2 to deal >=40 dmg to CT1, remaining HP=${ct1.hp}`);
 
-  // T1 finishes CT1 with AWP!
+  // T1 finishes CT1 with scoped AWP (deterministic accuracy)!
+  t1.scopeLevel = 1;
   const aimYaw = Math.atan2(-(ct1.x - t1.x), -(ct1.z - t1.z));
   sim.setPlayerInput('t1', {
     forward: 0, right: 0, yaw: aimYaw, pitch: -0.06, jump: false, crouch: false, walk: false,
@@ -520,7 +521,7 @@ test('CS2 Assists (>=40 HP), Flash Assists, Round History, MVP Stars & MR3 Overt
   ct2.flashedById = 't2';
   ct2.flashedByAt = sim.state.simTime;
   ct2.x = 0; ct2.y = 0; ct2.z = -15; ct2.hp = 100; ct2.armor = 0;
-  t1.x = 0; t1.y = 0; t1.z = -10; t1.nextFireAt = 0;
+  t1.x = 0; t1.y = 0; t1.z = -10; t1.nextFireAt = 0; t1.scopeLevel = 1;
   // Set score to 6-5 (round 12) so T winning this round ties 6-6 and triggers CS2 MR3 Overtime ($10,000)!
   sim.state.ctScore = 6;
   sim.state.tScore = 5;
