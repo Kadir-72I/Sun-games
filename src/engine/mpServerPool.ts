@@ -20,6 +20,14 @@ export interface MpServerPoolSnapshot {
 const POOL_STORAGE_KEY = 'sun_games_mp_server_pool_v1';
 const MANUAL_HOST_KEY = 'sun_games_mp_manual_host_v1';
 
+/**
+ * Built-in default servers so "Çoklu Sunucu Havuzu" is populated out of the box
+ * even when VITE_WS_HOSTS is not configured.
+ */
+const DEFAULT_POOL_HOSTS: string[] = [
+  'wss://sun-games.onrender.com',
+];
+
 function cleanHostUrl(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed) return '';
@@ -103,7 +111,7 @@ const listeners = new Set<(snap: MpServerPoolSnapshot) => void>();
 export function getConfiguredServerPool(): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
-  for (const h of [...readEnvHosts(), ...readStoredCustomHosts()]) {
+  for (const h of [...readEnvHosts(), ...DEFAULT_POOL_HOSTS, ...readStoredCustomHosts()]) {
     if (h && !seen.has(h)) {
       seen.add(h);
       out.push(h);

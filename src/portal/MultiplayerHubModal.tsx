@@ -585,10 +585,22 @@ export function MultiplayerHubModal({
                     Çoklu Sunucu Havuzu (Otomatik En Düşük Ping)
                   </div>
                   <div className="text-[11px] text-[var(--p-text-muted)]">
-                    Birden fazla Render / Koyeb sunucusu ekle — oyun otomatik en hızlı ve en boş sunucuyu seçer.
+                    İstediğin sunucuya tek tıkla geç — Render 7/24 açıktır, Ev PC direkt bağlantıdır.
                   </div>
                 </div>
-                <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <a
+                    href="https://sunstudio.com.tr"
+                    className="rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-bold text-emerald-300 hover:bg-emerald-500/25"
+                  >
+                    ☁ Render (7/24)
+                  </a>
+                  <a
+                    href="http://ev.sunstudio.com.tr"
+                    className="rounded-md border border-sky-500/40 bg-sky-500/15 px-2.5 py-1 text-[11px] font-bold text-sky-300 hover:bg-sky-500/25"
+                  >
+                    🖥 Ev PC (Direkt)
+                  </a>
                   {serverPool.manualHost && (
                     <button
                       type="button"
