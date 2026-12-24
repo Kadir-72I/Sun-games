@@ -138,6 +138,7 @@ export const SunStrikeGame: React.FC<GameComponentProps> = ({ onExitToPortal }) 
       processedAudioEvRef.current = 0;
       lastC4BeepAtRef.current = 0;
       pendingQuickSwitchRef.current = false;
+      mpClientRef.current?.resetMatchSync();
       lookRef.current.initialized = false;
       setSpectateIndex(0);
       setMultiKill(null);
@@ -227,6 +228,12 @@ export const SunStrikeGame: React.FC<GameComponentProps> = ({ onExitToPortal }) 
             }
             nextMe.yaw = lookRef.current.yaw;
             nextMe.pitch = lookRef.current.pitch;
+          }
+          // Merge delta-only events from host so fast packets never get overwritten before RAF reads them
+          if (prev.events.length > 0) {
+            const seen = new Set(remoteState.events.map((e) => e.id));
+            const merged = [...prev.events.filter((e) => !seen.has(e.id)), ...remoteState.events];
+            remoteState.events = merged.slice(-24);
           }
         }
         stateRef.current = remoteState;
@@ -425,8 +432,9 @@ export const SunStrikeGame: React.FC<GameComponentProps> = ({ onExitToPortal }) 
         simRef.current.tick(dt);
         stateRef.current = simRef.current.state;
 
-        // 30 Hz host state broadcast in multiplayer
-        if (isMpMatchRef.current && mpClientRef.current && nowMs - lastNetSync >= 33) {
+        // Adaptive 20 Hz host state broadcast in multiplayer (backs off cleanly if socket buffer has queued bytes!)
+        const netInterval = mpClientRef.current && mpClientRef.current.getBufferedAmount() > 4096 ? 90 : 50;
+        if (isMpMatchRef.current && mpClientRef.current && nowMs - lastNetSync >= netInterval) {
           lastNetSync = nowMs;
           mpClientRef.current.sendHostState(simRef.current.state);
         }
@@ -455,7 +463,7 @@ export const SunStrikeGame: React.FC<GameComponentProps> = ({ onExitToPortal }) 
         const urgent = Boolean(
           input.fire || input.altFire || input.buyItem || input.selectSlot || input.quickSwitch || input.reload || input.drop,
         );
-        if (urgent || nowMs - lastNetSync >= 33) {
+        if (urgent || nowMs - lastNetSync >= 45) {
           lastNetSync = nowMs;
           mpClientRef.current.sendClientInput(input, !urgent);
         }

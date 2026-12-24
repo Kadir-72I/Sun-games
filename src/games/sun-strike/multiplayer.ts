@@ -34,6 +34,8 @@ export class StrikeMpClient {
   private reconnectTimer: number | null = null;
   private attempt = 0;
   private closed = false;
+  private pingPendingAt = 0;
+  private lastSentEventId = 0;
 
   constructor(cb: StrikeMpCallbacks) {
     this.cb = cb;
@@ -62,11 +64,12 @@ export class StrikeMpClient {
 
       ws.onopen = () => {
         this.attempt = 0;
+        this.pingPendingAt = 0;
         this.cb.onConnectChange?.(true);
-        this.send({ type: 'ping', t: performance.now() });
+        this.sendPing();
         this.pingTimer = window.setInterval(() => {
-          this.send({ type: 'ping', t: performance.now() });
-        }, 2500);
+          this.sendPing();
+        }, 3000);
       };
 
       ws.onclose = () => {
@@ -91,6 +94,7 @@ export class StrikeMpClient {
         }
         const t = String(msg.type ?? '');
         if (t === 'pong' && typeof msg.t === 'number') {
+          this.pingPendingAt = 0;
           this.cb.onPing?.(Math.max(1, Math.round(performance.now() - msg.t)));
         } else if (t === 'welcome') {
           this.cb.onWelcome?.(String(msg.playerId ?? ''), String(msg.localHost ?? ''));
@@ -127,9 +131,25 @@ export class StrikeMpClient {
     }
   }
 
+  private sendPing(): void {
+    const now = performance.now();
+    // Never stack pings when a previous ping is still in flight
+    if (this.pingPendingAt > 0 && now - this.pingPendingAt < 8000) return;
+    this.pingPendingAt = now;
+    this.send({ type: 'ping', t: now });
+  }
+
+  getBufferedAmount(): number {
+    return this.ws?.bufferedAmount ?? 0;
+  }
+
+  resetMatchSync(): void {
+    this.lastSentEventId = 0;
+  }
+
   send(payload: unknown, droppable = false): void {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
-    if (droppable && this.ws.bufferedAmount > 48 * 1024) return;
+    if (droppable && this.ws.bufferedAmount > 16 * 1024) return;
     try {
       this.ws.send(JSON.stringify(payload));
     } catch {
@@ -175,7 +195,62 @@ export class StrikeMpClient {
   }
 
   sendHostState(state: StrikeGameState): void {
-    this.send({ type: 'host_state', state }, true);
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    if (this.ws.bufferedAmount > 16 * 1024) return;
+    const r2 = (n: number) => Math.round(n * 100) / 100;
+    const newEvents = state.events.filter((ev) => ev.id > this.lastSentEventId);
+    if (newEvents.length > 0) {
+      this.lastSentEventId = newEvents[newEvents.length - 1].id;
+    }
+    const compact: StrikeGameState = {
+      ...state,
+      simTime: r2(state.simTime),
+      phaseEndsAt: r2(state.phaseEndsAt),
+      events: newEvents.map((ev) => ({
+        ...ev,
+        x: r2(ev.x),
+        y: r2(ev.y),
+        z: r2(ev.z),
+        ...(ev.tx !== undefined ? { tx: r2(ev.tx), ty: r2(ev.ty ?? 0), tz: r2(ev.tz ?? 0) } : {}),
+      })),
+      players: state.players.map((p) => ({
+        ...p,
+        x: r2(p.x),
+        y: r2(p.y),
+        z: r2(p.z),
+        vx: r2(p.vx),
+        vy: r2(p.vy),
+        vz: r2(p.vz),
+        yaw: r2(p.yaw),
+        pitch: r2(p.pitch),
+        aimPunchPitch: r2(p.aimPunchPitch),
+        aimPunchYaw: r2(p.aimPunchYaw),
+        flashStrength: r2(p.flashStrength),
+        plantingProgress: r2(p.plantingProgress),
+        defusingProgress: r2(p.defusingProgress),
+        roundPurchases: [],
+      })),
+      droppedWeapons: state.droppedWeapons.map((dw) => ({
+        ...dw,
+        x: r2(dw.x),
+        y: r2(dw.y),
+        z: r2(dw.z),
+        vx: r2(dw.vx),
+        vy: r2(dw.vy),
+        vz: r2(dw.vz),
+        yaw: r2(dw.yaw),
+      })),
+      grenades: state.grenades.map((g) => ({
+        ...g,
+        x: r2(g.x),
+        y: r2(g.y),
+        z: r2(g.z),
+        vx: r2(g.vx),
+        vy: r2(g.vy),
+        vz: r2(g.vz),
+      })),
+    };
+    this.send({ type: 'host_state', state: compact }, true);
   }
 
   sendClientInput(input: StrikePlayerInput, droppable = true): void {
@@ -188,6 +263,7 @@ export class StrikeMpClient {
   }
 
   private cleanup(): void {
+    this.pingPendingAt = 0;
     if (this.pingTimer !== null) {
       window.clearInterval(this.pingTimer);
       this.pingTimer = null;

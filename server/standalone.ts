@@ -2,6 +2,7 @@ import http from 'http';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import zlib from 'zlib';
 import { spawn } from 'child_process';
 import { attachSolarisRoomServer } from './mpPlugin';
 import { attachImperiumRoomServer } from './imperiumMp';
@@ -267,16 +268,43 @@ const server = http.createServer((req, res) => {
     }
 
     const ext = path.extname(filePath).toLowerCase();
-    res.writeHead(200, {
-      'Content-Type': MIME[ext] || 'application/octet-stream',
-      'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=3600',
-    });
-    const stream = fs.createReadStream(filePath);
-    stream.on('error', () => {
-      if (!res.headersSent) res.writeHead(500);
-      res.end('Dosya okunamadi');
-    });
-    stream.pipe(res);
+    const isHashedAsset = rawUrl.startsWith('/assets/') || ext === '.glb' || ext === '.woff2';
+    const cacheControl =
+      ext === '.html'
+        ? 'no-cache'
+        : isHashedAsset
+          ? 'public, max-age=31536000, immutable'
+          : 'public, max-age=3600';
+    const compressible =
+      ext === '.js' || ext === '.mjs' || ext === '.css' || ext === '.html' || ext === '.json' || ext === '.svg';
+    const acceptsGzip = /\bgzip\b/i.test(String(req.headers['accept-encoding'] || ''));
+
+    if (compressible && acceptsGzip) {
+      res.writeHead(200, {
+        'Content-Type': MIME[ext] || 'application/octet-stream',
+        'Content-Encoding': 'gzip',
+        Vary: 'Accept-Encoding',
+        'Cache-Control': cacheControl,
+      });
+      const stream = fs.createReadStream(filePath);
+      const gz = zlib.createGzip({ level: 6 });
+      stream.on('error', () => {
+        if (!res.headersSent) res.writeHead(500);
+        res.end('Dosya okunamadi');
+      });
+      stream.pipe(gz).pipe(res);
+    } else {
+      res.writeHead(200, {
+        'Content-Type': MIME[ext] || 'application/octet-stream',
+        'Cache-Control': cacheControl,
+      });
+      const stream = fs.createReadStream(filePath);
+      stream.on('error', () => {
+        if (!res.headersSent) res.writeHead(500);
+        res.end('Dosya okunamadi');
+      });
+      stream.pipe(res);
+    }
   } catch {
     if (!res.headersSent) res.writeHead(500);
     res.end('Sun Games Sunucu Hatasi');

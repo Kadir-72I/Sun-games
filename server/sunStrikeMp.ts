@@ -43,7 +43,7 @@ interface StrikeRoom {
   rematchVotes: string[];
 }
 
-const MAX_BUFFER_BYTES = 128 * 1024;
+const MAX_BUFFER_BYTES = 16 * 1024;
 const RECONNECT_GRACE_MS = 35_000;
 
 function makeCode(rooms: Map<string, StrikeRoom>): string {
@@ -297,13 +297,41 @@ export function attachSunStrikeRoomServer(
 
     ws.on('message', (raw) => {
       ws.lastSeenAt = Date.now();
+      const meta = wsMeta.get(ws);
+      if (!meta) return;
+
+      // Zero-copy fast relay for host_state (skips JSON.parse + JSON.stringify on 0.1-vCPU hosts!)
+      const rawStr = typeof raw === 'string' ? raw : raw.toString('utf8');
+      if (rawStr.length <= 160 * 1024 && rawStr.startsWith('{"type":"host_state"')) {
+        const room = meta.roomCode ? rooms.get(meta.roomCode) : null;
+        if (room && room.hostId === meta.id) {
+          for (const p of room.players) {
+            if (p.id !== meta.id && p.ws && p.ws.readyState === WebSocket.OPEN && p.ws.bufferedAmount <= MAX_BUFFER_BYTES) {
+              try {
+                p.ws.send(rawStr);
+              } catch {
+                // ignore
+              }
+            }
+          }
+          for (const s of room.spectators) {
+            if (s.ws.readyState === WebSocket.OPEN && s.ws.bufferedAmount <= MAX_BUFFER_BYTES) {
+              try {
+                s.ws.send(rawStr);
+              } catch {
+                // ignore
+              }
+            }
+          }
+        }
+        return;
+      }
+
       const msg = parseClientMessage(raw, 512 * 1024);
       if (!msg) {
         sendProtocolError((p) => sendJson(ws, p), 'INVALID_MESSAGE', 'Geçersiz mesaj.');
         return;
       }
-      const meta = wsMeta.get(ws);
-      if (!meta) return;
       const type = String(msg.type ?? '');
 
       if (type === 'ping') {
