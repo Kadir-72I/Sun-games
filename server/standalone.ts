@@ -201,9 +201,69 @@ function probeExistingSunGames(port: number): Promise<boolean> {
   });
 }
 
+const WS_GAME_LABELS: Record<string, string> = {
+  '/ws/strike': 'SUN STRIKE 2',
+  '/ws/among': 'AMONG SUN',
+  '/ws/monopoly': 'SUN MONOPOLY',
+  '/ws/buckshot': 'BUCKSHOT',
+  '/ws/imperium': 'IMPERIUM',
+  '/ws/brawl': 'SUN BRAWL',
+  '/ws/solaris': 'SOLARIS',
+  '/ws/party': 'PARTI',
+};
+
+function getClientIp(req: http.IncomingMessage): string {
+  const cfIp = req.headers['cf-connecting-ip'];
+  if (typeof cfIp === 'string' && cfIp.trim()) return cfIp.trim();
+  const xff = req.headers['x-forwarded-for'];
+  if (typeof xff === 'string' && xff.trim()) return xff.split(',')[0].trim();
+  const raw = req.socket?.remoteAddress || 'bilinmiyor';
+  return raw.replace(/^::ffff:/, '');
+}
+
+function getDeviceTag(req: http.IncomingMessage): string {
+  const ua = String(req.headers['user-agent'] || '');
+  if (/Android/i.test(ua)) return 'Android';
+  if (/iPhone|iPad/i.test(ua)) return 'iOS';
+  if (/Windows/i.test(ua)) return 'Windows';
+  if (/Macintosh|Mac OS/i.test(ua)) return 'Mac';
+  if (/Linux/i.test(ua)) return 'Linux';
+  return 'Tarayici';
+}
+
+function nowTimeStr(): string {
+  const d = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+interface ActiveConnInfo {
+  id: number;
+  ip: string;
+  device: string;
+  game: string;
+  connectedAt: number;
+}
+
+const activeConns = new Map<number, ActiveConnInfo>();
+const recentWebVisits = new Map<string, number>();
+let nextConnLogId = 1;
+
 const server = http.createServer((req, res) => {
   try {
     const rawUrl = (req.url || '/').split('?')[0];
+
+    // Log unique web portal visits (throttled to once per 60s per IP)
+    if (rawUrl === '/' || rawUrl === '/index.html') {
+      const ip = getClientIp(req);
+      const last = recentWebVisits.get(ip) ?? 0;
+      if (Date.now() - last > 60_000) {
+        recentWebVisits.set(ip, Date.now());
+        console.log(
+          `[${nowTimeStr()}] [WEB] SITE ACILDI  | IP: ${ip} (${getDeviceTag(req)}) | Ziyaretci: ${recentWebVisits.size}`,
+        );
+      }
+    }
 
     // Health check endpoint for diagnostics, load-balanced multi-server probing & readiness check
     if (rawUrl === '/health') {
@@ -315,6 +375,56 @@ const server = http.createServer((req, res) => {
     res.end('Sun Games Sunucu Hatasi');
   }
 });
+
+// Live WebSocket connection & disconnect monitor in CMD
+server.on('upgrade', (req, socket) => {
+  const pathname = (req.url || '/').split('?')[0];
+  const gameLabel = WS_GAME_LABELS[pathname];
+  if (!gameLabel) return;
+  const connId = nextConnLogId++;
+  const ip = getClientIp(req);
+  const device = getDeviceTag(req);
+  const info: ActiveConnInfo = { id: connId, ip, device, game: gameLabel, connectedAt: Date.now() };
+  activeConns.set(connId, info);
+  const uniqueIps = new Set(Array.from(activeConns.values()).map((c) => c.ip)).size;
+  console.log(
+    `[${nowTimeStr()}] [+] BAGLANDI     | ${gameLabel.padEnd(12)} | IP: ${ip} (${device}) | Aktif Baglanti: ${activeConns.size} (${uniqueIps} PC)`,
+  );
+  socket.once('close', () => {
+    if (!activeConns.has(connId)) return;
+    activeConns.delete(connId);
+    const durSec = Math.max(1, Math.round((Date.now() - info.connectedAt) / 1000));
+    const remIps = new Set(Array.from(activeConns.values()).map((c) => c.ip)).size;
+    console.log(
+      `[${nowTimeStr()}] [-] AYRILDI      | ${gameLabel.padEnd(12)} | IP: ${ip} (${device}) | Sure: ${durSec}sn | Kalan: ${activeConns.size} (${remIps} PC)`,
+    );
+  });
+});
+
+// Periodic 30s live dashboard summary in CMD when players/rooms are active
+const statusLogTimer = setInterval(() => {
+  const rooms = lanDiscovery.listAllRooms();
+  if (activeConns.size === 0 && rooms.length === 0) return;
+  const byIp = new Map<string, { device: string; games: Set<string> }>();
+  for (const c of activeConns.values()) {
+    let rec = byIp.get(c.ip);
+    if (!rec) {
+      rec = { device: c.device, games: new Set() };
+      byIp.set(c.ip, rec);
+    }
+    rec.games.add(c.game);
+  }
+  console.log('');
+  console.log(`--- [${nowTimeStr()}] CANLI DURUM: ${byIp.size} Bagli PC/Cihaz | ${rooms.length} Acik Oda ---`);
+  for (const [ip, rec] of byIp.entries()) {
+    console.log(`    * ${ip.padEnd(16)} (${rec.device.padEnd(8)}) -> ${Array.from(rec.games).join(', ')}`);
+  }
+  for (const r of rooms) {
+    console.log(`    # ODA [${r.code}] ${r.game.toUpperCase()} | ${r.playerCount}/${r.maxPlayers} oyuncu | ${r.inGame ? 'MACTA' : 'LOBIDE'} | Kurucu: ${r.hostName}`);
+  }
+  console.log('------------------------------------------------------------------');
+}, 30_000);
+if (typeof statusLogTimer.unref === 'function') statusLogTimer.unref();
 
 // Attach all 7 multiplayer WebSocket room servers
 attachSolarisRoomServer(server as unknown as Parameters<typeof attachSolarisRoomServer>[0]);
