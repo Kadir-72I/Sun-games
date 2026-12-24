@@ -205,17 +205,22 @@ const server = http.createServer((req, res) => {
   try {
     const rawUrl = (req.url || '/').split('?')[0];
 
-    // Health check endpoint for diagnostics / launcher readiness check
+    // Health check endpoint for diagnostics, load-balanced multi-server probing & readiness check
     if (rawUrl === '/health') {
+      const allRooms = lanDiscovery.listAllRooms();
+      const activePlayers = allRooms.reduce((sum, r) => sum + (Number(r.playerCount) || 0), 0);
       res.writeHead(200, {
         'Content-Type': 'application/json; charset=utf-8',
         'Cache-Control': 'no-store',
+        'Access-Control-Allow-Origin': '*',
       });
       res.end(
         JSON.stringify({
           ok: true,
           port: activePort,
           packed: Boolean(pakArchive),
+          rooms: allRooms.length,
+          players: activePlayers,
           solaris: true,
           imperium: true,
           brawl: true,

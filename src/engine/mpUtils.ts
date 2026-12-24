@@ -1,3 +1,5 @@
+import { getActiveBackendHost, hostToLabel } from './mpServerPool.ts';
+
 export type MpGameKey = 'brawl' | 'imperium' | 'solaris' | 'buckshot' | 'among' | 'monopoly' | 'strike';
 
 export const MP_KEY_TO_GAME_ID: Record<MpGameKey, string> = {
@@ -114,12 +116,7 @@ function isSameAsCurrentHost(raw: string): boolean {
 }
 
 function getConfiguredBackendHost(): string {
-  try {
-    const raw = (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_WS_HOST;
-    return typeof raw === 'string' ? normalizeMpHost(raw) : '';
-  } catch {
-    return '';
-  }
+  return getActiveBackendHost();
 }
 
 export function buildApiUrl(apiPath: string): string {
@@ -178,6 +175,7 @@ export function buildInviteUrl(params: {
   const baseOrigin =
     typeof window !== 'undefined' ? window.location.origin : 'http://localhost:5173';
   const publicOrigin = isPublicWebOrigin();
+  const activePoolHost = getActiveBackendHost();
   // On a public cloud deployment, ignore internal container IPs or redundant same-host params
   const effectiveHost =
     params.host && publicOrigin && (isPrivateOrLocalHost(params.host) || isSameAsCurrentHost(params.host))
@@ -199,7 +197,12 @@ export function buildInviteUrl(params: {
   const url = new URL(origin);
   url.searchParams.set('game', params.gameId);
   url.searchParams.set('room', params.code.trim().toUpperCase());
-  if (effectiveHost) url.searchParams.set('host', effectiveHost.replace(/^https?:\/\//i, ''));
+  const inviteTargetHost = effectiveHost
+    ? effectiveHost.replace(/^https?:\/\//i, '')
+    : activePoolHost && !isSameAsCurrentHost(activePoolHost)
+      ? hostToLabel(activePoolHost)
+      : '';
+  if (inviteTargetHost) url.searchParams.set('host', inviteTargetHost);
   if (params.spectator) url.searchParams.set('spectator', '1');
   return url.toString();
 }

@@ -42,6 +42,15 @@ import {
   type MpGameKey,
 } from '../engine/mpUtils';
 import {
+  addCustomPoolServer,
+  getServerPoolSnapshot,
+  probeServerPool,
+  removeCustomPoolServer,
+  setManualServerHost,
+  subscribeServerPool,
+  type MpServerPoolSnapshot,
+} from '../engine/mpServerPool';
+import {
   getNetworkMode,
   isSupabaseConfigured,
   setNetworkMode,
@@ -151,6 +160,8 @@ export function MultiplayerHubModal({
   const [bmHost, setBmHost] = useState('');
   const [bmLabel, setBmLabel] = useState('');
   const [bmPings, setBmPings] = useState<Record<string, { online: boolean; pingMs: number | null; testing?: boolean }>>({});
+  const [serverPool, setServerPool] = useState<MpServerPoolSnapshot>(() => getServerPoolSnapshot());
+  const [poolInput, setPoolInput] = useState('');
 
   // Tunnel
   const [tunnel, setTunnel] = useState<TunnelStatus>({
@@ -181,6 +192,9 @@ export function MultiplayerHubModal({
   useEffect(() => {
     const dlg = dialogRef.current;
     if (dlg && !dlg.open) dlg.showModal();
+    const unsub = subscribeServerPool(setServerPool);
+    void probeServerPool();
+    return unsub;
   }, []);
 
   const fetchRooms = useCallback(async () => {
@@ -563,6 +577,113 @@ export function MultiplayerHubModal({
               </div>
             )}
 
+            {/* Multi-Server Auto-Ping Pool */}
+            <div className="rounded-lg border border-[var(--p-border)] bg-[var(--p-surface-2)] p-4 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-bold text-[var(--p-accent-bright)]">
+                    Çoklu Sunucu Havuzu (Otomatik En Düşük Ping)
+                  </div>
+                  <div className="text-[11px] text-[var(--p-text-muted)]">
+                    Birden fazla Render / Koyeb sunucusu ekle — oyun otomatik en hızlı ve en boş sunucuyu seçer.
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  {serverPool.manualHost && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setManualServerHost(null);
+                        void probeServerPool();
+                      }}
+                      className="rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-bold text-emerald-300 hover:bg-emerald-500/25 cursor-pointer"
+                    >
+                      Otomatik (En Hızlı)
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={serverPool.probing}
+                    onClick={() => void probeServerPool()}
+                    className="inline-flex items-center gap-1 rounded-md border border-[var(--p-border-strong)] bg-[var(--p-surface-3)] px-2.5 py-1 text-[11px] font-semibold text-[var(--p-text)] hover:border-[var(--p-accent-border)] disabled:opacity-50 cursor-pointer"
+                  >
+                    <RefreshCw className={`h-3 w-3 ${serverPool.probing ? 'animate-spin' : ''}`} />
+                    Ping Ölç
+                  </button>
+                </div>
+              </div>
+
+              {serverPool.hosts.length > 0 && (
+                <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                  {serverPool.hosts.map((h) => {
+                    const st = serverPool.statuses.find((s) => s.host === h);
+                    const isActive = serverPool.activeHost === h;
+                    return (
+                      <div
+                        key={h}
+                        className={`flex items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 text-xs ${
+                          isActive
+                            ? 'border-emerald-400/60 bg-emerald-500/12 text-[var(--p-text-strong)]'
+                            : 'border-[var(--p-border)] bg-[var(--p-surface-3)] text-[var(--p-text)]'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setManualServerHost(h)}
+                          className="min-w-0 flex-1 text-left cursor-pointer"
+                        >
+                          <div className="flex items-center gap-1.5 truncate font-mono text-[11px] font-bold">
+                            <span
+                              className={`inline-block h-2 w-2 rounded-full ${
+                                st?.online ? 'bg-emerald-400' : st ? 'bg-rose-400' : 'bg-slate-400'
+                              }`}
+                            />
+                            <span className="truncate">{st?.label ?? h.replace(/^wss?:\/\//, '')}</span>
+                          </div>
+                          <div className="mt-0.5 text-[10px] text-[var(--p-text-muted)]">
+                            {st?.online
+                              ? `${st.pingMs} ms • ${st.players} oyuncu • ${st.rooms} oda`
+                              : st
+                                ? 'Çevrimdışı / Uykuda'
+                                : 'Ölçülüyor...'}
+                            {isActive ? (serverPool.manualHost ? ' • SEÇİLİ' : ' • OTO EN HIZLI') : ''}
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => removeCustomPoolServer(h)}
+                          title="Özel sunucuyu kaldır"
+                          className="rounded p-1 text-[var(--p-text-muted)] hover:bg-rose-500/20 hover:text-rose-300 cursor-pointer"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              <div className="flex gap-2">
+                <input
+                  value={poolInput}
+                  onChange={(e) => setPoolInput(e.target.value)}
+                  placeholder="Yeni sunucu ekle: https://sun-games-2.koyeb.app"
+                  className="flex-1 rounded-md border border-[var(--p-border-strong)] bg-[var(--p-input)] px-2.5 py-1.5 text-xs text-[var(--p-text)] outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!poolInput.trim()) return;
+                    addCustomPoolServer(poolInput.trim());
+                    setPoolInput('');
+                  }}
+                  className="inline-flex items-center gap-1 rounded-md bg-[var(--p-accent)] px-3 py-1.5 text-xs font-extrabold text-[var(--p-accent-text)] hover:brightness-110 cursor-pointer"
+                >
+                  <Plus className="h-3.5 w-3.5" /> Ekle
+                </button>
+              </div>
+            </div>
+
             {/* Quick Manual Join */}
             <div className="rounded-lg border border-[var(--p-border)] bg-[var(--p-surface-2)] p-4 space-y-2.5">
               <div className="text-xs font-bold text-[var(--p-accent-bright)]">
@@ -574,6 +695,7 @@ export function MultiplayerHubModal({
                   onChange={(e) => setManualGame(e.target.value as MpGameKey)}
                   className="rounded-md border border-[var(--p-border-strong)] bg-[var(--p-input)] px-2.5 py-1.5 text-xs text-[var(--p-text)] outline-none"
                 >
+                  <option value="strike">SUN STRIKE 2</option>
                   <option value="monopoly">SUN MONOPOLY</option>
                   <option value="among">AMONG SUN</option>
                   <option value="brawl">Sun Brawl</option>

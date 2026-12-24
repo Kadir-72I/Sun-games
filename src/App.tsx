@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { probeServerPool } from './engine/mpServerPool';
 import { readUrlInvite, storePendingInvite } from './engine/mpUtils';
 import { GAME_REGISTRY, getGameById } from './games/registry';
 import { ErrorBoundary } from './portal/ErrorBoundary';
@@ -13,6 +14,11 @@ export function App() {
 
   useEffect(() => {
     applyPortalThemeToDom(getPortalTheme());
+    void probeServerPool();
+    const iv = window.setInterval(() => {
+      if (!document.hidden) void probeServerPool();
+    }, 45_000);
+    return () => window.clearInterval(iv);
   }, []);
 
   useEffect(() => {

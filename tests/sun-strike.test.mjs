@@ -11,6 +11,7 @@ import { StrikeBotController } from '../src/games/sun-strike/botAi.ts';
 import { StrikeSimulation } from '../src/games/sun-strike/simulation.ts';
 import { getRankForElo, getSkinsForWeapon, WEAPON_SKINS } from '../src/games/sun-strike/skins.ts';
 import { attachSunStrikeRoomServer } from '../server/sunStrikeMp.ts';
+import { selectBestServerNode } from '../src/engine/mpServerPool.ts';
 
 test('CS2 weapon ballistics: AK-47 1-tap vs helmet, AWP 1-shot chest, and wallbang penetration', () => {
   // AK-47 headshot against 100 armor + helmet = 36 * 4 * 0.775 = 111.6 -> lethal 1-tap!
@@ -547,4 +548,13 @@ test('CS2 Assists (>=40 HP), Flash Assists, Round History, MVP Stars & MR3 Overt
   assert.equal(sim.state.overtime, true, 'Expected 6-6 tie on maxRounds=12 to trigger CS2 MR3 Overtime');
   assert.equal(sim.state.maxRounds, 18);
   assert.equal(t1.money, 10000, 'Expected MR3 Overtime to set starting cash to $10,000');
+});
+
+test('Multi-server pool selector picks lowest ping + least loaded online server and skips offline nodes', () => {
+  const best = selectBestServerNode([
+    { host: 'wss://sleep.onrender.com', label: 'sleep', online: false, pingMs: null, players: 0, rooms: 0, score: 999999, checkedAt: 1 },
+    { host: 'wss://crowded.onrender.com', label: 'crowded', online: true, pingMs: 55, players: 20, rooms: 3, score: 55 + 20 * 8, checkedAt: 1 },
+    { host: 'wss://fast.koyeb.app', label: 'fast', online: true, pingMs: 62, players: 2, rooms: 1, score: 62 + 2 * 8, checkedAt: 1 },
+  ]);
+  assert.equal(best?.host, 'wss://fast.koyeb.app');
 });

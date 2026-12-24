@@ -334,7 +334,7 @@ class LanDiscoveryHub {
   }
 
   listAllRooms(): PublicRoomListing[] {
-    const games: SunGameMpKind[] = ['among', 'brawl', 'imperium', 'solaris', 'buckshot'];
+    const games: SunGameMpKind[] = ['strike', 'monopoly', 'among', 'brawl', 'imperium', 'solaris', 'buckshot'];
     return games.flatMap((g) => this.listRooms(g));
   }
 
