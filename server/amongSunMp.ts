@@ -822,6 +822,16 @@ export function attachAmongSunRoomServer(
         return;
       }
 
+      if (type === 'rtc_signal' && typeof msg.toId === 'string' && msg.signal) {
+        const target =
+          room.players.find((p) => p.id === msg.toId) ??
+          room.spectators.find((s) => s.id === msg.toId);
+        if (target && target.ws && target.id !== meta.id) {
+          sendJson(target.ws, { type: 'rtc_signal', fromId: meta.id, signal: msg.signal });
+        }
+        return;
+      }
+
       if (type === 'rematch_vote') {
         if (!room.rematchVotes.includes(meta.id)) {
           room.rematchVotes.push(meta.id);

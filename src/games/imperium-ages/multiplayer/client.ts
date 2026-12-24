@@ -1,4 +1,5 @@
 import { buildWsUrl, normalizeMpHost } from '../../../engine/mpUtils';
+import { P2PRoomMesh, type P2PSignalPayload } from '../../../engine/p2pMesh';
 import type {
   AiAggression,
   BattleReport,
@@ -62,6 +63,45 @@ export class ImperiumMpClient {
     spectator?: boolean;
   } | null = null;
   public playerId = '';
+  private hostId = '';
+  private expectedPeers = 0;
+  private p2p: P2PRoomMesh;
+
+  constructor() {
+    this.p2p = new P2PRoomMesh({
+      sendSignal: (toId, signal) => this.send({ type: 'rtc_signal', toId, signal }),
+      onData: (fromId, raw) => {
+        try {
+          const data = JSON.parse(raw) as Record<string, unknown>;
+          const type = String(data.type ?? '');
+          if (type === 'ping' && typeof data.t === 'number') {
+            this.p2p.sendToPeer(fromId, JSON.stringify({ type: 'pong', t: data.t }));
+          } else if (type === 'pong' && typeof data.t === 'number') {
+            this.cb.onPing?.(Math.max(1, Math.round(performance.now() - data.t)));
+          } else if (type === 'player_action' && data.action) {
+            this.cb.onPlayerAction?.(
+              fromId,
+              String(data.nationId ?? ''),
+              data.action as ImperiumClientAction,
+            );
+          } else if (type === 'sync_state' && data.room && data.state) {
+            this.cb.onSyncState?.({
+              room: data.room as ImperiumRoomInfo,
+              state: data.state as ImperiumGameState,
+              visualEvents: (data.visualEvents as TurnVisualEvent[]) ?? [],
+              battles: (data.battles as BattleReport[]) ?? [],
+              turnResolved: Boolean(data.turnResolved),
+              toastForNation:
+                (data.toastForNation as { nationId: string; text: string; tone: 'ok' | 'err' | 'war' } | null) ??
+                null,
+            });
+          }
+        } catch {
+          // ignore
+        }
+      },
+    });
+  }
 
   getActiveHost(): string {
     if (this.customHost) return this.customHost;
@@ -159,7 +199,12 @@ export class ImperiumMpClient {
       this.cb.onOpen?.();
       this.send({ type: 'ping', t: performance.now() });
       this.pingTimer = window.setInterval(() => {
-        this.send({ type: 'ping', t: performance.now() });
+        const now = performance.now();
+        if (this.hostId && this.hostId !== this.playerId && this.p2p.isPeerOpen(this.hostId)) {
+          this.p2p.sendToPeer(this.hostId, JSON.stringify({ type: 'ping', t: now }));
+        } else {
+          this.send({ type: 'ping', t: now });
+        }
       }, 3000);
     };
 
@@ -254,9 +299,21 @@ export class ImperiumMpClient {
         this.cb.onError?.(errText);
       } else if (type === 'room_state' && data.room) {
         this.pendingJoin = null;
-        this.cb.onRoomState?.(data.room as ImperiumRoomInfo);
+        const room = data.room as ImperiumRoomInfo;
+        this.hostId = room.hostId;
+        this.expectedPeers = Math.max(0, room.players.filter((p) => p.id !== this.playerId && p.connected).length);
+        this.cb.onRoomState?.(room);
       } else if (type === 'match_start' && data.room && data.state) {
-        this.cb.onMatchStart?.(data.room as ImperiumRoomInfo, data.state as ImperiumGameState);
+        const room = data.room as ImperiumRoomInfo;
+        this.hostId = room.hostId;
+        const remotes = room.players.filter((p) => p.id !== this.playerId && p.connected);
+        this.expectedPeers = remotes.length;
+        this.cb.onMatchStart?.(room, data.state as ImperiumGameState);
+        if (room.hostId === this.playerId) {
+          for (const peer of remotes) void this.p2p.connectToPeer(peer.id);
+        }
+      } else if (type === 'rtc_signal' && typeof data.fromId === 'string' && data.signal) {
+        void this.p2p.handleSignal(data.fromId, data.signal as P2PSignalPayload);
       } else if (type === 'sync_state' && data.room && data.state) {
         this.cb.onSyncState?.({
           room: data.room as ImperiumRoomInfo,
@@ -348,6 +405,7 @@ export class ImperiumMpClient {
   disconnect(): void {
     this.intentionallyClosed = true;
     this.pendingJoin = null;
+    this.p2p.closeAll();
     this.cleanupSocket();
   }
 
@@ -413,6 +471,9 @@ export class ImperiumMpClient {
 
   leaveRoom(): void {
     this.pendingJoin = null;
+    this.p2p.closeAll();
+    this.hostId = '';
+    this.expectedPeers = 0;
     this.send({ type: 'leave_room' });
     if (this.customHost) {
       window.setTimeout(() => {
@@ -445,6 +506,9 @@ export class ImperiumMpClient {
   }
 
   sendAction(action: ImperiumClientAction): void {
+    if (this.hostId && this.hostId !== this.playerId && this.p2p.isPeerOpen(this.hostId)) {
+      if (this.p2p.sendToPeer(this.hostId, JSON.stringify({ type: 'player_action', action }))) return;
+    }
     this.send({ type: 'player_action', action });
   }
 

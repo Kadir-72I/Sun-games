@@ -594,6 +594,16 @@ export function attachBuckshotRoomServer(
         return;
       }
 
+      if (type === 'rtc_signal' && typeof msg.toId === 'string' && msg.signal) {
+        const target =
+          room.players.find((p) => p.id === msg.toId) ??
+          room.spectators.find((s) => s.id === msg.toId);
+        if (target && target.ws && target.id !== curId) {
+          sendJson(target.ws, { type: 'rtc_signal', fromId: curId, signal: msg.signal });
+        }
+        return;
+      }
+
       if (type === 'host_view') {
         if (!isSafeAction(msg.view, 64 * 1024)) {
           sendProtocolError((p) => sendJson(ws, p), 'INVALID_ACTION', 'Geçersiz oyun görünümü.');

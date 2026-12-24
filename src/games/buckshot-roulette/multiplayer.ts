@@ -1,3 +1,4 @@
+import { P2PRoomMesh, type P2PSignalPayload } from '../../engine/p2pMesh';
 import {
   buildWsUrl,
   normalizeMpHost,
@@ -45,6 +46,32 @@ export class BuckshotMpClient {
   } | null = null;
   private lastJoinName = 'OYUNCU';
   public playerId = '';
+  private hostId = '';
+  private expectedPeers = 0;
+  private p2p: P2PRoomMesh;
+
+  constructor() {
+    this.p2p = new P2PRoomMesh({
+      sendSignal: (toId, signal) => this.send({ type: 'rtc_signal', toId, signal }),
+      onData: (fromId, raw) => {
+        try {
+          const msg = JSON.parse(raw) as Record<string, unknown>;
+          const t = String(msg.type ?? '');
+          if (t === 'ping' && typeof msg.t === 'number') {
+            this.p2p.sendToPeer(fromId, JSON.stringify({ type: 'pong', t: msg.t }));
+          } else if (t === 'pong' && typeof msg.t === 'number') {
+            this.cb.onPing?.(Math.max(1, Math.round(performance.now() - msg.t)));
+          } else if (t === 'host_view' && msg.view) {
+            this.cb.onHostView?.(msg.view as PublicBuckshotView);
+          } else if (t === 'client_action' && msg.action) {
+            this.cb.onClientAction?.(fromId, msg.action as BuckshotPlayerAction);
+          }
+        } catch {
+          // ignore
+        }
+      },
+    });
+  }
 
   getActiveHost(): string {
     if (this.customHost) return this.customHost;
@@ -115,7 +142,12 @@ export class BuckshotMpClient {
       if (this.ws !== ws) return;
       this.cb.onOpen?.();
       this.pingTimer = window.setInterval(() => {
-        this.send({ type: 'ping', t: performance.now() });
+        const now = performance.now();
+        if (this.hostId && this.hostId !== this.playerId && this.p2p.isPeerOpen(this.hostId)) {
+          this.p2p.sendToPeer(this.hostId, JSON.stringify({ type: 'ping', t: now }));
+        } else {
+          this.send({ type: 'ping', t: now });
+        }
       }, 2500);
     };
 
@@ -181,12 +213,24 @@ export class BuckshotMpClient {
         this.cb.onSpectatorJoined?.(msg.room as BuckshotRoomState);
       } else if (t === 'room_state' && msg.room) {
         this.pendingJoin = null;
-        this.cb.onRoomState?.(msg.room as BuckshotRoomState);
+        const room = msg.room as BuckshotRoomState;
+        this.hostId = room.hostId;
+        this.expectedPeers = Math.max(0, room.players.filter((p) => p.id !== this.playerId && p.connected).length);
+        this.cb.onRoomState?.(room);
       } else if (t === 'match_start' && msg.room) {
-        this.cb.onMatchStart?.(msg.room as BuckshotRoomState, {
+        const room = msg.room as BuckshotRoomState;
+        this.hostId = room.hostId;
+        const remotes = room.players.filter((p) => p.id !== this.playerId && p.connected);
+        this.expectedPeers = remotes.length;
+        this.cb.onMatchStart?.(room, {
           spectator: Boolean(msg.spectator),
           rematch: Boolean(msg.rematch),
         });
+        if (room.hostId === this.playerId) {
+          for (const peer of remotes) void this.p2p.connectToPeer(peer.id);
+        }
+      } else if (t === 'rtc_signal' && typeof msg.fromId === 'string' && msg.signal) {
+        void this.p2p.handleSignal(msg.fromId, msg.signal as P2PSignalPayload);
       } else if (t === 'kicked' || t === 'room_closed') {
         this.cb.onKicked?.(String(msg.message ?? 'Masadan çıkarıldın.'));
       } else if (t === 'chat') {
@@ -304,15 +348,31 @@ export class BuckshotMpClient {
   }
 
   sendClientAction(action: BuckshotPlayerAction): void {
+    if (this.hostId && this.hostId !== this.playerId && this.p2p.isPeerOpen(this.hostId)) {
+      if (this.p2p.sendToPeer(this.hostId, JSON.stringify({ type: 'client_action', action }))) return;
+    }
     this.send({ type: 'client_action', action });
   }
 
   sendHostView(view: PublicBuckshotView, targetPlayerId?: string): void {
+    const raw = JSON.stringify({ type: 'host_view', view });
+    if (targetPlayerId && targetPlayerId !== '__SPECTATORS__') {
+      if (this.p2p.sendToPeer(targetPlayerId, raw)) return;
+      this.send({ type: 'host_view', view, targetPlayerId });
+      return;
+    }
+    if (!targetPlayerId) {
+      const sent = this.p2p.broadcast(raw);
+      if (sent >= this.expectedPeers && this.expectedPeers > 0) return;
+    }
     this.send({ type: 'host_view', view, targetPlayerId });
   }
 
   leaveRoom(): void {
     this.pendingJoin = null;
+    this.p2p.closeAll();
+    this.hostId = '';
+    this.expectedPeers = 0;
     this.send({ type: 'leave_room' });
     this.cb.onRoomState?.(null);
     if (this.customHost) {
@@ -348,6 +408,7 @@ export class BuckshotMpClient {
   disconnect(): void {
     this.closed = true;
     this.pendingJoin = null;
+    this.p2p.closeAll();
     this.cleanup();
   }
 }
