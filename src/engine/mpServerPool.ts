@@ -21,11 +21,12 @@ const POOL_STORAGE_KEY = 'sun_games_mp_server_pool_v1';
 const MANUAL_HOST_KEY = 'sun_games_mp_manual_host_v1';
 
 /**
- * Built-in default servers so "Çoklu Sunucu Havuzu" is populated out of the box
- * even when VITE_WS_HOSTS is not configured.
+ * Built-in default servers so "Çoklu Sunucu Havuzu" always shows BOTH
+ * Render (7/24 HTTPS) and Ev PC (direkt bağlantılı) out of the box!
  */
 const DEFAULT_POOL_HOSTS: string[] = [
   'wss://sun-games.onrender.com',
+  'http://ev.sunstudio.com.tr',
 ];
 
 function cleanHostUrl(raw: string): string {
@@ -228,14 +229,20 @@ export async function probeServerPool(timeoutMs = 3500): Promise<MpServerPoolSna
   probing = true;
   emitPoolUpdate();
 
+  // Skip browser-blocked mixed content (https -> http) gracefully without false errors
+  const pageIsHttps = typeof window !== 'undefined' && window.location.protocol === 'https:';
   const results = await Promise.all(
     hosts.map(async (host): Promise<MpServerNodeStatus> => {
       const label = hostToLabel(host);
+      const url = hostToHealthUrl(host);
+      if (pageIsHttps && url.startsWith('http://')) {
+        return { host, label, online: false, pingMs: null, players: 0, rooms: 0, score: 999998, checkedAt: Date.now() };
+      }
       const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
       const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
       const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
       try {
-        const res = await fetch(hostToHealthUrl(host), {
+        const res = await fetch(url, {
           cache: 'no-store',
           signal: ctrl?.signal,
         });

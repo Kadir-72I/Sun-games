@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   Copy,
@@ -15,13 +15,28 @@ import {
   getPingQuality,
   type MpChatMessage,
 } from '../engine/mpUtils';
+import { getP2PLiveStatus, subscribeP2PLiveStatus, type P2PLiveStatus } from '../engine/p2pMesh';
 import { generateQrMatrix } from '../engine/qrSvg';
 
 export const MpPingBadge: React.FC<{ pingMs: number | null; connected: boolean }> = ({
   pingMs,
   connected,
 }) => {
+  const [p2p, setP2p] = useState<P2PLiveStatus>(() => getP2PLiveStatus());
+  useEffect(() => subscribeP2PLiveStatus(setP2p), []);
+
   const q = getPingQuality(connected ? pingMs : null);
+  const iceTag =
+    p2p.active && p2p.icePath === 'host'
+      ? 'LAN'
+      : p2p.active && (p2p.icePath === 'srflx' || p2p.icePath === 'prflx')
+        ? 'NAT P2P'
+        : p2p.active
+          ? 'P2P'
+          : p2p.natLabel.includes('Symmetric')
+            ? 'NAT/WS'
+            : null;
+
   return (
     <span className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-black/45 px-2 py-0.5 font-mono text-[11px] font-bold">
       <Wifi className="h-3 w-3" style={{ color: connected ? q.color : '#fb7185' }} />
@@ -40,6 +55,18 @@ export const MpPingBadge: React.FC<{ pingMs: number | null; connected: boolean }
           />
         ))}
       </span>
+      {iceTag && (
+        <span
+          className={`rounded px-1 py-0 text-[9px] font-extrabold tracking-wider ${
+            p2p.active
+              ? 'bg-emerald-500/25 text-emerald-300'
+              : 'bg-amber-500/20 text-amber-300'
+          }`}
+          title={p2p.natLabel}
+        >
+          {p2p.active ? `⚡${iceTag}` : iceTag}
+        </span>
+      )}
     </span>
   );
 };

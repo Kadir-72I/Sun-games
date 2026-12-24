@@ -42,6 +42,12 @@ import {
   type MpGameKey,
 } from '../engine/mpUtils';
 import {
+  getP2PLiveStatus,
+  probeLocalNatType,
+  subscribeP2PLiveStatus,
+  type P2PLiveStatus,
+} from '../engine/p2pMesh';
+import {
   addCustomPoolServer,
   getServerPoolSnapshot,
   probeServerPool,
@@ -162,6 +168,7 @@ export function MultiplayerHubModal({
   const [bmPings, setBmPings] = useState<Record<string, { online: boolean; pingMs: number | null; testing?: boolean }>>({});
   const [serverPool, setServerPool] = useState<MpServerPoolSnapshot>(() => getServerPoolSnapshot());
   const [poolInput, setPoolInput] = useState('');
+  const [p2pStatus, setP2pStatus] = useState<P2PLiveStatus>(() => getP2PLiveStatus());
 
   // Tunnel
   const [tunnel, setTunnel] = useState<TunnelStatus>({
@@ -193,8 +200,13 @@ export function MultiplayerHubModal({
     const dlg = dialogRef.current;
     if (dlg && !dlg.open) dlg.showModal();
     const unsub = subscribeServerPool(setServerPool);
+    const unsubP2p = subscribeP2PLiveStatus(setP2pStatus);
     void probeServerPool();
-    return unsub;
+    void probeLocalNatType();
+    return () => {
+      unsub();
+      unsubP2p();
+    };
   }, []);
 
   const fetchRooms = useCallback(async () => {
@@ -625,11 +637,53 @@ export function MultiplayerHubModal({
                 </div>
               </div>
 
+              {/* Live WebRTC P2P & NAT Status Strip */}
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--p-border)] bg-[var(--p-surface-3)] px-3 py-2 text-[11px]">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    className={`rounded px-2 py-0.5 font-extrabold tracking-wide ${
+                      p2pStatus.active
+                        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                        : 'bg-sky-500/15 text-sky-300 border border-sky-500/35'
+                    }`}
+                  >
+                    {p2pStatus.active
+                      ? `⚡ WebRTC P2P AKTİF (${p2pStatus.peerCount} PC)`
+                      : 'WebRTC P2P: Hazır (Maçta Oto Bağlanır)'}
+                  </span>
+                  <span className="rounded border border-amber-500/35 bg-amber-500/12 px-2 py-0.5 font-bold text-amber-300">
+                    NAT: {p2pStatus.probing ? 'Ölçülüyor...' : p2pStatus.natLabel}
+                  </span>
+                  {p2pStatus.icePath !== 'none' && (
+                    <span className="rounded border border-purple-500/35 bg-purple-500/15 px-2 py-0.5 font-mono font-bold text-purple-200">
+                      ICE:{' '}
+                      {p2pStatus.icePath === 'host'
+                        ? 'LAN (Direkt)'
+                        : p2pStatus.icePath === 'srflx' || p2pStatus.icePath === 'prflx'
+                          ? 'NAT (STUN P2P)'
+                          : 'TURN Relay'}
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  disabled={p2pStatus.probing}
+                  onClick={() => void probeLocalNatType()}
+                  className="rounded border border-[var(--p-border-strong)] bg-[var(--p-surface-2)] px-2 py-0.5 text-[10px] font-semibold text-[var(--p-text)] hover:border-[var(--p-accent-border)] disabled:opacity-50 cursor-pointer"
+                >
+                  NAT Test
+                </button>
+              </div>
+
               {serverPool.hosts.length > 0 && (
                 <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
                   {serverPool.hosts.map((h) => {
                     const st = serverPool.statuses.find((s) => s.host === h);
                     const isActive = serverPool.activeHost === h;
+                    const isEvHttpOnHttps =
+                      typeof window !== 'undefined' &&
+                      window.location.protocol === 'https:' &&
+                      h.startsWith('http://');
                     return (
                       <div
                         key={h}
@@ -641,13 +695,25 @@ export function MultiplayerHubModal({
                       >
                         <button
                           type="button"
-                          onClick={() => setManualServerHost(h)}
+                          onClick={() => {
+                            if (isEvHttpOnHttps) {
+                              window.location.href = h;
+                            } else {
+                              setManualServerHost(h);
+                            }
+                          }}
                           className="min-w-0 flex-1 text-left cursor-pointer"
                         >
                           <div className="flex items-center gap-1.5 truncate font-mono text-[11px] font-bold">
                             <span
                               className={`inline-block h-2 w-2 rounded-full ${
-                                st?.online ? 'bg-emerald-400' : st ? 'bg-rose-400' : 'bg-slate-400'
+                                st?.online
+                                  ? 'bg-emerald-400'
+                                  : isEvHttpOnHttps
+                                    ? 'bg-sky-400'
+                                    : st
+                                      ? 'bg-rose-400'
+                                      : 'bg-slate-400'
                               }`}
                             />
                             <span className="truncate">{st?.label ?? h.replace(/^wss?:\/\//, '')}</span>
@@ -655,9 +721,11 @@ export function MultiplayerHubModal({
                           <div className="mt-0.5 text-[10px] text-[var(--p-text-muted)]">
                             {st?.online
                               ? `${st.pingMs} ms • ${st.players} oyuncu • ${st.rooms} oda`
-                              : st
-                                ? 'Çevrimdışı / Uykuda'
-                                : 'Ölçülüyor...'}
+                              : isEvHttpOnHttps
+                                ? 'HTTP Direkt — ping için tıkla / geç'
+                                : st
+                                  ? 'Çevrimdışı / Uykuda'
+                                  : 'Ölçülüyor...'}
                             {isActive ? (serverPool.manualHost ? ' • SEÇİLİ' : ' • OTO EN HIZLI') : ''}
                           </div>
                         </button>

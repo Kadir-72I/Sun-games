@@ -3,10 +3,28 @@ export type P2PSignalPayload =
   | { kind: 'answer'; sdp: string }
   | { kind: 'ice'; candidate: RTCIceCandidateInit };
 
+export type P2PIcePath = 'none' | 'host' | 'srflx' | 'prflx' | 'relay';
+
+export type NatTypeLabel =
+  | 'Bilinmiyor'
+  | 'Açık / Yerel Ağ (LAN)'
+  | 'Normal NAT (P2P Uygun)'
+  | 'Katı / Symmetric NAT (WS Yedek)'
+  | 'WebRTC Desteklenmiyor';
+
+export interface P2PLiveStatus {
+  active: boolean;
+  peerCount: number;
+  icePath: P2PIcePath;
+  natLabel: NatTypeLabel;
+  probing: boolean;
+  updatedAt: number;
+}
+
 export interface P2PMeshCallbacks {
   sendSignal: (toId: string, signal: P2PSignalPayload) => void;
   onData: (fromId: string, raw: string) => void;
-  onStatusChange?: (activeP2PPeers: number) => void;
+  onStatusChange?: (activeP2PPeers: number, icePath?: P2PIcePath) => void;
 }
 
 const RTC_CONFIG: RTCConfiguration = {
@@ -16,17 +34,123 @@ const RTC_CONFIG: RTCConfiguration = {
   ],
 };
 
+// Shared global status store so any HUD/Modal can display live WebRTC & NAT badges
+let globalStatus: P2PLiveStatus = {
+  active: false,
+  peerCount: 0,
+  icePath: 'none',
+  natLabel: 'Bilinmiyor',
+  probing: false,
+  updatedAt: Date.now(),
+};
+const statusListeners = new Set<(st: P2PLiveStatus) => void>();
+
+function emitGlobalStatus(patch: Partial<P2PLiveStatus>): void {
+  globalStatus = { ...globalStatus, ...patch, updatedAt: Date.now() };
+  for (const fn of statusListeners) {
+    try {
+      fn(globalStatus);
+    } catch {
+      // ignore
+    }
+  }
+}
+
+export function getP2PLiveStatus(): P2PLiveStatus {
+  return globalStatus;
+}
+
+export function subscribeP2PLiveStatus(fn: (st: P2PLiveStatus) => void): () => void {
+  statusListeners.add(fn);
+  fn(globalStatus);
+  return () => {
+    statusListeners.delete(fn);
+  };
+}
+
+/**
+ * Probes the current device's NAT / WebRTC readiness using Google STUN servers.
+ * Detects whether the player's network supports direct LAN/P2P, standard NAT hole-punching,
+ * or strict Symmetric NAT (which automatically falls back to Render WebSocket).
+ */
+export async function probeLocalNatType(timeoutMs = 3500): Promise<P2PLiveStatus> {
+  if (typeof RTCPeerConnection === 'undefined') {
+    emitGlobalStatus({ natLabel: 'WebRTC Desteklenmiyor', probing: false });
+    return globalStatus;
+  }
+  emitGlobalStatus({ probing: true });
+  return new Promise((resolve) => {
+    let settled = false;
+    const ports = new Set<string>();
+    let hasHost = false;
+    let hasSrflx = false;
+    let pc: RTCPeerConnection | null = null;
+
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      try {
+        pc?.close();
+      } catch {
+        // ignore
+      }
+      let natLabel: NatTypeLabel = 'Katı / Symmetric NAT (WS Yedek)';
+      if (ports.size > 1) {
+        natLabel = 'Katı / Symmetric NAT (WS Yedek)';
+      } else if (hasSrflx) {
+        natLabel = 'Normal NAT (P2P Uygun)';
+      } else if (hasHost) {
+        natLabel = 'Açık / Yerel Ağ (LAN)';
+      }
+      emitGlobalStatus({ natLabel, probing: false });
+      resolve(globalStatus);
+    };
+
+    const timer = setTimeout(finish, timeoutMs);
+    try {
+      pc = new RTCPeerConnection(RTC_CONFIG);
+      pc.createDataChannel('probe');
+      pc.onicecandidate = (ev) => {
+        if (!ev.candidate) {
+          clearTimeout(timer);
+          finish();
+          return;
+        }
+        const cand = ev.candidate.candidate || '';
+        if (cand.includes(' typ host ')) hasHost = true;
+        if (cand.includes(' typ srflx ')) {
+          hasSrflx = true;
+          const parts = cand.split(' ');
+          const port = parts[5];
+          if (port) ports.add(port);
+        }
+      };
+      void pc
+        .createOffer()
+        .then((offer) => pc?.setLocalDescription(offer))
+        .catch(() => {
+          clearTimeout(timer);
+          finish();
+        });
+    } catch {
+      clearTimeout(timer);
+      finish();
+    }
+  });
+}
+
 interface PeerEntry {
   pc: RTCPeerConnection;
   fastDc: RTCDataChannel | null;
   open: boolean;
+  icePath: P2PIcePath;
   pendingIce: RTCIceCandidateInit[];
 }
 
 /**
  * Browser-to-Browser WebRTC DataChannel Mesh (Minecraft Essential Mod style!).
- * - On the same school Wi-Fi / LAN, ICE automatically picks the direct local host candidate (1–3 ms!).
- * - Across different neighborhoods, ICE connects peer-to-peer over UDP (~20–35 ms!) with zero relay hop.
+ * - On the same school Wi-Fi / LAN / Ethernet, ICE picks the local host candidate (1–3 ms!).
+ * - Across different neighborhoods, ICE connects peer-to-peer over UDP (srflx NAT hole-punch).
  * - If a strict firewall blocks direct UDP, callers seamlessly fall back to WebSocket!
  */
 export class P2PRoomMesh {
@@ -50,8 +174,44 @@ export class P2PRoomMesh {
     return Boolean(p && p.open && p.fastDc?.readyState === 'open');
   }
 
+  private getDominantIcePath(): P2PIcePath {
+    let path: P2PIcePath = 'none';
+    for (const p of this.peers.values()) {
+      if (!p.open) continue;
+      if (p.icePath === 'host') return 'host';
+      if (p.icePath === 'srflx' || p.icePath === 'prflx') path = p.icePath;
+      else if (path === 'none' && p.icePath !== 'none') path = p.icePath;
+    }
+    return path;
+  }
+
   private notify(): void {
-    this.cb.onStatusChange?.(this.getOpenPeerCount());
+    const count = this.getOpenPeerCount();
+    const icePath = this.getDominantIcePath();
+    this.cb.onStatusChange?.(count, icePath);
+    emitGlobalStatus({
+      active: count > 0,
+      peerCount: count,
+      icePath,
+    });
+  }
+
+  private async inspectCandidatePair(entry: PeerEntry): Promise<void> {
+    try {
+      const stats = await entry.pc.getStats();
+      stats.forEach((report) => {
+        if (report.type === 'candidate-pair' && report.state === 'succeeded' && report.localCandidateId) {
+          const localCand = stats.get(report.localCandidateId) as { candidateType?: string } | undefined;
+          const ct = localCand?.candidateType;
+          if (ct === 'host' || ct === 'srflx' || ct === 'prflx' || ct === 'relay') {
+            entry.icePath = ct;
+            this.notify();
+          }
+        }
+      });
+    } catch {
+      // ignore stats error
+    }
   }
 
   private ensurePeer(peerId: string): PeerEntry | null {
@@ -60,7 +220,7 @@ export class P2PRoomMesh {
     if (existing) return existing;
 
     const pc = new RTCPeerConnection(RTC_CONFIG);
-    const entry: PeerEntry = { pc, fastDc: null, open: false, pendingIce: [] };
+    const entry: PeerEntry = { pc, fastDc: null, open: false, icePath: 'none', pendingIce: [] };
     this.peers.set(peerId, entry);
 
     pc.onicecandidate = (ev) => {
@@ -70,8 +230,11 @@ export class P2PRoomMesh {
     };
 
     pc.onconnectionstatechange = () => {
-      if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
+      if (pc.connectionState === 'connected') {
+        void this.inspectCandidatePair(entry);
+      } else if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
         entry.open = false;
+        entry.icePath = 'none';
         this.notify();
         this.closePeer(peerId);
       } else if (pc.connectionState === 'disconnected') {
@@ -91,6 +254,7 @@ export class P2PRoomMesh {
     entry.fastDc = dc;
     dc.onopen = () => {
       entry.open = true;
+      void this.inspectCandidatePair(entry);
       this.notify();
     };
     dc.onclose = () => {
