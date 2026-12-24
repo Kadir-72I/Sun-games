@@ -47,6 +47,26 @@ export interface Vec3 {
   z: number;
 }
 
+export interface RoundHistoryEntry {
+  round: number;
+  winner: TeamId;
+  winType: 'elim' | 'bomb' | 'defuse' | 'time';
+  mvpName?: string;
+}
+
+export interface DeathImpulseMeta {
+  x: number;
+  y: number;
+  z: number;
+  hitZone: HitZone;
+  weapon: WeaponId | GrenadeId | 'c4';
+  killerId: string;
+  killerName: string;
+  killerTeam: TeamId;
+  killerDmg: number;
+  killerHits: number;
+}
+
 export interface WeaponDef {
   id: WeaponId;
   name: string;
@@ -137,17 +157,26 @@ export interface StrikePlayer {
   sprayIndex: number;
   lastShotAt: number;
   switchedAt: number;
+  lastSlot: EquippedSlot;
   aimPunchPitch: number;
   aimPunchYaw: number;
   scopeLevel: 0 | 1 | 2;
+  burstMode: boolean;
+  silencerAttached: boolean;
+  silencerToggleUntil: number;
+  lastAltActionAt: number;
+  roundKills: number;
   inspectUntil: number;
   flashBlindUntil: number;
   flashStrength: number; // 0..1
+  flashedById?: string;
+  flashedByAt?: number;
   spawnProtectUntil: number;
   plantingProgress: number; // 0..1
   defusingProgress: number; // 0..1
   deathAt: number;
   respawnAt: number;
+  deathImpulse?: DeathImpulseMeta;
   equippedSkins: Partial<Record<WeaponId, SkinId>>;
   lastAnim: 'Idle' | 'Run' | 'CrouchIdle' | 'CrouchWalk' | 'Shoot' | 'Reload' | 'Death';
   lastHitAt: number;
@@ -161,6 +190,11 @@ export interface DroppedWeapon {
   x: number;
   y: number;
   z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  yaw: number;
+  settled: boolean;
   ammoInMag: number;
   ammoReserve: number;
   skinId?: SkinId;
@@ -222,6 +256,9 @@ export interface KillFeedEntry {
   killerId: string;
   killerName: string;
   killerTeam: TeamId;
+  assisterName?: string;
+  assisterTeam?: TeamId;
+  flashAssist?: boolean;
   victimId: string;
   victimName: string;
   victimTeam: TeamId;
@@ -234,7 +271,23 @@ export interface KillFeedEntry {
 
 export interface StrikeVfxEvent {
   id: number;
-  kind: 'shot' | 'hit' | 'kill' | 'reload' | 'explosion' | 'flash_pop' | 'smoke_bloom' | 'molotov_break' | 'c4_explode' | 'footstep' | 'radio';
+  kind:
+    | 'shot'
+    | 'hit'
+    | 'kill'
+    | 'reload'
+    | 'silencer_toggle'
+    | 'burst_toggle'
+    | 'knife_stab'
+    | 'bomb_plant'
+    | 'bomb_defuse'
+    | 'explosion'
+    | 'flash_pop'
+    | 'smoke_bloom'
+    | 'molotov_break'
+    | 'c4_explode'
+    | 'footstep'
+    | 'radio';
   x: number;
   y: number;
   z: number;
@@ -243,9 +296,11 @@ export interface StrikeVfxEvent {
   tz?: number;
   actorId?: string;
   weaponId?: WeaponId;
+  suppressed?: boolean;
   hitZone?: HitZone;
   headshot?: boolean;
   wallbang?: boolean;
+  killStreak?: number;
   surface?: 'stone' | 'wood' | 'metal' | 'flesh';
   text?: string;
 }
@@ -269,12 +324,15 @@ export interface StrikeGameState {
   phaseEndsAt: number;
   roundNumber: number;
   maxRounds: number;
+  overtime: boolean;
   ctScore: number;
   tScore: number;
   ctLossStreak: number;
   tLossStreak: number;
   roundWinner: TeamId | null;
   roundEndReason: string;
+  roundMvp: { playerId: string; playerName: string; team: TeamId; reason: string } | null;
+  roundHistory: RoundHistoryEntry[];
   matchWinner: TeamId | 'draw' | null;
   players: StrikePlayer[];
   droppedWeapons: DroppedWeapon[];
@@ -301,6 +359,7 @@ export interface StrikePlayerInput {
   use: boolean;
   drop: boolean;
   inspect: boolean;
+  quickSwitch?: boolean;
   selectSlot?: EquippedSlot;
   selectGrenade?: GrenadeId;
   buyItem?: { kind: 'weapon' | 'armor' | 'helmet' | 'kit' | 'grenade' | 'refund'; id: string };

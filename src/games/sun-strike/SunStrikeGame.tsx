@@ -44,6 +44,8 @@ export const SunStrikeGame: React.FC<GameComponentProps> = ({ onExitToPortal }) 
   const [modalTab, setModalTab] = useState<'arsenal' | 'settings' | null>(null);
   const [assetsLoaded, setAssetsLoaded] = useState(false);
   const [hitmarker, setHitmarker] = useState<{ at: number; head: boolean }>({ at: -10, head: false });
+  const [spectateIndex, setSpectateIndex] = useState(0);
+  const [multiKill, setMultiKill] = useState<{ streak: number; at: number; headshot: boolean } | null>(null);
 
   // Multiplayer state
   const [mpConnected, setMpConnected] = useState(false);
@@ -72,6 +74,7 @@ export const SunStrikeGame: React.FC<GameComponentProps> = ({ onExitToPortal }) 
   const mouseDownRef = useRef({ left: false, right: false });
   const lookRef = useRef({ yaw: 0, pitch: 0, initialized: false });
   const pendingSlotRef = useRef<EquippedSlot | undefined>(undefined);
+  const pendingQuickSwitchRef = useRef(false);
   const pendingBuyRef = useRef<StrikePlayerInput['buyItem']>(undefined);
   const pendingRadioRef = useRef<string | undefined>(undefined);
   const processedAudioEvRef = useRef(0);
@@ -134,7 +137,10 @@ export const SunStrikeGame: React.FC<GameComponentProps> = ({ onExitToPortal }) 
       matchSavedRef.current = false;
       processedAudioEvRef.current = 0;
       lastC4BeepAtRef.current = 0;
+      pendingQuickSwitchRef.current = false;
       lookRef.current.initialized = false;
+      setSpectateIndex(0);
+      setMultiKill(null);
       setShowBuyMenu(false);
       setShowRadio(false);
       setShowScoreboard(false);
@@ -271,6 +277,14 @@ export const SunStrikeGame: React.FC<GameComponentProps> = ({ onExitToPortal }) 
     const onMouseDown = (e: MouseEvent) => {
       if (showBuyRef.current || modalTabRef.current) return;
       if (document.pointerLockElement !== canvasRef.current) return;
+      const st = stateRef.current;
+      const myId = isMpMatchRef.current ? mpPlayerIdRef.current : 'local_player';
+      const me = st?.players.find((p) => p.id === myId) ?? st?.players.find((p) => p.isLocal);
+      if (me && !me.alive) {
+        if (e.button === 0) setSpectateIndex((idx) => idx + 1);
+        if (e.button === 2) setSpectateIndex((idx) => idx - 1);
+        return;
+      }
       if (e.button === 0) mouseDownRef.current.left = true;
       if (e.button === 2) mouseDownRef.current.right = true;
     };
@@ -312,6 +326,18 @@ export const SunStrikeGame: React.FC<GameComponentProps> = ({ onExitToPortal }) 
       }
 
       keysRef.current.add(e.code);
+      if (e.code === 'Space' && !showBuyRef.current && !modalTabRef.current) {
+        const st = stateRef.current;
+        const myId = isMpMatchRef.current ? mpPlayerIdRef.current : 'local_player';
+        const me = st?.players.find((p) => p.id === myId) ?? st?.players.find((p) => p.isLocal);
+        if (me && !me.alive) {
+          setSpectateIndex((idx) => idx + 1);
+        }
+      }
+      if (e.code === 'KeyQ' && !showBuyRef.current && !modalTabRef.current) {
+        pendingQuickSwitchRef.current = true;
+        strikeAudio.playEquip();
+      }
       if (e.code === 'Digit1') { pendingSlotRef.current = 'primary'; strikeAudio.playEquip(); }
       if (e.code === 'Digit2') { pendingSlotRef.current = 'secondary'; strikeAudio.playEquip(); }
       if (e.code === 'Digit3') { pendingSlotRef.current = 'knife'; strikeAudio.playEquip(); }
@@ -384,11 +410,13 @@ export const SunStrikeGame: React.FC<GameComponentProps> = ({ onExitToPortal }) 
         use: !menuBlocking && keys.has('KeyE'),
         drop: !menuBlocking && keys.has('KeyG'),
         inspect: !menuBlocking && keys.has('KeyF'),
+        quickSwitch: !menuBlocking && pendingQuickSwitchRef.current,
         selectSlot: pendingSlotRef.current,
         buyItem: pendingBuyRef.current,
         radioCode: pendingRadioRef.current,
       };
       pendingSlotRef.current = undefined;
+      pendingQuickSwitchRef.current = false;
       pendingBuyRef.current = undefined;
       pendingRadioRef.current = undefined;
 
@@ -424,7 +452,9 @@ export const SunStrikeGame: React.FC<GameComponentProps> = ({ onExitToPortal }) 
             cur.mode === 'wingman',
           );
         }
-        const urgent = Boolean(input.fire || input.buyItem || input.selectSlot || input.reload || input.drop);
+        const urgent = Boolean(
+          input.fire || input.altFire || input.buyItem || input.selectSlot || input.quickSwitch || input.reload || input.drop,
+        );
         if (urgent || nowMs - lastNetSync >= 33) {
           lastNetSync = nowMs;
           mpClientRef.current.sendClientInput(input, !urgent);
@@ -440,15 +470,29 @@ export const SunStrikeGame: React.FC<GameComponentProps> = ({ onExitToPortal }) 
           processedAudioEvRef.current = ev.id;
           const dist = listener ? Math.hypot(ev.x - listener.x, ev.z - listener.z) : 0;
           if (ev.kind === 'shot' && ev.weaponId) {
-            strikeAudio.playShot(ev.weaponId, ev.actorId === myId ? 0 : dist);
+            strikeAudio.playShot(ev.weaponId, ev.actorId === myId ? 0 : dist, ev.suppressed);
           } else if (ev.kind === 'reload' && ev.actorId === myId && ev.weaponId) {
             strikeAudio.playReload(ev.weaponId);
+          } else if (ev.kind === 'silencer_toggle' && (ev.actorId === myId || dist < 12)) {
+            strikeAudio.playSilencerToggle();
+          } else if (ev.kind === 'burst_toggle' && ev.actorId === myId) {
+            strikeAudio.playUiClick();
+          } else if (ev.kind === 'knife_stab' && (ev.actorId === myId || dist < 10)) {
+            strikeAudio.playKnifeStab();
+          } else if (ev.kind === 'bomb_plant') {
+            strikeAudio.playBombPlanted();
+          } else if (ev.kind === 'bomb_defuse') {
+            strikeAudio.playBombDefused();
           } else if (ev.kind === 'hit' && ev.actorId === myId) {
             setHitmarker({ at: st.simTime, head: ev.hitZone === 'head' });
             if (ev.hitZone === 'head') strikeAudio.playHeadshotDink();
             else strikeAudio.playBodyHit();
           } else if (ev.kind === 'kill' && ev.actorId === myId) {
-            strikeAudio.playKillConfirm(Boolean(ev.headshot));
+            const streak = ev.killStreak ?? 1;
+            strikeAudio.playKillConfirm(Boolean(ev.headshot), streak);
+            if (streak >= 2) {
+              setMultiKill({ streak, at: st.simTime, headshot: Boolean(ev.headshot) });
+            }
           } else if (ev.kind === 'footstep') {
             strikeAudio.playFootstep(ev.actorId === myId ? 0 : dist);
           } else if (ev.kind === 'explosion' || ev.kind === 'c4_explode') {
@@ -544,6 +588,14 @@ export const SunStrikeGame: React.FC<GameComponentProps> = ({ onExitToPortal }) 
     uiState?.players[0] ??
     null;
 
+  const spectatingPlayer = (() => {
+    if (!uiState || !localPlayer || localPlayer.alive) return null;
+    const mates = uiState.players.filter((p) => p.alive && p.team === localPlayer.team);
+    const pool = mates.length > 0 ? mates : uiState.players.filter((p) => p.alive);
+    if (pool.length === 0) return null;
+    return pool[Math.abs(spectateIndex) % pool.length] ?? null;
+  })();
+
   const handleLeaveToLobby = () => {
     document.exitPointerLock?.();
     simRef.current = null;
@@ -618,6 +670,7 @@ export const SunStrikeGame: React.FC<GameComponentProps> = ({ onExitToPortal }) 
           <Strike3DViewport
             stateRef={stateRef}
             localPlayerId={activePlayerId}
+            spectateIndex={spectateIndex}
             quality={save.settings.quality}
             fov={save.settings.fov}
             onPointerLockChange={setPointerLocked}
@@ -655,6 +708,8 @@ export const SunStrikeGame: React.FC<GameComponentProps> = ({ onExitToPortal }) 
             <StrikeHud
               state={uiState}
               localPlayer={localPlayer}
+              spectatingPlayer={spectatingPlayer}
+              multiKill={multiKill}
               crosshair={save.settings.crosshair}
               pointerLocked={pointerLocked || showBuyMenu || Boolean(modalTab) || uiState.phase === 'match_end'}
               showScoreboard={showScoreboard}

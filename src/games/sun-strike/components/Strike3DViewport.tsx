@@ -2,6 +2,7 @@ import React, { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
+import { DUST2, getActiveColliders, getWalkableFloorY } from '../dust2Data';
 import { getEyeHeight } from '../physics';
 import { drawSkinTextureCanvas, WEAPON_SKINS } from '../skins';
 import type {
@@ -17,6 +18,7 @@ import { ALL_GRENADE_IDS, ALL_WEAPON_IDS, GRENADES, WEAPONS } from '../weapons';
 interface Strike3DViewportProps {
   stateRef: React.MutableRefObject<StrikeGameState | null>;
   localPlayerId: string;
+  spectateIndex?: number;
   quality: GraphicsQuality;
   fov: number;
   onPointerLockChange?: (locked: boolean) => void;
@@ -24,8 +26,45 @@ interface Strike3DViewportProps {
   onAssetsLoaded?: () => void;
 }
 
+interface RagdollJoint {
+  bone: THREE.Object3D;
+  baseRot: THREE.Euler;
+  rx: number;
+  ry: number;
+  rz: number;
+  vrx: number;
+  vry: number;
+  vrz: number;
+  tx: number;
+  ty: number;
+  tz: number;
+}
+
+interface RagdollState {
+  active: boolean;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  pitch: number;
+  roll: number;
+  yaw: number;
+  vPitch: number;
+  vRoll: number;
+  vYaw: number;
+  targetPitch: number;
+  targetRoll: number;
+  bounces: number;
+  bloodSpawned: boolean;
+  elapsed: number;
+  joints: RagdollJoint[];
+}
+
 interface RemoteRigEntry {
   root: THREE.Group;
+  clone: THREE.Group;
   mixer: THREE.AnimationMixer;
   actions: Map<string, THREE.AnimationAction>;
   currentAnim: string;
@@ -33,6 +72,16 @@ interface RemoteRigEntry {
   weaponAnchor: THREE.Object3D | null;
   attachedWeaponId: string;
   attachedWeaponObj: THREE.Object3D | null;
+  bones: Map<string, THREE.Object3D>;
+  restRots: Map<string, THREE.Euler>;
+  wasAlive: boolean;
+  ragdoll: RagdollState | null;
+}
+
+interface BloodPoolItem {
+  mesh: THREE.Mesh;
+  targetScale: number;
+  expiresAt: number;
 }
 
 interface TracerItem {
@@ -144,6 +193,7 @@ function createSkyDome(): THREE.Mesh {
 export const Strike3DViewport: React.FC<Strike3DViewportProps> = ({
   stateRef,
   localPlayerId,
+  spectateIndex = 0,
   quality,
   fov,
   onPointerLockChange,
@@ -154,6 +204,7 @@ export const Strike3DViewport: React.FC<Strike3DViewportProps> = ({
   const qualityRef = useRef(quality);
   const fovRef = useRef(fov);
   const localIdRef = useRef(localPlayerId);
+  const spectateIdxRef = useRef(spectateIndex);
   const callbacksRef = useRef({ onPointerLockChange, onCanvasReady, onAssetsLoaded });
 
   useEffect(() => {
@@ -165,6 +216,9 @@ export const Strike3DViewport: React.FC<Strike3DViewportProps> = ({
   useEffect(() => {
     localIdRef.current = localPlayerId;
   }, [localPlayerId]);
+  useEffect(() => {
+    spectateIdxRef.current = spectateIndex;
+  }, [spectateIndex]);
   useEffect(() => {
     callbacksRef.current = { onPointerLockChange, onCanvasReady, onAssetsLoaded };
   }, [onPointerLockChange, onCanvasReady, onAssetsLoaded]);
@@ -330,6 +384,7 @@ export const Strike3DViewport: React.FC<Strike3DViewportProps> = ({
     const casings: CasingItem[] = [];
     const decals: DecalItem[] = [];
     const particles: ImpactParticle[] = [];
+    const bloodPools: BloodPoolItem[] = [];
     let lastProcessedEventId = 0;
 
     // Shared VFX geometries & materials
@@ -337,6 +392,14 @@ export const Strike3DViewport: React.FC<Strike3DViewportProps> = ({
     const casingGeo = new THREE.CylinderGeometry(0.0045, 0.0045, 0.020, 6);
     const casingMat = new THREE.MeshStandardMaterial({ color: '#e6b84c', metalness: 0.9, roughness: 0.25 });
     const decalGeo = new THREE.CircleGeometry(0.055, 8);
+    const bloodPoolGeo = new THREE.CircleGeometry(0.58, 18);
+    bloodPoolGeo.rotateX(-Math.PI * 0.5);
+    const bloodPoolMat = new THREE.MeshBasicMaterial({
+      color: '#5a090c',
+      transparent: true,
+      opacity: 0.86,
+      depthWrite: false,
+    });
     const decalStoneMat = new THREE.MeshBasicMaterial({ color: '#1a1816', side: THREE.DoubleSide, transparent: true, opacity: 0.85, depthWrite: false });
     const decalWoodMat = new THREE.MeshBasicMaterial({ color: '#2b1e12', side: THREE.DoubleSide, transparent: true, opacity: 0.85, depthWrite: false });
     const bloodMat = new THREE.MeshBasicMaterial({ color: '#991b1b', transparent: true, opacity: 0.88 });
@@ -347,7 +410,7 @@ export const Strike3DViewport: React.FC<Strike3DViewportProps> = ({
     const woodSplinterMat = new THREE.MeshBasicMaterial({ color: '#9a6838', transparent: true, opacity: 0.9 });
     const bloodDropMat = new THREE.MeshBasicMaterial({ color: '#b91c1c', transparent: true, opacity: 0.92 });
 
-    // Current viewmodel state
+    // Current viewmodel & death-cam state
     let vmKey = '';
     let vmWeaponObj: THREE.Object3D | null = null;
     let vmArmsObj: THREE.Object3D | null = null;
@@ -359,15 +422,35 @@ export const Strike3DViewport: React.FC<Strike3DViewportProps> = ({
     let vmRecoil = 0;
     let vmRecoilRoll = 0;
     let vmSlash = 0;
+    let vmStab = 0;
     let vmFlashTimer = 0;
     let lastLocalShotAt = 0;
+    let lastLocalAltAt = 0;
     let lastLocalSwitchedAt = -1;
     let vmDrawProgress = 1;
     let walkBobPhase = 0;
     let smoothEyeY = 1.60;
     let wasGrounded = true;
     let landingDip = 0;
+    let prevCamYaw = 0;
+    let prevCamPitch = 0;
+    let vmSwayX = 0;
+    let vmSwayY = 0;
+    let localDeathRollDir = 1;
+    let localWasAlive = true;
     const tmpMuzzlePos = new THREE.Vector3();
+
+    const spawnBloodPool = (x: number, y: number, z: number, now: number) => {
+      if (bloodPools.length >= 16) {
+        const old = bloodPools.shift()!;
+        scene.remove(old.mesh);
+      }
+      const m = new THREE.Mesh(bloodPoolGeo, bloodPoolMat);
+      m.position.set(x, y + 0.025, z);
+      m.scale.setScalar(0.15);
+      scene.add(m);
+      bloodPools.push({ mesh: m, targetScale: 0.78 + Math.random() * 0.55, expiresAt: now + 35 });
+    };
 
     const spawnImpactBurst = (x: number, y: number, z: number, surface: string | undefined, now: number) => {
       const count = surface === 'flesh' ? 7 : surface === 'metal' ? 6 : 5;
@@ -548,11 +631,17 @@ export const Strike3DViewport: React.FC<Strike3DViewportProps> = ({
       if (!tpl) return null;
 
       const clone = SkeletonUtils.clone(tpl.scene) as THREE.Group;
+      const bones = new Map<string, THREE.Object3D>();
+      const restRots = new Map<string, THREE.Euler>();
       clone.traverse((o) => {
         const m = o as THREE.Mesh;
         if (m.isMesh) {
           m.castShadow = true;
           m.receiveShadow = true;
+        }
+        if ((o as THREE.Bone).isBone || o.type === 'Bone') {
+          bones.set(o.name, o);
+          restRots.set(o.name, o.rotation.clone());
         }
       });
       const mixer = new THREE.AnimationMixer(clone);
@@ -576,6 +665,7 @@ export const Strike3DViewport: React.FC<Strike3DViewportProps> = ({
 
       const entry: RemoteRigEntry = {
         root,
+        clone,
         mixer,
         actions,
         currentAnim: 'Idle',
@@ -583,9 +673,201 @@ export const Strike3DViewport: React.FC<Strike3DViewportProps> = ({
         weaponAnchor,
         attachedWeaponId: '',
         attachedWeaponObj: null,
+        bones,
+        restRots,
+        wasAlive: p.alive,
+        ragdoll: null,
       };
       remoteRigs.set(p.id, entry);
       return entry;
+    };
+
+    /** Launch authentic multi-bone 3D CS2 Physics Ragdoll from fatal hit impulse! */
+    const startRagdoll = (rig: RemoteRigEntry, p: StrikePlayer) => {
+      rig.mixer.stopAllAction();
+      const imp = p.deathImpulse ?? {
+        x: (Math.random() - 0.5) * 4.0,
+        y: 2.2,
+        z: (Math.random() - 0.5) * 4.0,
+        hitZone: 'chest' as const,
+      };
+      const vx = Math.max(-11, Math.min(11, imp.x * 0.72 + p.vx * 0.5));
+      const vz = Math.max(-11, Math.min(11, imp.z * 0.72 + p.vz * 0.5));
+      const vy = Math.max(0.8, Math.min(7.5, imp.y * 0.65 + (p.grounded ? 1.1 : 0.4)));
+
+      // Determine fall direction (shot in front -> falls flat on back; shot in back -> falls face-down!)
+      const fwdX = -Math.sin(p.yaw);
+      const fwdZ = -Math.cos(p.yaw);
+      const frontDot = vx * fwdX + vz * fwdZ;
+      const fallBackward = frontDot <= 0; // bullet going opposite to facing -> fall backward!
+      const isHeadshot = imp.hitZone === 'head';
+      const targetPitch = fallBackward ? -Math.PI * 0.49 : Math.PI * 0.49;
+      const sideSign = Math.random() < 0.5 ? -1 : 1;
+      const targetRoll = sideSign * (0.18 + Math.random() * 0.28);
+
+      const joints: RagdollJoint[] = [];
+      const addJoint = (name: string, tx: number, ty: number, tz: number, kickX = 0, kickZ = 0) => {
+        const b = rig.bones.get(name);
+        const rest = rig.restRots.get(name);
+        if (!b || !rest) return;
+        joints.push({
+          bone: b,
+          baseRot: rest.clone(),
+          rx: b.rotation.x - rest.x,
+          ry: b.rotation.y - rest.y,
+          rz: b.rotation.z - rest.z,
+          vrx: kickX,
+          vry: (Math.random() - 0.5) * 2.4,
+          vrz: kickZ,
+          tx,
+          ty,
+          tz,
+        });
+      };
+
+      // Sculpt natural asymmetric CS2 limp ragdoll target joint poses!
+      const hsMult = isHeadshot ? 1.65 : 1.0;
+      addJoint('Spine', fallBackward ? -0.22 : 0.28, sideSign * 0.14, sideSign * 0.12, (fallBackward ? -3.5 : 3.2) * hsMult, sideSign * 1.8);
+      addJoint('Chest', fallBackward ? -0.18 : 0.22, -sideSign * 0.10, sideSign * 0.10, (fallBackward ? -3.8 : 2.8) * hsMult, 0);
+      addJoint('Head', (fallBackward ? -0.52 : 0.45) * hsMult, sideSign * 0.55, sideSign * 0.35, (fallBackward ? -9.5 : 6.0) * hsMult, sideSign * 4.5);
+      // Arms fling out asymmetrically & splay limp onto Dust II sand!
+      addJoint('UpperArm_L', -0.45 + Math.random() * 0.5, 0.25, -0.75 - Math.random() * 0.45, -4.5, -5.2);
+      addJoint('Forearm_L', 0.35 + Math.random() * 0.5, 0.1, -0.35, 3.2, -2.5);
+      addJoint('UpperArm_R', -0.35 - Math.random() * 0.4, -0.25, 0.65 + Math.random() * 0.55, -3.8, 5.6);
+      addJoint('Forearm_R', 0.42 + Math.random() * 0.45, -0.15, 0.35, 2.8, 2.8);
+      // Legs buckle at knees & sprawl naturally
+      addJoint('Thigh_L', fallBackward ? 0.22 : -0.18, 0.18, -0.22 - Math.random() * 0.2, 2.2, -1.8);
+      addJoint('Shin_L', 0.45 + Math.random() * 0.55, 0, 0, 4.5, 0);
+      addJoint('Thigh_R', fallBackward ? 0.14 : -0.24, -0.20, 0.24 + Math.random() * 0.25, 1.8, 2.1);
+      addJoint('Shin_R', 0.25 + Math.random() * 0.65, 0, 0, 3.6, 0);
+
+      rig.ragdoll = {
+        active: true,
+        x: rig.root.position.x,
+        y: rig.root.position.y,
+        z: rig.root.position.z,
+        vx,
+        vy,
+        vz,
+        pitch: 0,
+        roll: 0,
+        yaw: rig.root.rotation.y,
+        vPitch: (fallBackward ? -5.8 : 5.8) * (isHeadshot ? 1.25 : 1.0),
+        vRoll: sideSign * (1.8 + Math.random() * 1.4),
+        vYaw: sideSign * (1.2 + Math.random() * 1.8),
+        targetPitch,
+        targetRoll,
+        bounces: 0,
+        bloodSpawned: false,
+        elapsed: 0,
+        joints,
+      };
+    };
+
+    const stepRagdoll = (rig: RemoteRigEntry, dt: number, now: number, wingman: boolean) => {
+      const rd = rig.ragdoll;
+      if (!rd || !rd.active) return;
+      rd.elapsed += dt;
+
+      // Gravity & horizontal travel
+      rd.vy -= 18.5 * dt;
+      let nx = rd.x + rd.vx * dt;
+      let ny = rd.y + rd.vy * dt;
+      let nz = rd.z + rd.vz * dt;
+
+      // Elastic wall-slap collision against Dust II walls & crates!
+      const colliders = getActiveColliders(wingman);
+      for (const box of colliders) {
+        if (ny + 0.9 < box.y0 || ny > box.y1) continue;
+        if (nx > box.x0 - 0.36 && nx < box.x1 + 0.36 && nz > box.z0 - 0.36 && nz < box.z1 + 0.36) {
+          const dLeft = Math.abs(nx - (box.x0 - 0.36));
+          const dRight = Math.abs(nx - (box.x1 + 0.36));
+          const dFront = Math.abs(nz - (box.z0 - 0.36));
+          const dBack = Math.abs(nz - (box.z1 + 0.36));
+          const m = Math.min(dLeft, dRight, dFront, dBack);
+          if (m === dLeft || m === dRight) {
+            nx = m === dLeft ? box.x0 - 0.38 : box.x1 + 0.38;
+            rd.vx = -rd.vx * 0.35;
+          } else {
+            nz = m === dFront ? box.z0 - 0.38 : box.z1 + 0.38;
+            rd.vz = -rd.vz * 0.35;
+          }
+          rd.vYaw *= -0.5;
+        }
+      }
+      nx = Math.max(DUST2.bounds.minX + 1.2, Math.min(DUST2.bounds.maxX - 1.2, nx));
+      nz = Math.max(DUST2.bounds.minZ + 1.2, Math.min(DUST2.bounds.maxZ - 1.2, nz));
+
+      // Floor / Stair / Ramp contact & bounce damping!
+      const floorY = getWalkableFloorY(nx, nz, rd.y, wingman);
+      const bodyThickness = 0.14;
+      if (ny <= floorY + bodyThickness) {
+        ny = floorY + bodyThickness;
+        if (Math.abs(rd.vy) > 1.6 && rd.bounces < 2) {
+          rd.vy = -rd.vy * 0.26;
+          rd.vx *= 0.52;
+          rd.vz *= 0.52;
+          rd.bounces += 1;
+        } else {
+          rd.vy = 0;
+          const groundDrag = Math.exp(-9.5 * dt);
+          rd.vx *= groundDrag;
+          rd.vz *= groundDrag;
+        }
+        if (!rd.bloodSpawned) {
+          rd.bloodSpawned = true;
+          spawnBloodPool(nx, floorY, nz, now);
+        }
+      }
+
+      rd.x = nx;
+      rd.y = ny;
+      rd.z = nz;
+
+      // Angular body fall spring-damper settling flat onto Dust II surface!
+      const kAng = 26.0;
+      const dAng = 7.2;
+      rd.vPitch += ((rd.targetPitch - rd.pitch) * kAng - rd.vPitch * dAng) * dt;
+      rd.vRoll += ((rd.targetRoll - rd.roll) * kAng - rd.vRoll * dAng) * dt;
+      rd.vYaw *= Math.exp(-5.5 * dt);
+      rd.pitch += rd.vPitch * dt;
+      rd.roll += rd.vRoll * dt;
+      rd.yaw += rd.vYaw * dt;
+
+      rig.root.position.set(rd.x, rd.y, rd.z);
+      rig.root.rotation.order = 'YXZ';
+      rig.root.rotation.set(rd.pitch, rd.yaw, rd.roll);
+
+      // Step every articulated limb bone spring-damper!
+      const kJ = 24.0;
+      const dJ = 6.2;
+      for (const j of rd.joints) {
+        j.vrx += ((j.tx - j.rx) * kJ - j.vrx * dJ) * dt;
+        j.vry += ((j.ty - j.ry) * kJ - j.vry * dJ) * dt;
+        j.vrz += ((j.tz - j.rz) * kJ - j.vrz * dJ) * dt;
+        j.rx += j.vrx * dt;
+        j.ry += j.vry * dt;
+        j.rz += j.vrz * dt;
+        j.bone.rotation.set(j.baseRot.x + j.rx, j.baseRot.y + j.ry, j.baseRot.z + j.rz);
+      }
+
+      if (rd.elapsed > 3.6 && Math.hypot(rd.vx, rd.vz) < 0.05 && Math.abs(rd.vy) < 0.05) {
+        rd.active = false;
+      }
+    };
+
+    const resetRigFromRagdoll = (rig: RemoteRigEntry) => {
+      rig.ragdoll = null;
+      rig.root.rotation.set(0, rig.root.rotation.y, 0);
+      for (const [name, rest] of rig.restRots.entries()) {
+        const b = rig.bones.get(name);
+        if (b) b.rotation.copy(rest);
+      }
+      const idle = rig.actions.get('Idle');
+      if (idle) {
+        rig.currentAnim = 'Idle';
+        idle.reset().play();
+      }
     };
 
     // Main Render Loop
@@ -606,12 +888,21 @@ export const Strike3DViewport: React.FC<Strike3DViewportProps> = ({
         st.players[0];
       if (!local) return;
 
-      // Determine camera owner (spectate alive teammate if local player is dead!)
-      const camPlayer = local.alive
-        ? local
-        : st.players.find((p) => p.alive && p.team === local.team) ??
-          st.players.find((p) => p.alive) ??
-          local;
+      // Track local death moment for 2.1s First-Person CS2 Ragdoll Death Cam before Spectator cut!
+      if (localWasAlive && !local.alive) {
+        localDeathRollDir = Math.random() < 0.5 ? -1 : 1;
+      }
+      localWasAlive = local.alive;
+      const deathAge = !local.alive ? Math.max(0, st.simTime - local.deathAt) : 0;
+      const inDeathCam = !local.alive && deathAge < 2.15;
+
+      // Determine camera owner (alive local -> death cam -> cycleable teammate spectator!)
+      const specCandidates = st.players.filter((p) => p.alive && p.team === local.team);
+      const allAlive = specCandidates.length > 0 ? specCandidates : st.players.filter((p) => p.alive);
+      const camPlayer =
+        local.alive || inDeathCam
+          ? local
+          : allAlive[Math.abs(spectateIdxRef.current) % Math.max(1, allAlive.length)] ?? local;
 
       // Smooth crouch eye-height transition, jump landing shock dip & AWP zoom FOV!
       const targetEye = getEyeHeight(camPlayer.crouching);
@@ -623,22 +914,46 @@ export const Strike3DViewport: React.FC<Strike3DViewportProps> = ({
       landingDip = Math.max(0, landingDip - dt * 0.48);
 
       const targetFov =
-        camPlayer.scopeLevel === 2 ? 19 : camPlayer.scopeLevel === 1 ? 42 : fovRef.current;
+        camPlayer.alive && camPlayer.scopeLevel === 2
+          ? 19
+          : camPlayer.alive && camPlayer.scopeLevel === 1
+            ? 42
+            : fovRef.current;
       if (Math.abs(camera.fov - targetFov) > 0.15) {
         camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 18);
         camera.updateProjectionMatrix();
       }
 
-      // Authentic CS2 Camera Viewpunch Tracking (view_recoil_tracking ≈ 0.52 pitch / 0.45 yaw!)
-      const punchPitch = camPlayer.aimPunchPitch ?? 0;
-      const punchYaw = camPlayer.aimPunchYaw ?? 0;
-      camera.position.set(camPlayer.x, camPlayer.y + smoothEyeY - landingDip, camPlayer.z);
-      camera.rotation.order = 'YXZ';
-      camera.rotation.set(
-        camPlayer.pitch + punchPitch * 0.52,
-        camPlayer.yaw + punchYaw * 0.45,
-        vmRecoilRoll * 0.018,
-      );
+      if (inDeathCam) {
+        // Authentic CS2 First-Person Ragdoll Collapse Cam: drops smoothly to floor with head roll & sky/killer tilt!
+        const tFall = Math.min(1, deathAge / 0.72);
+        const ease = 1 - Math.pow(1 - tFall, 3);
+        const imp = local.deathImpulse;
+        const drift = ease * 0.35;
+        const eyeDrop = 1.56 * (1 - ease) + 0.26 * ease;
+        camera.position.set(
+          local.x + (imp ? Math.max(-1.2, Math.min(1.2, imp.x * 0.08)) * drift : 0),
+          local.y + eyeDrop,
+          local.z + (imp ? Math.max(-1.2, Math.min(1.2, imp.z * 0.08)) * drift : 0),
+        );
+        camera.rotation.order = 'YXZ';
+        camera.rotation.set(
+          local.pitch + ease * 0.42,
+          local.yaw + ease * localDeathRollDir * 0.25,
+          ease * localDeathRollDir * 0.85,
+        );
+      } else {
+        // Authentic CS2 Camera Viewpunch Tracking (view_recoil_tracking ≈ 0.52 pitch / 0.45 yaw!)
+        const punchPitch = camPlayer.aimPunchPitch ?? 0;
+        const punchYaw = camPlayer.aimPunchYaw ?? 0;
+        camera.position.set(camPlayer.x, camPlayer.y + smoothEyeY - landingDip, camPlayer.z);
+        camera.rotation.order = 'YXZ';
+        camera.rotation.set(
+          camPlayer.pitch + punchPitch * 0.52,
+          camPlayer.yaw + punchYaw * 0.45,
+          vmRecoilRoll * 0.018,
+        );
+      }
 
       // Process new VFX events (tracers, wall decals, impact sparks/dust/blood, shell casings!)
       for (const ev of st.events) {
@@ -646,7 +961,8 @@ export const Strike3DViewport: React.FC<Strike3DViewportProps> = ({
         lastProcessedEventId = ev.id;
         if (ev.kind === 'shot' && ev.tx !== undefined && ev.ty !== undefined && ev.tz !== undefined) {
           if (ev.weaponId && ev.weaponId !== 'knife') {
-            const suppressed = ev.weaponId === 'm4a1s' || ev.weaponId === 'usps';
+            const suppressed =
+              ev.suppressed !== undefined ? ev.suppressed : ev.weaponId === 'm4a1s' || ev.weaponId === 'usps';
             if (!suppressed || ev.actorId === camPlayer.id) {
               spawnTracer(ev.x, ev.y - 0.06, ev.z, ev.tx, ev.ty, ev.tz, st.simTime);
             }
@@ -660,7 +976,7 @@ export const Strike3DViewport: React.FC<Strike3DViewportProps> = ({
         }
       }
 
-      // First-Person Viewmodel Rig & Snappy CS2 Weapon Choreography
+      // First-Person Viewmodel Rig & Full CS2 Animation Suite!
       const showVm = camPlayer.alive && camPlayer.scopeLevel === 0;
       vmRig.visible = showVm;
       if (showVm) {
@@ -672,6 +988,14 @@ export const Strike3DViewport: React.FC<Strike3DViewportProps> = ({
               ? camPlayer.secondary
               : 'knife';
 
+        // Buttery CS2 Mouse-Turn Weapon Inertia Sway!
+        const dYaw = Math.atan2(Math.sin(camPlayer.yaw - prevCamYaw), Math.cos(camPlayer.yaw - prevCamYaw));
+        const dPitch = camPlayer.pitch - prevCamPitch;
+        prevCamYaw = camPlayer.yaw;
+        prevCamPitch = camPlayer.pitch;
+        vmSwayX += (Math.max(-0.045, Math.min(0.045, dYaw * 0.45)) - vmSwayX) * Math.min(1, dt * 11);
+        vmSwayY += (Math.max(-0.035, Math.min(0.035, -dPitch * 0.35)) - vmSwayY) * Math.min(1, dt * 11);
+
         // Weapon draw / equip pull-up animation
         if (camPlayer.switchedAt !== lastLocalSwitchedAt) {
           lastLocalSwitchedAt = camPlayer.switchedAt;
@@ -682,10 +1006,14 @@ export const Strike3DViewport: React.FC<Strike3DViewportProps> = ({
         const drawDropY = (1 - drawEase) * -0.18;
         const drawTiltX = (1 - drawEase) * -0.42;
 
+        if (camPlayer.lastAltActionAt > lastLocalAltAt) {
+          lastLocalAltAt = camPlayer.lastAltActionAt;
+          if (activeWepId === 'knife') vmStab = 1.0;
+        }
         if (camPlayer.lastShotAt > lastLocalShotAt) {
           lastLocalShotAt = camPlayer.lastShotAt;
           if (activeWepId === 'knife') {
-            vmSlash = 1.0;
+            if (vmStab < 0.5) vmSlash = 1.0;
           } else {
             vmRecoil = 1.0;
             vmRecoilRoll = (Math.random() < 0.5 ? -1 : 1) * (0.7 + Math.random() * 0.6);
@@ -695,6 +1023,7 @@ export const Strike3DViewport: React.FC<Strike3DViewportProps> = ({
         vmRecoil = Math.max(0, vmRecoil - dt * 9.2);
         vmRecoilRoll *= Math.exp(-14 * dt);
         vmSlash = Math.max(0, vmSlash - dt * 4.5);
+        vmStab = Math.max(0, vmStab - dt * 2.8);
         vmFlashTimer = Math.max(0, vmFlashTimer - dt);
 
         const speed = Math.hypot(camPlayer.vx, camPlayer.vz);
@@ -704,42 +1033,81 @@ export const Strike3DViewport: React.FC<Strike3DViewportProps> = ({
         const bobX = Math.sin(walkBobPhase) * 0.009 * Math.min(1, speed / 4.5);
         const bobY = Math.abs(Math.cos(walkBobPhase)) * 0.007 * Math.min(1, speed / 4.5);
 
-        // Reload tilt & magazine drop choreography
+        // Multi-Phase CS2 Reload Choreography (0-30% eject mag -> 30-70% slap mag in -> 70-100% bolt rack!)
         const isReloading = camPlayer.reloadingUntil > st.simTime;
-        const reloadDip = isReloading ? Math.sin(st.simTime * 5.2) * 0.055 - 0.08 : 0;
-        const reloadTilt = isReloading ? 0.45 : 0;
+        const wepDef = WEAPONS[activeWepId];
+        const reloadFrac =
+          isReloading && wepDef.reloadSec > 0
+            ? Math.max(0, Math.min(1, 1 - (camPlayer.reloadingUntil - st.simTime) / wepDef.reloadSec))
+            : 0;
+        let reloadDip = 0;
+        let reloadTilt = 0;
+        let magDropOffset = 0;
+        let reloadBoltPull = 0;
+        if (isReloading) {
+          if (reloadFrac < 0.28) {
+            const p = reloadFrac / 0.28;
+            reloadDip = -0.06 * p;
+            reloadTilt = 0.52 * p;
+            magDropOffset = 0.14 * p;
+          } else if (reloadFrac < 0.68) {
+            const p = (reloadFrac - 0.28) / 0.40;
+            reloadDip = -0.06 + Math.sin(p * Math.PI) * -0.03;
+            reloadTilt = 0.52;
+            magDropOffset = 0.14 * (1 - p);
+          } else {
+            const p = (reloadFrac - 0.68) / 0.32;
+            reloadDip = -0.06 * (1 - p);
+            reloadTilt = 0.52 * (1 - p);
+            reloadBoltPull = Math.sin(p * Math.PI) * 0.055;
+          }
+        }
 
-        // Inspect (`F`) 360° show-off spin!
+        // Silencer Unscrew / Screw Animation (`silencerToggleUntil`)
+        const togglingSilencer = (camPlayer.silencerToggleUntil ?? 0) > st.simTime;
+        const silPhase = togglingSilencer ? Math.sin(((camPlayer.silencerToggleUntil - st.simTime) / 0.85) * Math.PI) : 0;
+
+        // C4 Keypad Typing Animation (`plantingProgress > 0`)
+        const planting = camPlayer.plantingProgress > 0;
+        const plantBob = planting ? Math.abs(Math.sin(st.simTime * 14)) * 0.014 : 0;
+
+        // Inspect (`F`) — Continuous CS2 Karambit Finger-Ring Spin vs Rifle Tilt Inspect!
         const inspecting = camPlayer.inspectUntil > st.simTime;
-        const inspectYaw = inspecting ? Math.sin((camPlayer.inspectUntil - st.simTime) * 2.4) * 0.72 : 0;
-        const inspectRoll = inspecting ? Math.sin((camPlayer.inspectUntil - st.simTime) * 2.4) * 0.38 : 0;
+        const inspectRem = inspecting ? camPlayer.inspectUntil - st.simTime : 0;
+        const isKnife = activeWepId === 'knife';
+        const inspectYaw = inspecting ? (isKnife ? 0.35 : Math.sin(inspectRem * 2.4) * 0.72) : 0;
+        const inspectRoll = inspecting ? (isKnife ? inspectRem * 12.5 : Math.sin(inspectRem * 2.4) * 0.38) : 0;
 
-        // Karambit curved diagonal slash arc!
+        // Karambit Left-Click Slash Arc vs Right-Click Heavy Backstab Forward Thrust!
         const slashArc = Math.sin(vmSlash * Math.PI);
-        const slashX = -slashArc * 0.19;
-        const slashY = -slashArc * 0.07;
-        const slashZ = -slashArc * 0.11;
+        const stabArc = Math.sin(vmStab * Math.PI);
+        const slashX = -slashArc * 0.19 - stabArc * 0.06;
+        const slashY = -slashArc * 0.07 + stabArc * 0.03;
+        const slashZ = -slashArc * 0.11 - stabArc * 0.26;
 
         const kickScale = activeWepId === 'awp' || activeWepId === 'nova' ? 1.45 : activeWepId === 'deagle' ? 1.3 : 1.0;
         vmRig.position.set(
-          bobX + slashX,
-          -bobY - landingDip * 0.32 + drawDropY + reloadDip + slashY + vmRecoil * 0.016 * kickScale,
+          bobX + vmSwayX + slashX - silPhase * 0.06,
+          -bobY + vmSwayY - landingDip * 0.32 + drawDropY + reloadDip + slashY + plantBob - silPhase * 0.05 + vmRecoil * 0.016 * kickScale,
           slashZ + vmRecoil * 0.068 * kickScale,
         );
         vmRig.rotation.set(
-          drawTiltX + vmRecoil * 0.16 * kickScale - reloadTilt * 0.5 - slashArc * 0.45,
-          inspectYaw + slashArc * 0.75,
-          reloadTilt + inspectRoll + vmRecoilRoll * 0.055 - slashArc * 0.55,
+          drawTiltX + vmRecoil * 0.16 * kickScale - reloadTilt * 0.45 - slashArc * 0.45 - stabArc * 0.28 + silPhase * 0.42 + (planting ? 0.22 : 0),
+          inspectYaw + slashArc * 0.75 + silPhase * 0.55,
+          reloadTilt + inspectRoll + vmRecoilRoll * 0.055 - vmSwayX * 1.4 - slashArc * 0.55 - stabArc * 0.35 + silPhase * 0.3,
         );
 
         if (vmBoltNode) {
-          vmBoltNode.position.z = vmBoltBaseZ + vmRecoil * (activeWepId === 'nova' ? 0.085 : 0.048);
+          vmBoltNode.position.z =
+            vmBoltBaseZ + Math.max(vmRecoil * (activeWepId === 'nova' ? 0.085 : 0.048), reloadBoltPull);
         }
         if (vmMagNode) {
-          vmMagNode.position.y = vmMagBaseY - (isReloading ? Math.abs(Math.sin(st.simTime * 3.2)) * 0.12 : 0);
+          vmMagNode.position.y = vmMagBaseY - magDropOffset;
         }
 
-        const showFlash = vmFlashTimer > 0 && activeWepId !== 'knife' && activeWepId !== 'm4a1s' && activeWepId !== 'usps';
+        const isSilencedNow =
+          (activeWepId === 'm4a1s' || activeWepId === 'usps') && (camPlayer.silencerAttached ?? true);
+        const showFlash = vmFlashTimer > 0 && activeWepId !== 'knife' && !isSilencedNow;
         vmFlashMesh.visible = showFlash;
         vmFlashLight.intensity = showFlash ? 7.5 : 0;
         if (showFlash) {
@@ -756,30 +1124,44 @@ export const Strike3DViewport: React.FC<Strike3DViewportProps> = ({
         }
       }
 
-      // Sync Remote Players / Bots (rigged CT SAS & T Phoenix models + 3rd-person weapons!)
+      // Sync Remote Players / Bots (Living Rig Animations + LIVE 3D PHYSICS RAGDOLLS ON DEATH!)
       const activeIds = new Set<string>();
+      const isWingman = st.mode === 'wingman';
       for (const p of st.players) {
-        if (p.id === camPlayer.id) continue;
+        if (p.id === camPlayer.id && (p.alive || inDeathCam)) continue;
         activeIds.add(p.id);
         const rig = ensureRemoteRig(p);
         if (!rig) continue;
 
-        // Smooth interpolation for remote entities
-        rig.root.position.lerp(new THREE.Vector3(p.x, p.y, p.z), Math.min(1, dt * 18));
-        // Characters face +Z on glTF export; yaw=0 in our FPS faces -Z -> rotate by yaw + Math.PI!
-        rig.root.rotation.y = p.yaw + Math.PI;
-
-        const targetAnim = !p.alive ? 'Death' : p.lastAnim;
-        if (targetAnim !== rig.currentAnim) {
-          const prevAct = rig.actions.get(rig.currentAnim);
-          const nextAct = rig.actions.get(targetAnim) ?? rig.actions.get('Idle');
-          if (prevAct && prevAct !== nextAct) prevAct.fadeOut(0.12);
-          if (nextAct) {
-            nextAct.reset().fadeIn(0.12).play();
-          }
-          rig.currentAnim = targetAnim;
+        // Detect Alive <-> Dead transitions for real multi-bone 3D Ragdoll physics!
+        if (rig.wasAlive && !p.alive) {
+          startRagdoll(rig, p);
+        } else if (!rig.wasAlive && p.alive) {
+          resetRigFromRagdoll(rig);
+          rig.root.position.set(p.x, p.y, p.z);
         }
-        rig.mixer.update(dt);
+        rig.wasAlive = p.alive;
+
+        if (!p.alive) {
+          if (rig.ragdoll) {
+            stepRagdoll(rig, dt, st.simTime, isWingman);
+          }
+        } else {
+          // Smooth interpolation for living remote players/bots
+          rig.root.position.lerp(new THREE.Vector3(p.x, p.y, p.z), Math.min(1, dt * 18));
+          rig.root.rotation.order = 'YXZ';
+          rig.root.rotation.set(0, p.yaw + Math.PI, 0);
+
+          const targetAnim = p.plantingProgress > 0 || p.defusingProgress > 0 ? 'CrouchIdle' : p.lastAnim;
+          if (targetAnim !== rig.currentAnim) {
+            const prevAct = rig.actions.get(rig.currentAnim);
+            const nextAct = rig.actions.get(targetAnim) ?? rig.actions.get('Idle');
+            if (prevAct && prevAct !== nextAct) prevAct.fadeOut(0.12);
+            if (nextAct) nextAct.reset().fadeIn(0.12).play();
+            rig.currentAnim = targetAnim;
+          }
+          rig.mixer.update(dt);
+        }
 
         // Attach visible 3rd-person weapon to character's right-hand WeaponSocket!
         const wepKey =
@@ -917,7 +1299,7 @@ export const Strike3DViewport: React.FC<Strike3DViewportProps> = ({
         }
       }
 
-      // Sync Dropped Weapons on the Ground
+      // Sync Physical Dropped Weapons with mid-air spin & Dust II bounce!
       const activeDropIds = new Set(st.droppedWeapons.map((d) => d.id));
       for (const dw of st.droppedWeapons) {
         let obj = droppedMeshes.get(dw.id);
@@ -926,12 +1308,21 @@ export const Strike3DViewport: React.FC<Strike3DViewportProps> = ({
           if (tpl) {
             obj = tpl.scene.clone(true);
             if (dw.skinId && dw.skinId !== 'default') applySkinToWeapon(obj, dw.skinId);
-            obj.rotation.set(0, 0, Math.PI * 0.5);
+            obj.rotation.set(0, dw.yaw ?? 0, Math.PI * 0.5);
             scene.add(obj);
             droppedMeshes.set(dw.id, obj);
           }
         }
-        if (obj) obj.position.set(dw.x, dw.y, dw.z);
+        if (obj) {
+          obj.position.set(dw.x, dw.y, dw.z);
+          if (!dw.settled) {
+            obj.rotation.y = dw.yaw ?? 0;
+            obj.rotation.x += dt * 6.5;
+          } else {
+            obj.rotation.x *= Math.exp(-10 * dt);
+            obj.rotation.z = Math.PI * 0.5;
+          }
+        }
       }
       for (const [id, obj] of droppedMeshes.entries()) {
         if (!activeDropIds.has(id)) {
@@ -1008,6 +1399,19 @@ export const Strike3DViewport: React.FC<Strike3DViewportProps> = ({
         if (pt.grow !== 0) {
           const s = Math.max(0.05, pt.mesh.scale.x + pt.grow * dt);
           pt.mesh.scale.setScalar(s);
+        }
+      }
+
+      for (let i = bloodPools.length - 1; i >= 0; i--) {
+        const bp = bloodPools[i];
+        if (st.simTime >= bp.expiresAt) {
+          scene.remove(bp.mesh);
+          bloodPools.splice(i, 1);
+          continue;
+        }
+        const curS = bp.mesh.scale.x;
+        if (curS < bp.targetScale) {
+          bp.mesh.scale.setScalar(Math.min(bp.targetScale, curS + dt * 0.65));
         }
       }
 

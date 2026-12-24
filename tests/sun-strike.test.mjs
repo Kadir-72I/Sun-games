@@ -331,3 +331,219 @@ test('All 20 high-detail Blender Poly Haven GLB assets exist and have valid glTF
     assert.equal(hdr.toString('ascii'), 'glTF', `Invalid glTF magic header in ${rel}`);
   }
 });
+
+test('CS2 Match Mechanics: Ragdoll deathImpulse, Karambit 185-dmg Backstab, Glock 3-round Burst, Silencer Toggle & Q Quick-Switch', () => {
+  const sim = new StrikeSimulation({
+    mode: 'competitive',
+    maxRounds: 12,
+    botCount: 2,
+    botDifficulty: 'easy',
+    playerTeam: 't',
+    isMultiplayer: false,
+    isHost: true,
+    localPlayerId: 'local_player',
+    localPlayerName: 'Tester',
+  });
+  sim.state.phase = 'live';
+  sim.state.phaseEndsAt = 120;
+
+  const me = sim.state.players.find((p) => p.id === 'local_player');
+  const enemy = sim.state.players.find((p) => p.team === 'ct');
+  assert.ok(me && enemy);
+  me.spawnProtectUntil = 0;
+  enemy.spawnProtectUntil = 0;
+
+  // 1. Q Quick-Switch between primary and knife
+  me.primary = 'm4a1s';
+  me.activeSlot = 'primary';
+  me.lastSlot = 'knife';
+  sim.setPlayerInput(me.id, {
+    forward: 0, right: 0, yaw: 0, pitch: 0, jump: false, crouch: false, walk: false,
+    fire: false, altFire: false, reload: false, use: false, drop: false, inspect: false,
+    quickSwitch: true,
+  });
+  sim.tick(0.05);
+  assert.equal(me.activeSlot, 'knife');
+  assert.equal(me.lastSlot, 'primary');
+
+  // Release quickSwitch, then press again -> back to primary (m4a1s)
+  sim.setPlayerInput(me.id, {
+    forward: 0, right: 0, yaw: 0, pitch: 0, jump: false, crouch: false, walk: false,
+    fire: false, altFire: false, reload: false, use: false, drop: false, inspect: false,
+    quickSwitch: false,
+  });
+  sim.tick(0.05);
+  sim.setPlayerInput(me.id, {
+    forward: 0, right: 0, yaw: 0, pitch: 0, jump: false, crouch: false, walk: false,
+    fire: false, altFire: false, reload: false, use: false, drop: false, inspect: false,
+    quickSwitch: true,
+  });
+  sim.tick(0.05);
+  assert.equal(me.activeSlot, 'primary');
+
+  // 2. M4A1-S Right-Click Silencer Detach Toggle
+  assert.equal(me.silencerAttached, true);
+  sim.setPlayerInput(me.id, {
+    forward: 0, right: 0, yaw: 0, pitch: 0, jump: false, crouch: false, walk: false,
+    fire: false, altFire: true, reload: false, use: false, drop: false, inspect: false,
+  });
+  sim.tick(0.05);
+  assert.equal(me.silencerAttached, false, 'Expected M4A1-S right-click to detach silencer');
+  assert.ok(me.silencerToggleUntil > sim.state.simTime);
+
+  // Release altFire & wait for silencer animation to complete
+  sim.setPlayerInput(me.id, {
+    forward: 0, right: 0, yaw: 0, pitch: 0, jump: false, crouch: false, walk: false,
+    fire: false, altFire: false, reload: false, use: false, drop: false, inspect: false,
+  });
+  for (let i = 0; i < 20; i++) sim.tick(0.05);
+
+  // 3. Glock-18 Right-Click 3-Round Burst Mode fires 3 bullets on single trigger!
+  me.secondary = 'glock18';
+  me.ammoInMag.glock18 = 20;
+  me.activeSlot = 'secondary';
+  sim.setPlayerInput(me.id, {
+    forward: 0, right: 0, yaw: 0, pitch: 0, jump: false, crouch: false, walk: false,
+    fire: false, altFire: true, reload: false, use: false, drop: false, inspect: false,
+  });
+  sim.tick(0.05);
+  assert.equal(me.burstMode, true, 'Expected Glock-18 right-click to enable 3-round burst');
+
+  // Pull trigger once -> 3 bullets consumed across burst queue!
+  sim.setPlayerInput(me.id, {
+    forward: 0, right: 0, yaw: 0, pitch: 0, jump: false, crouch: false, walk: false,
+    fire: true, altFire: false, reload: false, use: false, drop: false, inspect: false,
+  });
+  sim.tick(0.05);
+  sim.setPlayerInput(me.id, {
+    forward: 0, right: 0, yaw: 0, pitch: 0, jump: false, crouch: false, walk: false,
+    fire: false, altFire: false, reload: false, use: false, drop: false, inspect: false,
+  });
+  for (let i = 0; i < 6; i++) sim.tick(0.05);
+  assert.equal(me.ammoInMag.glock18, 17, `Expected Glock 3-round burst to consume 3 rounds, remaining=${me.ammoInMag.glock18}`);
+
+  // 4. Karambit Right-Click Backstab (185 dmg instant 1-hit kill + Ragdoll deathImpulse!)
+  me.activeSlot = 'knife';
+  me.nextFireAt = 0;
+  // Place player directly behind CT facing same direction (yaw=0 -> looking -Z)
+  enemy.x = 0;
+  enemy.y = 0;
+  enemy.z = -10;
+  enemy.yaw = 0;
+  enemy.hp = 100;
+  enemy.armor = 100;
+  me.x = 0;
+  me.y = 0;
+  me.z = -8.8;
+  me.yaw = 0;
+  me.pitch = 0;
+  sim.setPlayerInput(me.id, {
+    forward: 0, right: 0, yaw: 0, pitch: 0, jump: false, crouch: false, walk: false,
+    fire: false, altFire: true, reload: false, use: false, drop: false, inspect: false,
+  });
+  sim.tick(0.05);
+  assert.equal(enemy.alive, false, 'Expected Karambit right-click backstab to be an instant 1-hit kill');
+  assert.ok(enemy.deathImpulse, 'Expected Ragdoll deathImpulse metadata to be populated on death');
+  assert.equal(enemy.deathImpulse.killerId, me.id);
+  assert.equal(enemy.deathImpulse.weapon, 'knife');
+  assert.ok(enemy.deathImpulse.z < -2, `Expected Ragdoll impulse along -Z stab ray, got z=${enemy.deathImpulse.z}`);
+});
+
+test('CS2 Assists (>=40 HP), Flash Assists, Round History, MVP Stars & MR3 Overtime ($10,000)', () => {
+  const sim = new StrikeSimulation(
+    {
+      mode: 'competitive',
+      maxRounds: 12,
+      botCount: 0,
+      botDifficulty: 'easy',
+      playerTeam: 't',
+      isMultiplayer: false,
+      isHost: true,
+      localPlayerId: 't1',
+      localPlayerName: 'T_Entry',
+    },
+    [
+      { id: 't1', name: 'T_Entry', team: 't' },
+      { id: 't2', name: 'T_Support', team: 't' },
+      { id: 'ct1', name: 'CT_Anchor', team: 'ct' },
+      { id: 'ct2', name: 'CT_Rotator', team: 'ct' },
+    ],
+  );
+  sim.state.phase = 'live';
+  sim.state.phaseEndsAt = 120;
+  const t1 = sim.state.players.find((p) => p.id === 't1');
+  const t2 = sim.state.players.find((p) => p.id === 't2');
+  const ct1 = sim.state.players.find((p) => p.id === 'ct1');
+  const ct2 = sim.state.players.find((p) => p.id === 'ct2');
+  assert.ok(t1 && t2 && ct1 && ct2);
+  for (const p of sim.state.players) p.spawnProtectUntil = 0;
+
+  // Give t2 an AK-47 to deal >= 40 damage to ct1, then t1 finishes ct1 with AWP -> t2 gets Assist + Ragdoll high impulse!
+  t2.primary = 'ak47';
+  t2.activeSlot = 'primary';
+  t2.ammoInMag.ak47 = 30;
+  t1.primary = 'awp';
+  t1.activeSlot = 'primary';
+  t1.ammoInMag.awp = 5;
+
+  ct1.x = 0; ct1.y = 0; ct1.z = -15; ct1.hp = 100; ct1.armor = 0;
+  t2.x = 0; t2.y = 0; t2.z = -10; t2.yaw = 0; t2.pitch = 0;
+  t1.x = 0.6; t1.y = 0; t1.z = -10; t1.yaw = 0.12; t1.pitch = 0;
+
+  // T2 fires 2 chest shots (~72 dmg to unarmored chest; pitch=-0.08 avoids AK 1-tap headshot!)
+  sim.setPlayerInput('t2', {
+    forward: 0, right: 0, yaw: 0, pitch: -0.08, jump: false, crouch: false, walk: false,
+    fire: true, altFire: false, reload: false, use: false, drop: false, inspect: false,
+  });
+  sim.tick(0.05);
+  sim.tick(0.05);
+  sim.tick(0.05);
+  sim.setPlayerInput('t2', {
+    forward: 0, right: 0, yaw: 0, pitch: -0.08, jump: false, crouch: false, walk: false,
+    fire: false, altFire: false, reload: false, use: false, drop: false, inspect: false,
+  });
+  assert.ok(ct1.hp > 0 && ct1.hp <= 65, `Expected T2 to deal >=40 dmg to CT1, remaining HP=${ct1.hp}`);
+
+  // T1 finishes CT1 with AWP!
+  const aimYaw = Math.atan2(-(ct1.x - t1.x), -(ct1.z - t1.z));
+  sim.setPlayerInput('t1', {
+    forward: 0, right: 0, yaw: aimYaw, pitch: -0.06, jump: false, crouch: false, walk: false,
+    fire: true, altFire: false, reload: false, use: false, drop: false, inspect: false,
+  });
+  sim.tick(0.05);
+  assert.equal(ct1.alive, false);
+  assert.equal(t2.assists, 1, 'Expected T2 to receive a CS2 Assist (>=40 HP damage)');
+  assert.equal(sim.state.killFeed[0].assisterName, 'T_Support');
+  assert.ok(ct1.deathImpulse && Math.hypot(ct1.deathImpulse.x, ct1.deathImpulse.z) > 8, 'Expected high AWP ragdoll knockback');
+
+  // Flash Assist test: t2 flashes ct2, then t1 kills ct2 -> t2 receives Flash Assist!
+  ct2.flashedById = 't2';
+  ct2.flashedByAt = sim.state.simTime;
+  ct2.x = 0; ct2.y = 0; ct2.z = -15; ct2.hp = 100; ct2.armor = 0;
+  t1.x = 0; t1.y = 0; t1.z = -10; t1.nextFireAt = 0;
+  // Set score to 6-5 (round 12) so T winning this round ties 6-6 and triggers CS2 MR3 Overtime ($10,000)!
+  sim.state.ctScore = 6;
+  sim.state.tScore = 5;
+  sim.state.roundNumber = 12;
+
+  sim.setPlayerInput('t1', {
+    forward: 0, right: 0, yaw: 0, pitch: -0.06, jump: false, crouch: false, walk: false,
+    fire: false, altFire: false, reload: false, use: false, drop: false, inspect: false,
+  });
+  sim.tick(0.05);
+  sim.setPlayerInput('t1', {
+    forward: 0, right: 0, yaw: 0, pitch: -0.06, jump: false, crouch: false, walk: false,
+    fire: true, altFire: false, reload: false, use: false, drop: false, inspect: false,
+  });
+  sim.tick(0.05);
+
+  assert.equal(ct2.alive, false);
+  assert.equal(t2.assists, 2, 'Expected T2 to receive a CS2 Flash Assist');
+  assert.equal(sim.state.killFeed[0].flashAssist, true);
+  assert.equal(sim.state.roundMvp?.playerId, 't1', 'Expected T1 (2 kills) to be awarded Round MVP');
+  assert.equal(t1.mvps, 1);
+  assert.equal(sim.state.roundHistory.length, 1);
+  assert.equal(sim.state.overtime, true, 'Expected 6-6 tie on maxRounds=12 to trigger CS2 MR3 Overtime');
+  assert.equal(sim.state.maxRounds, 18);
+  assert.equal(t1.money, 10000, 'Expected MR3 Overtime to set starting cash to $10,000');
+});

@@ -43,7 +43,7 @@ class StrikeAudioEngine {
    * 3) Mechanical bolt/chamber clack (close-range tactile realism)
    * 4) Dust II sandstone canyon slapback echo tail (95ms delayed filtered reflection)
    */
-  playShot(weaponId: WeaponId, distM = 0): void {
+  playShot(weaponId: WeaponId, distM = 0, forceSuppressed?: boolean): void {
     const ctx = this.ensure();
     if (!ctx || !this.noiseBuf || this.volume <= 0.01) return;
     const t = ctx.currentTime;
@@ -66,7 +66,7 @@ class StrikeAudioEngine {
       return;
     }
 
-    const suppressed = weaponId === 'm4a1s' || weaponId === 'usps';
+    const suppressed = forceSuppressed !== undefined ? forceSuppressed : (weaponId === 'm4a1s' || weaponId === 'usps');
     const isAwp = weaponId === 'awp';
     const isAk = weaponId === 'ak47';
     const isDeagle = weaponId === 'deagle';
@@ -217,22 +217,56 @@ class StrikeAudioEngine {
     this.playBodyHit();
   }
 
-  playKillConfirm(headshot: boolean): void {
+  playKillConfirm(headshot: boolean, streak = 1): void {
     const ctx = this.ensure();
     if (!ctx || this.volume <= 0.01) return;
     const t = ctx.currentTime + 0.02;
-    const notes = headshot ? [880, 1320] : [660, 990];
+    const basePitch = 1 + Math.min(4, Math.max(0, streak - 1)) * 0.12;
+    const notes = headshot ? [880 * basePitch, 1320 * basePitch] : [660 * basePitch, 990 * basePitch];
     notes.forEach((f, idx) => {
       const osc = ctx.createOscillator();
       osc.type = 'sine';
       osc.frequency.setValueAtTime(f, t + idx * 0.045);
       const gn = ctx.createGain();
-      gn.gain.setValueAtTime(0.16 * this.volume, t + idx * 0.045);
-      gn.gain.exponentialRampToValueAtTime(0.001, t + idx * 0.045 + 0.14);
+      gn.gain.setValueAtTime(0.18 * this.volume, t + idx * 0.045);
+      gn.gain.exponentialRampToValueAtTime(0.001, t + idx * 0.045 + 0.16);
       osc.connect(gn).connect(ctx.destination);
       osc.start(t + idx * 0.045);
-      osc.stop(t + idx * 0.045 + 0.15);
+      osc.stop(t + idx * 0.045 + 0.17);
     });
+  }
+
+  playSilencerToggle(): void {
+    this.playClick(0.04, 0.16, 1500);
+    this.playClick(0.24, 0.18, 1220);
+    this.playClick(0.46, 0.22, 1680);
+  }
+
+  playKnifeStab(): void {
+    const ctx = this.ensure();
+    if (!ctx || !this.noiseBuf || this.volume <= 0.01) return;
+    const t = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    const filt = ctx.createBiquadFilter();
+    filt.type = 'bandpass';
+    filt.frequency.setValueAtTime(1400, t);
+    filt.frequency.exponentialRampToValueAtTime(240, t + 0.18);
+    const gn = ctx.createGain();
+    gn.gain.setValueAtTime(0.55 * this.volume, t);
+    gn.gain.exponentialRampToValueAtTime(0.001, t + 0.19);
+    src.connect(filt).connect(gn).connect(ctx.destination);
+    src.start(t);
+    src.stop(t + 0.2);
+    this.playBodyHit();
+  }
+
+  playBombPlanted(): void {
+    [1400, 1680, 1960, 2240].forEach((f, i) => this.playClick(i * 0.07, 0.20, f));
+  }
+
+  playBombDefused(): void {
+    [880, 1175, 1568].forEach((f, i) => this.playClick(i * 0.09, 0.22, f));
   }
 
   playFootstep(distM = 0): void {

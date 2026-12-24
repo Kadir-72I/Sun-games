@@ -65,6 +65,11 @@ export class StrikeSimulation {
   private prevAltFire = new Map<string, boolean>();
   private prevDrop = new Map<string, boolean>();
   private prevInspect = new Map<string, boolean>();
+  private prevQuickSwitch = new Map<string, boolean>();
+  private burstQueue = new Map<string, { shotsLeft: number; nextAt: number }>();
+  private roundDamage = new Map<string, Map<string, { dmg: number; hits: number }>>();
+  private roundPlanterId: string | null = null;
+  private roundDefuserId: string | null = null;
   private nextEventId = 1;
   private nextKillId = 1;
   private nextEntityId = 1;
@@ -85,12 +90,15 @@ export class StrikeSimulation {
       phaseEndsAt: config.mode === 'deathmatch' ? DM_MATCH_SEC : FREEZE_TIME_SEC,
       roundNumber: 1,
       maxRounds: config.mode === 'wingman' ? Math.min(config.maxRounds, 16) : config.maxRounds,
+      overtime: false,
       ctScore: 0,
       tScore: 0,
       ctLossStreak: 0,
       tLossStreak: 0,
       roundWinner: null,
       roundEndReason: '',
+      roundMvp: null,
+      roundHistory: [],
       matchWinner: null,
       players,
       droppedWeapons: [],
@@ -197,9 +205,15 @@ export class StrikeSimulation {
       sprayIndex: 0,
       lastShotAt: 0,
       switchedAt: 0,
+      lastSlot: startPrimary ? 'secondary' : 'knife',
       aimPunchPitch: 0,
       aimPunchYaw: 0,
       scopeLevel: 0,
+      burstMode: false,
+      silencerAttached: true,
+      silencerToggleUntil: 0,
+      lastAltActionAt: 0,
+      roundKills: 0,
       inspectUntil: 0,
       flashBlindUntil: 0,
       flashStrength: 0,
@@ -230,6 +244,11 @@ export class StrikeSimulation {
     this.state.smokes = [];
     this.state.fires = [];
     this.state.c4 = null;
+    this.state.roundMvp = null;
+    this.roundDamage.clear();
+    this.burstQueue.clear();
+    this.roundPlanterId = null;
+    this.roundDefuserId = null;
 
     for (const p of this.state.players) {
       const sp = isDm
@@ -259,6 +278,11 @@ export class StrikeSimulation {
       p.aimPunchPitch = 0;
       p.aimPunchYaw = 0;
       p.scopeLevel = 0;
+      p.silencerToggleUntil = 0;
+      p.roundKills = 0;
+      p.deathImpulse = undefined;
+      p.flashedById = undefined;
+      p.flashedByAt = undefined;
       p.flashBlindUntil = 0;
       p.flashStrength = 0;
       p.plantingProgress = 0;
@@ -431,20 +455,24 @@ export class StrikeSimulation {
     return false;
   }
 
-  private dropWeaponFromPlayer(p: StrikePlayer, slot: 'primary' | 'secondary' | 'c4'): void {
-    const dir = getLookDirection(p.yaw, 0);
-    const dropX = p.x + dir.x * 0.9;
-    const dropZ = p.z + dir.z * 0.9;
-    const dropY = getWalkableFloorY(dropX, dropZ, p.y, this.state.mode === 'wingman') + 0.08;
+  private dropWeaponFromPlayer(p: StrikePlayer, slot: 'primary' | 'secondary' | 'c4', onDeath = false): void {
+    const dir = getLookDirection(p.yaw, onDeath ? 0.15 : 0.22);
+    const launchSpd = onDeath ? 2.4 : 6.4;
+    const startY = p.y + (onDeath ? 1.15 : getEyeHeight(p.crouching) - 0.2);
 
     if (slot === 'c4' && p.hasC4) {
       p.hasC4 = false;
       this.state.droppedWeapons.push({
         id: `dw_${this.nextEntityId++}`,
         weaponId: 'c4',
-        x: dropX,
-        y: dropY,
-        z: dropZ,
+        x: p.x + dir.x * 0.4,
+        y: startY,
+        z: p.z + dir.z * 0.4,
+        vx: dir.x * launchSpd + p.vx * 0.4,
+        vy: onDeath ? 2.6 : 2.8,
+        vz: dir.z * launchSpd + p.vz * 0.4,
+        yaw: p.yaw,
+        settled: false,
         ammoInMag: 0,
         ammoReserve: 0,
       });
@@ -456,9 +484,14 @@ export class StrikeSimulation {
     this.state.droppedWeapons.push({
       id: `dw_${this.nextEntityId++}`,
       weaponId: wid,
-      x: dropX,
-      y: dropY,
-      z: dropZ,
+      x: p.x + dir.x * 0.45,
+      y: startY,
+      z: p.z + dir.z * 0.45,
+      vx: dir.x * launchSpd + p.vx * 0.4,
+      vy: onDeath ? 3.0 : 2.9,
+      vz: dir.z * launchSpd + p.vz * 0.4,
+      yaw: p.yaw,
+      settled: false,
       ammoInMag: p.ammoInMag[wid] ?? WEAPONS[wid].magSize,
       ammoReserve: p.ammoReserve[wid] ?? WEAPONS[wid].reserveMax,
       skinId: p.equippedSkins[wid],
@@ -519,7 +552,7 @@ export class StrikeSimulation {
         this.finishDeathmatch();
         return;
       }
-      this.endRound('ct', 'Süre doldu — CT kazandı!');
+      this.endRound('ct', 'Süre doldu — CT kazandı!', false, 'time');
     } else if (this.state.phase === 'bomb_planted' && this.state.c4 && now >= this.state.c4.explodeAt) {
       this.detonateC4();
     }
@@ -573,6 +606,13 @@ export class StrikeSimulation {
         this.switchSlot(p, inp.selectSlot, inp.selectGrenade);
         inp.selectSlot = undefined;
       }
+
+      // CS2 Quick-Switch (`Q`) — swaps instantly between activeSlot and lastSlot!
+      const prevQs = this.prevQuickSwitch.get(p.id) ?? false;
+      if (inp.quickSwitch && !prevQs) {
+        this.switchSlot(p, p.lastSlot);
+      }
+      this.prevQuickSwitch.set(p.id, Boolean(inp.quickSwitch));
 
       // Update look angles
       p.yaw = inp.yaw;
@@ -642,12 +682,53 @@ export class StrikeSimulation {
         this.emitEvent({ kind: 'reload', x: p.x, y: p.y + 1.3, z: p.z, actorId: p.id, weaponId: wepId });
       }
 
-      // Alt-Fire (AWP 2-stage zoom scope!)
+      // Alt-Fire CS2 Mechanics: AWP Zoom, Glock Burst, M4/USP Silencer, Karambit Backstab, Grenade Underhand Lob!
       const prevAlt = this.prevAltFire.get(p.id) ?? false;
-      if (inp.altFire && !prevAlt && wep.hasScope && p.reloadingUntil === 0) {
-        p.scopeLevel = ((p.scopeLevel + 1) % 3) as 0 | 1 | 2;
+      const altEdge = inp.altFire && !prevAlt;
+      if (altEdge && p.reloadingUntil === 0 && now >= p.silencerToggleUntil) {
+        if (wep.hasScope) {
+          p.scopeLevel = ((p.scopeLevel + 1) % 3) as 0 | 1 | 2;
+        } else if (wepId === 'glock18' && p.activeSlot === 'secondary') {
+          p.burstMode = !p.burstMode;
+          this.emitEvent({ kind: 'burst_toggle', x: p.x, y: p.y + 1.3, z: p.z, actorId: p.id, weaponId: 'glock18' });
+          this.state.radioBanner = {
+            text: p.burstMode ? "GLOCK-18: 3'LÜ SERİ ATIŞ MODU" : 'GLOCK-18: YARI OTOMATİK MOD',
+            from: p.name,
+            until: now + 1.8,
+          };
+        } else if ((wepId === 'm4a1s' || wepId === 'usps') && (p.activeSlot === 'primary' || p.activeSlot === 'secondary')) {
+          p.silencerAttached = !p.silencerAttached;
+          p.silencerToggleUntil = now + 0.85;
+          p.nextFireAt = Math.max(p.nextFireAt, now + 0.85);
+          this.emitEvent({ kind: 'silencer_toggle', x: p.x, y: p.y + 1.3, z: p.z, actorId: p.id, weaponId: wepId });
+          this.state.radioBanner = {
+            text: p.silencerAttached ? `${wep.shortName}: SUSTURUCU TAKILDI` : `${wep.shortName}: SUSTURUCU ÇIKARILDI`,
+            from: p.name,
+            until: now + 1.8,
+          };
+        } else if (
+          wepId === 'knife' &&
+          p.activeSlot === 'knife' &&
+          this.state.phase !== 'freeze' &&
+          now >= p.nextFireAt &&
+          p.plantingProgress === 0 &&
+          p.defusingProgress === 0
+        ) {
+          this.fireKnifeAttack(p, true, now, wingman);
+        } else if (p.activeSlot === 'grenade' && this.state.phase !== 'freeze' && now >= p.nextFireAt) {
+          this.throwActiveGrenade(p, inp.fire ? 'medium' : 'underhand');
+        }
       }
       this.prevAltFire.set(p.id, inp.altFire);
+
+      // Process queued Glock-18 3-round burst shots!
+      const bq = this.burstQueue.get(p.id);
+      if (bq && bq.shotsLeft > 0 && now >= bq.nextAt && wepId === 'glock18' && p.reloadingUntil === 0) {
+        bq.shotsLeft -= 1;
+        bq.nextAt = now + 0.065;
+        this.fireEquippedWeapon(p, 'glock18', now, wingman, true);
+        if (bq.shotsLeft <= 0) this.burstQueue.delete(p.id);
+      }
 
       // C4 Planting & Defusing (`E` or fire while holding C4)
       this.stepC4Interactions(p, inp, step, now, wingman);
@@ -659,14 +740,21 @@ export class StrikeSimulation {
         this.state.phase !== 'freeze' &&
         fireTrigger &&
         p.reloadingUntil === 0 &&
+        now >= p.silencerToggleUntil &&
         now >= p.nextFireAt &&
         p.plantingProgress === 0 &&
         p.defusingProgress === 0
       ) {
         if (p.activeSlot === 'grenade') {
-          this.throwActiveGrenade(p, inp.altFire);
+          this.throwActiveGrenade(p, inp.altFire ? 'medium' : 'overhand');
+        } else if (p.activeSlot === 'knife') {
+          this.fireKnifeAttack(p, false, now, wingman);
         } else if (p.activeSlot !== 'c4') {
-          this.fireEquippedWeapon(p, wepId, now, wingman);
+          this.fireEquippedWeapon(p, wepId, now, wingman, false);
+          if (wepId === 'glock18' && p.burstMode && (p.ammoInMag.glock18 ?? 0) > 0) {
+            this.burstQueue.set(p.id, { shotsLeft: 2, nextAt: now + 0.065 });
+            p.nextFireAt = now + 0.42;
+          }
         }
       }
       this.prevFire.set(p.id, inp.fire);
@@ -690,8 +778,9 @@ export class StrikeSimulation {
       else p.lastAnim = hSpd > 0.6 ? 'Run' : 'Idle';
     }
 
-    // Step grenades & detonations
+    // Step grenades & physical dropped weapons!
     this.stepGrenades(step, now, wingman);
+    this.stepDroppedWeapons(step, wingman);
 
     // Step Molotov fire burn damage (5 ticks/sec)
     if (now - this.lastFireTickAt >= 0.2) {
@@ -734,6 +823,7 @@ export class StrikeSimulation {
       }
     }
     if (p.activeSlot !== slot) {
+      p.lastSlot = p.activeSlot;
       p.activeSlot = slot;
       p.reloadingUntil = 0;
       p.scopeLevel = 0;
@@ -809,8 +899,10 @@ export class StrikeSimulation {
           defuseStartedAt: 0,
           defuseDuration: DEFUSE_NO_KIT_SEC,
         };
+        this.roundPlanterId = p.id;
         this.state.phase = 'bomb_planted';
         this.state.phaseEndsAt = now + BOMB_TIMER_SEC;
+        this.emitEvent({ kind: 'bomb_plant', x: p.x, y: p.y + 0.2, z: p.z, actorId: p.id });
         this.state.radioBanner = { text: `BOMBA ${site} BÖLGESİNE KURULDU! (40s)`, from: 'SİSTEM', until: now + 4.0 };
       }
       return;
@@ -838,9 +930,10 @@ export class StrikeSimulation {
       p.defusingProgress = Math.min(1, (now - c4.defuseStartedAt) / dur);
       if (p.defusingProgress >= 1) {
         p.defusingProgress = 0;
-        p.mvps += 1;
+        this.roundDefuserId = p.id;
+        this.emitEvent({ kind: 'bomb_defuse', x: c4.x, y: c4.y + 0.2, z: c4.z, actorId: p.id });
         this.state.c4 = null;
-        this.endRound('ct', `${p.name} C4'ü imha etti — CT kazandı!`, true);
+        this.endRound('ct', `${p.name} C4'ü imha etti — CT kazandı!`, true, 'defuse');
       }
     } else {
       p.defusingProgress = 0;
@@ -850,34 +943,75 @@ export class StrikeSimulation {
     }
   }
 
-  private fireEquippedWeapon(p: StrikePlayer, wepId: WeaponId, now: number, wingman: boolean): void {
+  private fireKnifeAttack(p: StrikePlayer, heavyStab: boolean, now: number, wingman: boolean): void {
+    p.inspectUntil = 0;
+    p.nextFireAt = now + (heavyStab ? 0.95 : 0.40);
+    p.lastShotAt = now;
+    if (heavyStab) p.lastAltActionAt = now;
+    const eye = { x: p.x, y: p.y + getEyeHeight(p.crouching), z: p.z };
+    const dir = getLookDirection(p.yaw, p.pitch);
+    const res = traceBullet({
+      origin: eye,
+      dir,
+      shooterId: p.id,
+      shooterTeam: p.team,
+      players: this.state.players,
+      smokes: this.state.smokes,
+      maxDist: heavyStab ? 2.15 : 2.45,
+      wingman,
+      friendlyFire: this.state.mode === 'deathmatch',
+    });
+    this.emitEvent({
+      kind: heavyStab ? 'knife_stab' : 'shot',
+      x: eye.x,
+      y: eye.y,
+      z: eye.z,
+      tx: res.endPos.x,
+      ty: res.endPos.y,
+      tz: res.endPos.z,
+      actorId: p.id,
+      weaponId: 'knife',
+    });
+    if (res.hitPlayerId) {
+      const target = this.state.players.find((o) => o.id === res.hitPlayerId);
+      if (target && now >= target.spawnProtectUntil) {
+        const victimFwdX = -Math.sin(target.yaw);
+        const victimFwdZ = -Math.cos(target.yaw);
+        const backDot = dir.x * victimFwdX + dir.z * victimFwdZ;
+        const isBackstab = backDot > 0.35;
+        const rawDmg = heavyStab ? (isBackstab ? 185 : 65) : isBackstab ? 90 : 40;
+        const hpDmg = target.armor > 0 && !isBackstab ? Math.round(rawDmg * 0.85) : rawDmg;
+        this.emitEvent({
+          kind: 'hit',
+          x: res.endPos.x,
+          y: res.endPos.y,
+          z: res.endPos.z,
+          actorId: p.id,
+          hitZone: isBackstab ? 'head' : res.hitZone ?? 'chest',
+          surface: 'flesh',
+        });
+        this.applyDamage(
+          target,
+          p,
+          hpDmg,
+          5,
+          'knife',
+          false,
+          false,
+          false,
+          { x: dir.x * 5.2, y: 2.2, z: dir.z * 5.2 },
+          res.hitZone ?? 'chest',
+        );
+      }
+    }
+  }
+
+  private fireEquippedWeapon(p: StrikePlayer, wepId: WeaponId, now: number, wingman: boolean, isBurstFollowup = false): void {
     const wep = WEAPONS[wepId];
     p.inspectUntil = 0;
 
-    // Knife melee slash
     if (wepId === 'knife') {
-      p.nextFireAt = now + getWeaponFireIntervalSec(wep);
-      p.lastShotAt = now;
-      const eye = { x: p.x, y: p.y + getEyeHeight(p.crouching), z: p.z };
-      const dir = getLookDirection(p.yaw, p.pitch);
-      const res = traceBullet({
-        origin: eye,
-        dir,
-        shooterId: p.id,
-        shooterTeam: p.team,
-        players: this.state.players,
-        smokes: this.state.smokes,
-        maxDist: 2.35,
-        wingman,
-        friendlyFire: this.state.mode === 'deathmatch',
-      });
-      this.emitEvent({ kind: 'shot', x: eye.x, y: eye.y, z: eye.z, tx: res.endPos.x, ty: res.endPos.y, tz: res.endPos.z, actorId: p.id, weaponId: 'knife' });
-      if (res.hitPlayerId) {
-        const target = this.state.players.find((o) => o.id === res.hitPlayerId);
-        if (target) {
-          this.applyDamage(target, p, 65, 5, 'knife', res.hitZone === 'head', false, false);
-        }
-      }
+      this.fireKnifeAttack(p, false, now, wingman);
       return;
     }
 
@@ -892,31 +1026,34 @@ export class StrikeSimulation {
     }
 
     p.ammoInMag[wepId] = ammo - 1;
-    p.nextFireAt = now + getWeaponFireIntervalSec(wep);
+    if (!isBurstFollowup) {
+      p.nextFireAt = now + getWeaponFireIntervalSec(wep);
+    }
     p.lastShotAt = now;
 
-    // Authentic CS2 Recoil & Viewpunch:
-    // First-shot accuracy is razor-crisp when stopped; continuous fire builds deterministic aimPunch
-    // which visibly kicks camera + follow-recoil crosshair so pulling mouse down genuinely compensates spray!
+    const isActivelySuppressed = Boolean(wep.suppressed && p.silencerAttached);
+
     const recoil = getRecoilOffset(wep, p.sprayIndex);
     p.sprayIndex += 1;
     const targetPitchRad = (recoil.pitchDeg * Math.PI) / 180;
     const targetYawRad = (recoil.yawDeg * Math.PI) / 180;
-    // Kick aimPunch smoothly toward pattern envelope (first bullet stays nearly dead-on!)
     const firstShot = p.sprayIndex === 1;
     const shotPitchRad = firstShot ? targetPitchRad * 0.22 : targetPitchRad;
     const shotYawRad = firstShot ? targetYawRad * 0.25 : targetYawRad;
 
     const horizSpeed = Math.hypot(p.vx, p.vz);
-    // Counter-strafe sweet spot: below 0.55 m/s acts as fully stopped (true CS2 counter-strafe!)
     const effectiveMove = Math.max(0, horizSpeed - 0.55);
     const moveFactor = Math.min(1.55, effectiveMove / 3.8);
     let spread = wep.baseSpread + wep.moveSpread * moveFactor;
+    if (wep.suppressed && !p.silencerAttached) spread *= 1.35;
+    if (isBurstFollowup) spread += 0.018;
     if (p.crouching) spread *= wep.crouchFactor;
     if (!p.grounded) spread += 0.085;
-    if (wep.hasScope && p.scopeLevel === 0) spread += 0.055; // CS2 AWP unscoped inaccuracy!
+    if (wep.hasScope && p.scopeLevel === 0) spread += 0.055;
 
     const eye = { x: p.x, y: p.y + getEyeHeight(p.crouching), z: p.z };
+    const impulseForce =
+      wepId === 'awp' ? 11.5 : wepId === 'nova' ? 9.5 : wepId === 'deagle' ? 7.4 : wepId === 'ak47' ? 6.0 : 4.8;
 
     for (let pel = 0; pel < wep.pellets; pel++) {
       const randPitch = (Math.random() - 0.5) * 2 * spread;
@@ -944,6 +1081,7 @@ export class StrikeSimulation {
         tz: res.endPos.z,
         actorId: p.id,
         weaponId: wepId,
+        suppressed: isActivelySuppressed,
         wallbang: res.wallbang,
         surface: res.hitSurface ?? undefined,
       });
@@ -977,29 +1115,42 @@ export class StrikeSimulation {
             res.hitZone === 'head',
             res.wallbang,
             res.throughSmoke,
+            {
+              x: dir.x * impulseForce,
+              y: res.hitZone === 'head' ? 2.9 : 2.1,
+              z: dir.z * impulseForce,
+            },
+            res.hitZone,
           );
         }
       }
     }
 
-    // Apply post-shot CS2 camera viewpunch kick (heavier on AK/Deagle/AWP/Nova, tighter on M4A1-S/USP-S)
-    const kickScale = wepId === 'awp' ? 1.55 : wepId === 'deagle' ? 1.25 : wepId === 'nova' ? 1.45 : wep.suppressed ? 0.78 : 1.0;
+    const kickScale =
+      wepId === 'awp'
+        ? 1.55
+        : wepId === 'deagle'
+          ? 1.25
+          : wepId === 'nova'
+            ? 1.45
+            : isActivelySuppressed
+              ? 0.78
+              : 1.05;
     p.aimPunchPitch = Math.min(0.145, Math.max(p.aimPunchPitch * 0.45, targetPitchRad * 0.92 * kickScale) + 0.011 * kickScale);
     p.aimPunchYaw = p.aimPunchYaw * 0.35 + targetYawRad * 0.85;
 
-    // AWP auto-unscopes briefly to cycle bolt
     if (wep.hasScope) {
       p.scopeLevel = 0;
     }
   }
 
-  private throwActiveGrenade(p: StrikePlayer, underhand: boolean): void {
+  private throwActiveGrenade(p: StrikePlayer, mode: 'overhand' | 'medium' | 'underhand'): void {
     const kind = p.activeGrenade;
     if (p.grenades[kind] <= 0) return;
     p.grenades[kind] -= 1;
     const eye = { x: p.x, y: p.y + getEyeHeight(p.crouching) - 0.1, z: p.z };
-    const dir = getLookDirection(p.yaw, p.pitch + 0.12);
-    const speed = underhand ? 9.5 : 18.5;
+    const dir = getLookDirection(p.yaw, p.pitch + (mode === 'underhand' ? 0.05 : 0.12));
+    const speed = mode === 'underhand' ? 8.8 : mode === 'medium' ? 13.6 : 18.5;
 
     this.state.grenades.push({
       id: `gr_${this.nextEntityId++}`,
@@ -1010,16 +1161,47 @@ export class StrikeSimulation {
       y: eye.y + dir.y * 0.45,
       z: eye.z + dir.z * 0.45,
       vx: dir.x * speed + p.vx * 0.3,
-      vy: dir.y * speed + 2.4,
+      vy: dir.y * speed + (mode === 'underhand' ? 1.6 : 2.4),
       vz: dir.z * speed + p.vz * 0.3,
       detonateAt: this.state.simTime + (kind === 'flash' ? 1.45 : kind === 'he' ? 1.75 : 1.65),
       bounces: 0,
     });
 
-    p.nextFireAt = this.state.simTime + 0.6;
+    p.nextFireAt = this.state.simTime + 0.55;
     const nextG = ALL_GRENADE_IDS.find((g) => p.grenades[g] > 0);
     if (nextG) p.activeGrenade = nextG;
     else p.activeSlot = p.primary ? 'primary' : p.secondary ? 'secondary' : 'knife';
+  }
+
+  private stepDroppedWeapons(dt: number, wingman: boolean): void {
+    for (const dw of this.state.droppedWeapons) {
+      if (dw.settled) continue;
+      dw.vy -= 19.5 * dt;
+      dw.x += dw.vx * dt;
+      dw.y += dw.vy * dt;
+      dw.z += dw.vz * dt;
+      dw.x = Math.max(DUST2.bounds.minX + 1.5, Math.min(DUST2.bounds.maxX - 1.5, dw.x));
+      dw.z = Math.max(DUST2.bounds.minZ + 1.5, Math.min(DUST2.bounds.maxZ - 1.5, dw.z));
+      dw.yaw += Math.hypot(dw.vx, dw.vz) * dt * 1.4;
+      const floorY = getWalkableFloorY(dw.x, dw.z, dw.y, wingman) + 0.08;
+      if (dw.y <= floorY) {
+        dw.y = floorY;
+        if (Math.abs(dw.vy) > 1.2) {
+          dw.vy = -dw.vy * 0.32;
+          dw.vx *= 0.58;
+          dw.vz *= 0.58;
+        } else {
+          dw.vy = 0;
+          dw.vx *= Math.max(0, 1 - 12 * dt);
+          dw.vz *= Math.max(0, 1 - 12 * dt);
+          if (Math.hypot(dw.vx, dw.vz) < 0.12) {
+            dw.vx = 0;
+            dw.vz = 0;
+            dw.settled = true;
+          }
+        }
+      }
+    }
   }
 
   private stepGrenades(dt: number, now: number, wingman: boolean): void {
@@ -1044,7 +1226,20 @@ export class StrikeSimulation {
         if (dist < 7.2) {
           const raw = Math.round(92 * (1 - dist / 7.2));
           const hpDmg = p.armor > 0 ? Math.round(raw * 0.65) : raw;
-          this.applyDamage(p, owner, Math.max(4, hpDmg), Math.round(raw * 0.25), 'he', false, false, false);
+          const nx = (p.x - g.x) / Math.max(0.3, dist);
+          const nz = (p.z - g.z) / Math.max(0.3, dist);
+          this.applyDamage(
+            p,
+            owner,
+            Math.max(4, hpDmg),
+            Math.round(raw * 0.25),
+            'he',
+            false,
+            false,
+            false,
+            { x: nx * 11.5, y: 6.2, z: nz * 11.5 },
+            'chest',
+          );
         }
       }
     } else if (g.kind === 'flash') {
@@ -1063,6 +1258,10 @@ export class StrikeSimulation {
         const dur = dot > 0.35 ? 3.2 : dot > -0.1 ? 1.5 : 0.7;
         p.flashBlindUntil = Math.max(p.flashBlindUntil, now + dur * Math.max(0.35, 1 - dist / 30));
         p.flashStrength = 1;
+        if (owner && owner.id !== p.id && (this.state.mode === 'deathmatch' || owner.team !== p.team)) {
+          p.flashedById = owner.id;
+          p.flashedByAt = now;
+        }
       }
     } else if (g.kind === 'smoke') {
       this.emitEvent({ kind: 'smoke_bloom', x: g.x, y: g.y, z: g.z });
@@ -1100,11 +1299,24 @@ export class StrikeSimulation {
       const dist = Math.hypot(p.x - c4.x, p.z - c4.z);
       if (dist < 24) {
         const dmg = Math.round(280 * (1 - dist / 24));
-        this.applyDamage(p, null, dmg, 0, 'c4', false, false, false);
+        const nx = (p.x - c4.x) / Math.max(0.4, dist);
+        const nz = (p.z - c4.z) / Math.max(0.4, dist);
+        this.applyDamage(
+          p,
+          null,
+          dmg,
+          0,
+          'c4',
+          false,
+          false,
+          false,
+          { x: nx * 14.5, y: 8.5, z: nz * 14.5 },
+          'chest',
+        );
       }
     }
     this.state.c4 = null;
-    this.endRound('t', 'C4 PATLADI! Teröristler raundu kazandı!', true);
+    this.endRound('t', 'C4 PATLADI! Teröristler raundu kazandı!', true, 'bomb');
   }
 
   private applyDamage(
@@ -1116,27 +1328,37 @@ export class StrikeSimulation {
     headshot: boolean,
     wallbang: boolean,
     throughSmoke: boolean,
+    ragdollImpulse?: { x: number; y: number; z: number },
+    hitZone: 'head' | 'chest' | 'stomach' | 'limb' = 'chest',
   ): void {
     if (!victim.alive) return;
     victim.hp = Math.max(0, victim.hp - hpDamage);
     victim.armor = Math.max(0, victim.armor - armorDamage);
     victim.lastHitAt = this.state.simTime;
-    // Authentic CS2 Aim-Punch Flinch when tagged (dramatically reduced by Kevlar armor!)
     const flinch = victim.armor > 0 ? 0.012 : 0.055;
     victim.aimPunchPitch = Math.min(0.14, victim.aimPunchPitch + flinch);
     victim.aimPunchYaw += (Math.random() - 0.5) * flinch * 0.9;
-    // CS2 Bullet Tagging slowdown when hit!
     victim.vx *= 0.62;
     victim.vz *= 0.62;
+
     if (attacker && attacker.id !== victim.id) {
       attacker.damageDealt += hpDamage;
+      let vMap = this.roundDamage.get(victim.id);
+      if (!vMap) {
+        vMap = new Map();
+        this.roundDamage.set(victim.id, vMap);
+      }
+      const rec = vMap.get(attacker.id) ?? { dmg: 0, hits: 0 };
+      rec.dmg += hpDamage;
+      rec.hits += 1;
+      vMap.set(attacker.id, rec);
     }
 
     if (victim.hp <= 0) {
       victim.alive = false;
       victim.deaths += 1;
       victim.deathAt = this.state.simTime;
-      victim.respawnAt = this.state.simTime + 3.0;
+      victim.respawnAt = this.state.simTime + 3.2;
       victim.lastAnim = 'Death';
       victim.scopeLevel = 0;
       victim.plantingProgress = 0;
@@ -1145,7 +1367,65 @@ export class StrikeSimulation {
         this.state.c4.defuserId = null;
       }
 
+      let assister: StrikePlayer | null = null;
+      let flashAssist = false;
+      const vMap = this.roundDamage.get(victim.id);
+      if (attacker && vMap) {
+        let bestDmg = 39;
+        for (const [aid, rec] of vMap.entries()) {
+          if (aid === attacker.id) continue;
+          const cand = this.state.players.find((o) => o.id === aid);
+          if (cand && (this.state.mode === 'deathmatch' || cand.team === attacker.team) && rec.dmg > bestDmg) {
+            bestDmg = rec.dmg;
+            assister = cand;
+          }
+        }
+      }
+      if (
+        !assister &&
+        attacker &&
+        victim.flashedById &&
+        victim.flashedById !== attacker.id &&
+        victim.flashedByAt &&
+        this.state.simTime - victim.flashedByAt < 3.5
+      ) {
+        const flasher = this.state.players.find((o) => o.id === victim.flashedById);
+        if (flasher && (this.state.mode === 'deathmatch' || flasher.team === attacker.team)) {
+          assister = flasher;
+          flashAssist = true;
+        }
+      }
+      if (assister) {
+        assister.assists += 1;
+      }
+
+      const killerRec = attacker && vMap ? vMap.get(attacker.id) : undefined;
+      const imp = ragdollImpulse ?? {
+        x: (Math.random() - 0.5) * 3.5,
+        y: 2.2,
+        z: (Math.random() - 0.5) * 3.5,
+      };
+      victim.deathImpulse = {
+        x: imp.x,
+        y: imp.y,
+        z: imp.z,
+        hitZone: headshot ? 'head' : hitZone,
+        weapon,
+        killerId: attacker?.id ?? 'world',
+        killerName: attacker?.name ?? 'C4 PATLAYICI',
+        killerTeam: attacker?.team ?? 't',
+        killerDmg: killerRec?.dmg ?? hpDamage,
+        killerHits: killerRec?.hits ?? 1,
+      };
+
+      if (this.state.mode !== 'deathmatch') {
+        if (victim.hasC4) this.dropWeaponFromPlayer(victim, 'c4', true);
+        if (victim.primary) this.dropWeaponFromPlayer(victim, 'primary', true);
+      }
+
       if (attacker && attacker.id !== victim.id) {
+        attacker.kills += 1;
+        attacker.roundKills += 1;
         this.emitEvent({
           kind: 'kill',
           x: victim.x,
@@ -1153,17 +1433,8 @@ export class StrikeSimulation {
           z: victim.z,
           actorId: attacker.id,
           headshot,
+          killStreak: attacker.roundKills,
         });
-      }
-
-      // Drop primary weapon & C4 on death in Competitive/Wingman
-      if (this.state.mode !== 'deathmatch') {
-        if (victim.hasC4) this.dropWeaponFromPlayer(victim, 'c4');
-        if (victim.primary) this.dropWeaponFromPlayer(victim, 'primary');
-      }
-
-      if (attacker && attacker.id !== victim.id) {
-        attacker.kills += 1;
         const reward = weapon in WEAPONS ? WEAPONS[weapon as WeaponId].killReward : 300;
         if (this.state.mode !== 'deathmatch') {
           attacker.money = Math.min(ECONOMY.maxMoney, attacker.money + reward);
@@ -1176,6 +1447,9 @@ export class StrikeSimulation {
         killerId: attacker?.id ?? 'world',
         killerName: attacker?.name ?? 'C4',
         killerTeam: attacker?.team ?? 't',
+        assisterName: assister?.name,
+        assisterTeam: assister?.team,
+        flashAssist,
         victimId: victim.id,
         victimName: victim.name,
         victimTeam: victim.team,
@@ -1220,6 +1494,7 @@ export class StrikeSimulation {
     p.armor = 100;
     p.hasHelmet = true;
     p.alive = true;
+    p.deathImpulse = undefined;
     p.lastAnim = 'Idle';
     p.spawnProtectUntil = this.state.simTime + 2.5;
     if (p.primary) {
@@ -1232,7 +1507,12 @@ export class StrikeSimulation {
     }
   }
 
-  private endRound(winner: TeamId, reason: string, objectiveWin = false): void {
+  private endRound(
+    winner: TeamId,
+    reason: string,
+    objectiveWin = false,
+    winType: 'elim' | 'bomb' | 'defuse' | 'time' = 'elim',
+  ): void {
     if (this.state.phase === 'round_end' || this.state.phase === 'match_end') return;
     this.state.phase = 'round_end';
     this.state.phaseEndsAt = this.state.simTime + ROUND_END_SEC;
@@ -1249,7 +1529,44 @@ export class StrikeSimulation {
       this.state.ctLossStreak = Math.min(4, this.state.ctLossStreak + 1);
     }
 
-    // CS2 Round Economy Awards
+    const winTeamPlayers = this.state.players.filter((p) => p.team === winner);
+    let mvpPlayer: StrikePlayer | undefined;
+    let mvpReason = 'Raund zaferine en büyük katkı';
+    if (winType === 'defuse' && this.roundDefuserId) {
+      mvpPlayer = winTeamPlayers.find((p) => p.id === this.roundDefuserId);
+      mvpReason = 'C4 patlayıcısını imha ettiği için';
+    } else if (winType === 'bomb' && this.roundPlanterId) {
+      mvpPlayer = winTeamPlayers.find((p) => p.id === this.roundPlanterId);
+      mvpReason = 'C4 patlayıcısını başarıyla patlattığı için';
+    }
+    if (!mvpPlayer) {
+      mvpPlayer = [...winTeamPlayers].sort((a, b) => b.roundKills - a.roundKills || b.damageDealt - a.damageDealt)[0];
+      if (mvpPlayer) {
+        mvpReason =
+          mvpPlayer.roundKills >= 5
+            ? 'ACE! (5/5 Eleme)'
+            : mvpPlayer.roundKills > 0
+              ? `En çok eleme (${mvpPlayer.roundKills} öldürme)`
+              : 'Raund savunması';
+      }
+    }
+    if (mvpPlayer) {
+      mvpPlayer.mvps += 1;
+      this.state.roundMvp = {
+        playerId: mvpPlayer.id,
+        playerName: mvpPlayer.name,
+        team: mvpPlayer.team,
+        reason: mvpReason,
+      };
+    }
+
+    this.state.roundHistory.push({
+      round: this.state.roundNumber,
+      winner,
+      winType,
+      mvpName: mvpPlayer?.name,
+    });
+
     const winCash = objectiveWin ? ECONOMY.winBombOrDefuse : ECONOMY.winElimination;
     const ctLoseCash = Math.min(ECONOMY.lossMax, ECONOMY.lossBase + this.state.ctLossStreak * ECONOMY.lossStep);
     const tLoseCash = Math.min(ECONOMY.lossMax, ECONOMY.lossBase + this.state.tLossStreak * ECONOMY.lossStep);
@@ -1259,23 +1576,41 @@ export class StrikeSimulation {
       p.money = Math.min(ECONOMY.maxMoney, p.money + award);
     }
 
-    // Check match victory (e.g., first to maxRounds/2 + 1)
     const winTarget = Math.floor(this.state.maxRounds / 2) + 1;
     if (this.state.ctScore >= winTarget || this.state.tScore >= winTarget) {
       this.state.phase = 'match_end';
       this.state.matchWinner = this.state.ctScore >= winTarget ? 'ct' : 't';
     } else if (this.state.ctScore + this.state.tScore >= this.state.maxRounds) {
-      this.state.phase = 'match_end';
-      this.state.matchWinner = this.state.ctScore > this.state.tScore ? 'ct' : this.state.tScore > this.state.ctScore ? 't' : 'draw';
+      if (this.state.ctScore === this.state.tScore && !this.state.overtime) {
+        this.state.overtime = true;
+        this.state.maxRounds += 6;
+        this.state.roundEndReason = 'BERABERLİK! CS2 UZATMA (MR3 — $10.000) BAŞLIYOR!';
+        for (const p of this.state.players) {
+          p.money = 10000;
+          p.primary = null;
+          p.secondary = p.team === 'ct' ? 'usps' : 'glock18';
+          p.activeSlot = 'secondary';
+        }
+      } else {
+        this.state.phase = 'match_end';
+        this.state.matchWinner =
+          this.state.ctScore > this.state.tScore
+            ? 'ct'
+            : this.state.tScore > this.state.ctScore
+              ? 't'
+              : 'draw';
+      }
     }
   }
 
   private advanceToNextRound(): void {
-    const half = Math.floor(this.state.maxRounds / 2);
+    const half = this.state.overtime ? this.state.maxRounds - 3 : Math.floor(this.state.maxRounds / 2);
     if (this.state.roundNumber === half) {
       this.state.phase = 'halftime';
       this.state.phaseEndsAt = this.state.simTime + 3.5;
-      this.state.roundEndReason = 'DEVRE ARASI — Takımlar yer değiştiriyor!';
+      this.state.roundEndReason = this.state.overtime
+        ? 'UZATMA DEVRE ARASI — Takımlar yer değiştiriyor ($10.000)!'
+        : 'DEVRE ARASI — Takımlar yer değiştiriyor!';
       return;
     }
     this.state.roundNumber += 1;
@@ -1292,9 +1627,10 @@ export class StrikeSimulation {
     this.state.tScore = oldCt;
     this.state.ctLossStreak = 0;
     this.state.tLossStreak = 0;
+    const resetMoney = this.state.overtime ? 10000 : ECONOMY.startMoney;
     for (const p of this.state.players) {
       p.team = p.team === 'ct' ? 't' : 'ct';
-      p.money = ECONOMY.startMoney;
+      p.money = resetMoney;
       p.primary = null;
       p.secondary = p.team === 'ct' ? 'usps' : 'glock18';
       p.activeSlot = 'secondary';

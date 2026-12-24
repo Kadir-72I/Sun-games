@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { Skull, ShoppingCart } from 'lucide-react';
+import { Clock, Skull, ShoppingCart } from 'lucide-react';
 import { DUST2, getBombsiteAt, getCalloutLabel } from '../dust2Data';
 import type {
   CrosshairSettings,
@@ -23,6 +23,8 @@ import {
 interface StrikeHudProps {
   state: StrikeGameState;
   localPlayer: StrikePlayer;
+  spectatingPlayer?: StrikePlayer | null;
+  multiKill?: { streak: number; at: number; headshot: boolean } | null;
   crosshair: CrosshairSettings;
   pointerLocked: boolean;
   showScoreboard: boolean;
@@ -212,6 +214,8 @@ const Cs2Dust2Radar: React.FC<{ state: StrikeGameState; me: StrikePlayer }> = ({
 export const StrikeHud: React.FC<StrikeHudProps> = ({
   state,
   localPlayer,
+  spectatingPlayer,
+  multiKill,
   crosshair,
   pointerLocked,
   showScoreboard,
@@ -271,7 +275,27 @@ export const StrikeHud: React.FC<StrikeHudProps> = ({
   const recentMyKills = state.killFeed
     .filter((k) => k.killerId === localPlayer.id && state.simTime - k.ts < 45)
     .slice(0, 5);
-  const displayKillCards = Math.min(5, Math.max(recentMyKills.length, localPlayer.kills % 6));
+  const displayKillCards = Math.min(
+    5,
+    state.mode === 'deathmatch' ? recentMyKills.length : localPlayer.roundKills ?? recentMyKills.length,
+  );
+  const showMultiKill = Boolean(multiKill && state.simTime - multiKill.at < 2.6 && multiKill.streak >= 2);
+  const multiKillLabel =
+    multiKill?.streak === 2
+      ? 'İKİLİ ELEME!'
+      : multiKill?.streak === 3
+        ? 'ÜÇLÜ ELEME!'
+        : multiKill?.streak === 4
+          ? 'DÖRTLÜ ELEME!'
+          : (multiKill?.streak ?? 0) >= 5
+            ? '★ ACE! ★'
+            : '';
+
+  const c4Remaining = state.c4 ? Math.max(0, state.c4.explodeAt - state.simTime) : null;
+  const c4Urgent = c4Remaining !== null && c4Remaining < 10;
+  const isSilencerToggling = localPlayer.silencerToggleUntil > state.simTime;
+  const deathAge = !localPlayer.alive ? state.simTime - localPlayer.deathAt : 99;
+  const showDeathCard = !localPlayer.alive && Boolean(localPlayer.deathImpulse) && deathAge < 5.0;
 
   const c4NearbyDefuse =
     localPlayer.team === 'ct' &&
@@ -281,7 +305,7 @@ export const StrikeHud: React.FC<StrikeHudProps> = ({
   const canShowBuyHint =
     localPlayer.alive && (state.phase === 'freeze' || state.mode === 'deathmatch');
 
-  // Round MVP guess for Round-End CS2 Banner
+  // Round MVP for Round-End CS2 Banner (prefer real simulation roundMvp)
   const mvpCandidate = [...state.players]
     .filter((p) => (state.roundWinner ? p.team === state.roundWinner : true))
     .sort((a, b) => b.kills - a.kills || b.damageDealt - a.damageDealt)[0];
@@ -369,35 +393,52 @@ export const StrikeHud: React.FC<StrikeHudProps> = ({
         </div>
 
         {/* Center CS2 Timer + Split Score Block */}
-        <div className="cs2-glass flex min-w-[94px] flex-col overflow-hidden border border-white/20 shadow-2xl">
-          <div className="flex h-7 items-center justify-center border-b border-white/15 bg-black/45 px-3">
-            {state.c4 ? (
-              <div className="flex items-center gap-1.5 text-[#ef4444] animate-pulse">
-                <Cs2WeaponIcon id="c4" className="h-4 w-5" />
-                <span className="text-sm font-extrabold tracking-wider">C4</span>
+        <div className="flex flex-col items-center">
+          <div className="cs2-glass flex min-w-[94px] flex-col overflow-hidden border border-white/20 shadow-2xl">
+            <div
+              className={`flex h-7 items-center justify-center border-b border-white/15 px-3 ${
+                c4Urgent ? 'bg-[#ef4444]/35' : 'bg-black/45'
+              }`}
+            >
+              {state.c4 ? (
+                <div
+                  className={`flex items-center gap-1.5 ${
+                    c4Urgent ? 'animate-bounce text-[#fecaca]' : 'animate-pulse text-[#ef4444]'
+                  }`}
+                >
+                  <Cs2WeaponIcon id="c4" className="h-4 w-5" />
+                  <span className="text-sm font-extrabold tracking-wider">
+                    {c4Urgent ? 'C4!' : 'C4'}
+                  </span>
+                </div>
+              ) : (
+                <span
+                  className={`text-lg leading-none font-extrabold tracking-wider tabular-nums ${
+                    state.phase === 'freeze'
+                      ? 'text-[#facc15]'
+                      : remaining < 15
+                        ? 'text-[#ef4444]'
+                        : 'text-white'
+                  }`}
+                >
+                  {timeStr}
+                </span>
+              )}
+            </div>
+            <div className="grid grid-cols-2 text-center">
+              <div className="border-r border-white/10 bg-[#6ea8e6]/22 py-0.5 text-lg leading-tight font-black text-[#8ec5ff] tabular-nums">
+                {state.ctScore}
               </div>
-            ) : (
-              <span
-                className={`text-lg leading-none font-extrabold tracking-wider tabular-nums ${
-                  state.phase === 'freeze'
-                    ? 'text-[#facc15]'
-                    : remaining < 15
-                      ? 'text-[#ef4444]'
-                      : 'text-white'
-                }`}
-              >
-                {timeStr}
-              </span>
-            )}
-          </div>
-          <div className="grid grid-cols-2 text-center">
-            <div className="border-r border-white/10 bg-[#6ea8e6]/22 py-0.5 text-lg leading-tight font-black text-[#8ec5ff] tabular-nums">
-              {state.ctScore}
-            </div>
-            <div className="bg-[#e5a94c]/22 py-0.5 text-lg leading-tight font-black text-[#f5c774] tabular-nums">
-              {state.tScore}
+              <div className="bg-[#e5a94c]/22 py-0.5 text-lg leading-tight font-black text-[#f5c774] tabular-nums">
+                {state.tScore}
+              </div>
             </div>
           </div>
+          {state.overtime && (
+            <div className="mt-1 border border-amber-400/50 bg-black/80 px-2 py-0.5 text-[10px] font-black tracking-[0.18em] text-amber-300 uppercase">
+              UZATMA (OT)
+            </div>
+          )}
         </div>
 
         {/* T Operator Portrait Cards (Right Wing) */}
@@ -457,15 +498,18 @@ export const StrikeHud: React.FC<StrikeHudProps> = ({
       </div>
 
       {/* ================================================================
-          3. TOP-RIGHT: AUTHENTIC CS2 SILHOUETTE KILLFEED (RED BORDER FOR YOU!)
+          3. TOP-RIGHT: AUTHENTIC CS2 SILHOUETTE KILLFEED (ASSISTS + RED BORDER!)
       ================================================================ */}
       <div className="absolute top-3 right-3 flex flex-col items-end gap-1">
         {state.killFeed.map((kf) => {
-          const isMeInvolved = kf.killerId === localPlayer.id || kf.victimId === localPlayer.id;
+          const isMeInvolved =
+            kf.killerId === localPlayer.id ||
+            kf.victimId === localPlayer.id ||
+            kf.assisterName === localPlayer.name;
           return (
             <div
               key={kf.id}
-              className={`flex items-center gap-2 border px-2.5 py-1 text-sm font-bold tracking-wide shadow-lg backdrop-blur-sm ${
+              className={`flex items-center gap-1.5 border px-2.5 py-1 text-sm font-bold tracking-wide shadow-lg backdrop-blur-sm ${
                 isMeInvolved
                   ? 'border-[#ef4444] bg-black/78 shadow-[0_0_10px_rgba(239,68,68,0.35)]'
                   : 'border-white/10 bg-black/62'
@@ -474,7 +518,16 @@ export const StrikeHud: React.FC<StrikeHudProps> = ({
               <span className={kf.killerTeam === 'ct' ? 'text-[#8ec5ff]' : 'text-[#f5c774]'}>
                 {kf.killerName}
               </span>
-              <Cs2WeaponIcon id={kf.weapon} className="h-4 w-auto max-w-[54px] text-white/95" />
+              {kf.assisterName && (
+                <>
+                  <span className="text-xs text-slate-400">+</span>
+                  {kf.flashAssist && <BlindKillIcon className="h-3.5 w-3.5 text-amber-200" />}
+                  <span className={kf.assisterTeam === 'ct' ? 'text-[#8ec5ff]' : 'text-[#f5c774]'}>
+                    {kf.assisterName}
+                  </span>
+                </>
+              )}
+              <Cs2WeaponIcon id={kf.weapon} className="mx-0.5 h-4 w-auto max-w-[54px] text-white/95" />
               {kf.wallbang && <WallbangIcon className="h-3.5 w-3.5 text-white/90" />}
               {kf.throughSmoke && <SmokeKillIcon className="h-3.5 w-3.5 text-slate-200" />}
               {kf.blindKill && <BlindKillIcon className="h-3.5 w-3.5 text-amber-200" />}
@@ -537,9 +590,12 @@ export const StrikeHud: React.FC<StrikeHudProps> = ({
             <div className="mt-0.5 text-xs font-semibold tracking-wider text-slate-300 uppercase">
               {state.roundEndReason}
             </div>
-            {mvpCandidate && state.phase === 'round_end' && (
+            {state.phase === 'round_end' && (state.roundMvp || mvpCandidate) && (
               <div className="mt-2 border-t border-white/15 pt-1.5 text-xs font-bold tracking-widest text-amber-300 uppercase">
-                ★ EDO (MVP): {mvpCandidate.name} — {mvpCandidate.kills} ÖLDÜRME / {mvpCandidate.damageDealt} HASAR
+                ★ EDO (MVP):{' '}
+                {state.roundMvp
+                  ? `${state.roundMvp.playerName} — ${state.roundMvp.reason}`
+                  : `${mvpCandidate?.name} — ${mvpCandidate?.kills} ÖLDÜRME / ${mvpCandidate?.damageDealt} HASAR`}
               </div>
             )}
           </div>
@@ -670,6 +726,22 @@ export const StrikeHud: React.FC<StrikeHudProps> = ({
             C4 İMHA ETMEK İÇİN [E] BASILI TUT
           </div>
         )}
+        {showMultiKill && (
+          <div
+            className="border-y-2 px-6 py-1 text-center shadow-2xl backdrop-blur-sm"
+            style={{
+              borderColor: (multiKill?.streak ?? 0) >= 5 ? '#facc15' : '#ef4444',
+              background:
+                (multiKill?.streak ?? 0) >= 5
+                  ? 'linear-gradient(90deg, transparent, rgba(234,179,8,0.34), transparent)'
+                  : 'linear-gradient(90deg, transparent, rgba(239,68,68,0.32), transparent)',
+            }}
+          >
+            <div className="text-xl font-black tracking-[0.2em] text-white uppercase drop-shadow">
+              {multiKillLabel}
+            </div>
+          </div>
+        )}
         {localPlayer.alive && isReloading && (
           <div className="w-44 bg-black/75 px-3 py-1 text-center">
             <div className="mb-1 text-[11px] font-bold tracking-[0.16em] uppercase text-slate-200">
@@ -680,11 +752,64 @@ export const StrikeHud: React.FC<StrikeHudProps> = ({
             </div>
           </div>
         )}
+        {localPlayer.alive && isSilencerToggling && (
+          <div className="w-48 bg-black/80 px-3 py-1 text-center">
+            <div className="text-[11px] font-bold tracking-[0.16em] uppercase text-amber-200">
+              {localPlayer.silencerAttached ? 'SUSTURUCU TAKILIYOR...' : 'SUSTURUCU ÇIKARILIYOR...'}
+            </div>
+          </div>
+        )}
+        {/* CS2 Death-Cam Killer Card */}
+        {showDeathCard && localPlayer.deathImpulse && (
+          <div
+            className="cs2-glass-strong flex min-w-[340px] items-center justify-between gap-4 border-l-4 px-4 py-2.5 shadow-2xl"
+            style={{
+              borderLeftColor: localPlayer.deathImpulse.killerTeam === 'ct' ? '#6ea8e6' : '#e5a94c',
+            }}
+          >
+            <div className="flex flex-col">
+              <span className="text-[10px] font-bold tracking-[0.18em] text-rose-300 uppercase">
+                SENİ ÖLDÜREN
+              </span>
+              <span
+                className={`text-xl leading-tight font-black tracking-wide ${
+                  localPlayer.deathImpulse.killerTeam === 'ct' ? 'text-[#8ec5ff]' : 'text-[#f5c774]'
+                }`}
+              >
+                {localPlayer.deathImpulse.killerName}
+              </span>
+              <span className="text-xs font-bold tracking-wider text-slate-300 uppercase">
+                {localPlayer.deathImpulse.killerDmg} HASAR ({localPlayer.deathImpulse.killerHits} İSABET)
+              </span>
+            </div>
+            <div className="flex items-center gap-2 border-l border-white/15 pl-3">
+              <Cs2WeaponIcon id={localPlayer.deathImpulse.weapon} className="h-7 w-auto max-w-[84px] text-white" />
+              {localPlayer.deathImpulse.hitZone === 'head' && (
+                <HeadshotIcon className="h-5 w-5 text-[#ef4444]" />
+              )}
+            </div>
+          </div>
+        )}
         {!localPlayer.alive && (
-          <div className="cs2-glass-strong border-y border-white/20 px-6 py-1.5 text-xs font-bold tracking-[0.16em] uppercase text-slate-200">
-            {state.mode === 'deathmatch'
-              ? `ELENDİN — ${Math.max(0, Math.ceil(localPlayer.respawnAt - state.simTime))} SN İÇİNDE DOĞACAKSIN`
-              : 'İZLEYİCİ MODU — TAKIM ARKADAŞINI İZLİYORSUN'}
+          <div className="cs2-glass-strong flex items-center gap-4 border-y border-white/20 px-5 py-1.5 text-xs font-bold tracking-[0.14em] uppercase text-slate-200">
+            {state.mode === 'deathmatch' ? (
+              <span>
+                ELENDİN — {Math.max(0, Math.ceil(localPlayer.respawnAt - state.simTime))} SN İÇİNDE DOĞACAKSIN
+              </span>
+            ) : spectatingPlayer ? (
+              <>
+                <span className={spectatingPlayer.team === 'ct' ? 'text-[#8ec5ff]' : 'text-[#f5c774]'}>
+                  İZLENEN: {spectatingPlayer.name}
+                </span>
+                <span className="text-slate-300">+{spectatingPlayer.hp} HP</span>
+                <span className="text-[#86efac]">${spectatingPlayer.money}</span>
+                <span className="border-l border-white/20 pl-3 text-[11px] text-slate-400">
+                  [SPACE / SOL TIK] SONRAKİ OYUNCU
+                </span>
+              </>
+            ) : (
+              <span>İZLEYİCİ MODU — YENİ RAUND BEKLENİYOR</span>
+            )}
           </div>
         )}
       </div>
@@ -816,13 +941,34 @@ export const StrikeHud: React.FC<StrikeHudProps> = ({
           style={{ borderBottomColor: teamAccent }}
         >
           <div className="flex flex-col">
-            <span className="text-[11px] font-bold tracking-[0.14em] uppercase text-slate-300">
-              {localPlayer.activeSlot === 'grenade'
-                ? GRENADES[localPlayer.activeGrenade].shortName
-                : localPlayer.activeSlot === 'c4'
-                  ? 'C4'
-                  : activeWep.shortName}
-            </span>
+            <div className="flex items-center gap-1.5">
+              <span className="text-[11px] font-bold tracking-[0.14em] uppercase text-slate-300">
+                {localPlayer.activeSlot === 'grenade'
+                  ? GRENADES[localPlayer.activeGrenade].shortName
+                  : localPlayer.activeSlot === 'c4'
+                    ? 'C4'
+                    : activeWep.shortName}
+              </span>
+              {localPlayer.activeSlot === 'secondary' && activeWepId === 'glock18' && (
+                <span
+                  className={`px-1 text-[9px] font-black tracking-wider uppercase ${
+                    localPlayer.burstMode
+                      ? 'bg-amber-400/25 text-amber-300'
+                      : 'bg-white/10 text-slate-400'
+                  }`}
+                >
+                  {localPlayer.burstMode ? 'SERİ 3×' : 'TEK'}
+                </span>
+              )}
+              {(activeWepId === 'm4a1s' || activeWepId === 'usps') &&
+                localPlayer.activeSlot !== 'grenade' &&
+                localPlayer.activeSlot !== 'c4' &&
+                !localPlayer.silencerAttached && (
+                  <span className="bg-amber-500/25 px-1 text-[9px] font-black tracking-wider text-amber-300 uppercase">
+                    SUSTURUCU YOK
+                  </span>
+                )}
+            </div>
             {activeWep.magSize > 0 && localPlayer.activeSlot !== 'grenade' && localPlayer.activeSlot !== 'c4' ? (
               <div className="mt-1 flex gap-[2px]">
                 {Array.from({ length: Math.min(15, activeWep.magSize) }).map((_, i) => {
@@ -843,7 +989,13 @@ export const StrikeHud: React.FC<StrikeHudProps> = ({
                 })}
               </div>
             ) : (
-              <span className="text-xs font-bold text-slate-400">HAZIR</span>
+              <span className="text-[10px] font-bold tracking-wider text-slate-400 uppercase">
+                {activeWepId === 'knife' && localPlayer.activeSlot === 'knife'
+                  ? 'SAĞ TIK: AĞIR SAPLAMA'
+                  : localPlayer.activeSlot === 'grenade'
+                    ? 'SAĞ TIK: KISA ATIM'
+                    : 'HAZIR'}
+              </span>
             )}
           </div>
 
@@ -1024,108 +1176,184 @@ export const StrikeHud: React.FC<StrikeHudProps> = ({
               </div>
             </div>
 
-            {/* CT & T Scoreboard Tables */}
+            {/* CT & T Scoreboard Tables + Iconic CS2 Round History Timeline Strip */}
             <div className="p-4">
-              {(['ct', 't'] as const).map((team) => {
+              {(['ct', 't'] as const).map((team, tIdx) => {
                 const list = state.players
                   .filter((p) => p.team === team)
                   .sort((a, b) => b.kills - a.kills || b.damageDealt - a.damageDealt || a.deaths - b.deaths);
                 const accent = team === 'ct' ? '#6ea8e6' : '#e5a94c';
                 return (
-                  <div key={team} className="mb-3 last:mb-0">
-                    <div
-                      className="flex items-center justify-between border-l-4 px-3 py-1 text-xs font-extrabold tracking-[0.16em] uppercase"
-                      style={{
-                        borderLeftColor: accent,
-                        backgroundColor: `${accent}1a`,
-                        color: team === 'ct' ? '#9bc6f2' : '#f5c774',
-                      }}
-                    >
-                      <span className="flex items-center gap-2">
-                        {team === 'ct' ? <CtCrestIcon className="h-4 w-4" /> : <TCrestIcon className="h-4 w-4" />}
-                        {team === 'ct' ? 'ANTİ-TERÖRİSTLER (SAS)' : 'TERÖRİSTLER (PHOENIX)'}
-                      </span>
-                      <span className="font-mono text-sm font-black">
-                        {team === 'ct' ? state.ctScore : state.tScore}
-                      </span>
+                  <React.Fragment key={team}>
+                    <div className="mb-2.5 last:mb-0">
+                      <div
+                        className="flex items-center justify-between border-l-4 px-3 py-1 text-xs font-extrabold tracking-[0.16em] uppercase"
+                        style={{
+                          borderLeftColor: accent,
+                          backgroundColor: `${accent}1a`,
+                          color: team === 'ct' ? '#9bc6f2' : '#f5c774',
+                        }}
+                      >
+                        <span className="flex items-center gap-2">
+                          {team === 'ct' ? <CtCrestIcon className="h-4 w-4" /> : <TCrestIcon className="h-4 w-4" />}
+                          {team === 'ct' ? 'ANTİ-TERÖRİSTLER (SAS)' : 'TERÖRİSTLER (PHOENIX)'}
+                        </span>
+                        <span className="font-mono text-sm font-black">
+                          {team === 'ct' ? state.ctScore : state.tScore}
+                        </span>
+                      </div>
+                      <table className="w-full text-left text-sm">
+                        <thead className="border-b border-white/10 text-[11px] font-bold tracking-wider text-slate-400 uppercase">
+                          <tr>
+                            <th className="w-12 py-1.5 pl-2">PİNG</th>
+                            <th>OYUNCU</th>
+                            <th className="w-24">DURUM</th>
+                            <th className="w-20 text-right">PARA</th>
+                            <th className="w-12 text-right">K</th>
+                            <th className="w-12 text-right">A</th>
+                            <th className="w-12 text-right">D</th>
+                            <th className="w-12 text-right">★</th>
+                            <th className="w-20 pr-2 text-right">HASAR</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {list.map((p) => {
+                            const isMe = p.id === localPlayer.id;
+                            return (
+                              <tr
+                                key={p.id}
+                                className={`border-b border-white/5 ${
+                                  isMe
+                                    ? 'bg-white/12 font-bold text-white'
+                                    : p.alive
+                                      ? 'text-slate-200'
+                                      : 'text-slate-500'
+                                }`}
+                              >
+                                <td className="py-1.5 pl-2 font-mono text-xs text-slate-400">
+                                  {p.isBot ? 'BOT' : mpPingMs ?? 5}
+                                </td>
+                                <td className="py-1.5">
+                                  <span className="inline-flex items-center gap-2">
+                                    <span
+                                      className="inline-block h-2 w-2 rounded-full"
+                                      style={{ backgroundColor: p.alive ? accent : '#475569' }}
+                                    />
+                                    <span>{p.name}</span>
+                                    {p.hasC4 && p.team === localPlayer.team && (
+                                      <Cs2WeaponIcon id="c4" className="h-3.5 w-auto text-[#ef4444]" />
+                                    )}
+                                    {p.hasDefuseKit && p.team === localPlayer.team && (
+                                      <Cs2WeaponIcon id="defuseKit" className="h-3.5 w-auto text-[#6ea8e6]" />
+                                    )}
+                                  </span>
+                                </td>
+                                <td className="py-1.5 text-xs">
+                                  {p.alive ? (
+                                    <span className="inline-flex items-center gap-1.5 text-slate-300">
+                                      {p.primary ? (
+                                        <Cs2WeaponIcon id={p.primary} className="h-3.5 w-auto" />
+                                      ) : p.secondary ? (
+                                        <Cs2WeaponIcon id={p.secondary} className="h-3.5 w-auto" />
+                                      ) : null}
+                                    </span>
+                                  ) : (
+                                    <span className="inline-flex items-center gap-1 text-slate-500">
+                                      <Skull className="h-3.5 w-3.5" /> ÖLÜ
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="py-1.5 text-right font-mono text-xs text-[#86efac]">
+                                  {p.team === localPlayer.team || state.mode === 'deathmatch'
+                                    ? `$${p.money}`
+                                    : '—'}
+                                </td>
+                                <td className="py-1.5 text-right font-mono font-bold text-white">{p.kills}</td>
+                                <td className="py-1.5 text-right font-mono text-slate-400">{p.assists}</td>
+                                <td className="py-1.5 text-right font-mono text-slate-400">{p.deaths}</td>
+                                <td className="py-1.5 text-right font-mono text-amber-300">
+                                  {p.mvps > 0 ? `★${p.mvps}` : ''}
+                                </td>
+                                <td className="py-1.5 pr-2 text-right font-mono text-amber-200/90">
+                                  {p.damageDealt}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
                     </div>
-                    <table className="w-full text-left text-sm">
-                      <thead className="border-b border-white/10 text-[11px] font-bold tracking-wider text-slate-400 uppercase">
-                        <tr>
-                          <th className="w-12 py-1.5 pl-2">PİNG</th>
-                          <th>OYUNCU</th>
-                          <th className="w-24">DURUM</th>
-                          <th className="w-20 text-right">PARA</th>
-                          <th className="w-12 text-right">K</th>
-                          <th className="w-12 text-right">A</th>
-                          <th className="w-12 text-right">D</th>
-                          <th className="w-20 pr-2 text-right">HASAR</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {list.map((p) => {
-                          const isMe = p.id === localPlayer.id;
-                          return (
-                            <tr
-                              key={p.id}
-                              className={`border-b border-white/5 ${
-                                isMe
-                                  ? 'bg-white/12 font-bold text-white'
-                                  : p.alive
-                                    ? 'text-slate-200'
-                                    : 'text-slate-500'
-                              }`}
-                            >
-                              <td className="py-1.5 pl-2 font-mono text-xs text-slate-400">
-                                {p.isBot ? 'BOT' : mpPingMs ?? 5}
-                              </td>
-                              <td className="py-1.5">
-                                <span className="inline-flex items-center gap-2">
-                                  <span
-                                    className="inline-block h-2 w-2 rounded-full"
-                                    style={{ backgroundColor: p.alive ? accent : '#475569' }}
-                                  />
-                                  <span>{p.name}</span>
-                                  {p.hasC4 && p.team === localPlayer.team && (
-                                    <Cs2WeaponIcon id="c4" className="h-3.5 w-auto text-[#ef4444]" />
-                                  )}
-                                  {p.hasDefuseKit && p.team === localPlayer.team && (
-                                    <Cs2WeaponIcon id="defuseKit" className="h-3.5 w-auto text-[#6ea8e6]" />
-                                  )}
-                                </span>
-                              </td>
-                              <td className="py-1.5 text-xs">
-                                {p.alive ? (
-                                  <span className="inline-flex items-center gap-1.5 text-slate-300">
-                                    {p.primary ? (
-                                      <Cs2WeaponIcon id={p.primary} className="h-3.5 w-auto" />
-                                    ) : p.secondary ? (
-                                      <Cs2WeaponIcon id={p.secondary} className="h-3.5 w-auto" />
-                                    ) : null}
-                                  </span>
-                                ) : (
-                                  <span className="inline-flex items-center gap-1 text-slate-500">
-                                    <Skull className="h-3.5 w-3.5" /> ÖLÜ
-                                  </span>
+
+                    {/* Authentic CS2 Round-History Timeline Strip between CT and T */}
+                    {tIdx === 0 && state.mode !== 'deathmatch' && (
+                      <div className="my-2.5 flex items-center gap-1 overflow-x-auto border-y border-white/10 bg-black/40 px-3 py-1.5">
+                        <span className="mr-2 text-[10px] font-extrabold tracking-[0.16em] text-slate-400 uppercase">
+                          RAUND GEÇMİŞİ
+                        </span>
+                        {state.roundHistory.length === 0 ? (
+                          <span className="text-[11px] tracking-wider text-slate-500 uppercase">
+                            Henüz tamamlanan raund yok
+                          </span>
+                        ) : (
+                          state.roundHistory.map((rh, i) => {
+                            const halfPoint = state.overtime
+                              ? Math.floor((state.maxRounds - 6) / 2)
+                              : Math.floor(state.maxRounds / 2);
+                            const isHalfDiv = i > 0 && rh.round === halfPoint + 1;
+                            const isOtDiv = state.overtime && rh.round === state.maxRounds - 5;
+                            const renderWinIcon = () =>
+                              rh.winType === 'bomb' ? (
+                                <Cs2WeaponIcon id="c4" className="h-3 w-3" />
+                              ) : rh.winType === 'defuse' ? (
+                                <Cs2WeaponIcon id="defuseKit" className="h-3 w-3" />
+                              ) : rh.winType === 'time' ? (
+                                <Clock className="h-3 w-3" />
+                              ) : (
+                                <Skull className="h-3 w-3" />
+                              );
+                            return (
+                              <React.Fragment key={rh.round}>
+                                {isHalfDiv && (
+                                  <div className="mx-1 h-7 w-[2px] bg-white/25" title="Devre Arası" />
                                 )}
-                              </td>
-                              <td className="py-1.5 text-right font-mono text-xs text-[#86efac]">
-                                {p.team === localPlayer.team || state.mode === 'deathmatch'
-                                  ? `$${p.money}`
-                                  : '—'}
-                              </td>
-                              <td className="py-1.5 text-right font-mono font-bold text-white">{p.kills}</td>
-                              <td className="py-1.5 text-right font-mono text-slate-400">{p.assists}</td>
-                              <td className="py-1.5 text-right font-mono text-slate-400">{p.deaths}</td>
-                              <td className="py-1.5 pr-2 text-right font-mono text-amber-200/90">
-                                {p.damageDealt}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
+                                {isOtDiv && (
+                                  <div className="mx-1 px-1 text-[9px] font-black text-amber-300" title="Uzatma (OT)">
+                                    OT
+                                  </div>
+                                )}
+                                <div
+                                  title={`R${rh.round}: ${rh.winner.toUpperCase()} (${rh.winType})${rh.mvpName ? ` — MVP: ${rh.mvpName}` : ''}`}
+                                  className="flex h-9 w-6 flex-col items-center justify-between border border-white/10 bg-black/50 py-0.5 text-[10px]"
+                                >
+                                  <span
+                                    className={
+                                      rh.winner === 'ct'
+                                        ? 'flex h-3 items-center justify-center text-[#8ec5ff]'
+                                        : 'opacity-15'
+                                    }
+                                  >
+                                    {rh.winner === 'ct' ? renderWinIcon() : '·'}
+                                  </span>
+                                  <span className="font-mono text-[8px] leading-none text-slate-500">
+                                    {rh.round}
+                                  </span>
+                                  <span
+                                    className={
+                                      rh.winner === 't'
+                                        ? 'flex h-3 items-center justify-center text-[#f5c774]'
+                                        : 'opacity-15'
+                                    }
+                                  >
+                                    {rh.winner === 't' ? renderWinIcon() : '·'}
+                                  </span>
+                                </div>
+                              </React.Fragment>
+                            );
+                          })
+                        )}
+                      </div>
+                    )}
+                  </React.Fragment>
                 );
               })}
             </div>
@@ -1190,10 +1418,10 @@ export const StrikeHud: React.FC<StrikeHudProps> = ({
               <div className="grid grid-cols-2 gap-x-4 gap-y-1">
                 <span><strong className="text-white">WASD</strong> — Hareket</span>
                 <span><strong className="text-white">SHIFT / CTRL</strong> — Yürü / Eğil</span>
-                <span><strong className="text-white">SOL / SAĞ TIK</strong> — Ateş / Dürbün</span>
-                <span><strong className="text-white">1-5 / R / G</strong> — Silah / Şarjör / At</span>
-                <span><strong className="text-white">E / B / F</strong> — C4 / Al / İncele</span>
-                <span><strong className="text-white">TAB / Z-X-C</strong> — Skor / Radyo</span>
+                <span><strong className="text-white">SOL / SAĞ TIK</strong> — Ateş / Mod / Saplama</span>
+                <span><strong className="text-white">1-5 / Q</strong> — Silah / Hızlı Geçiş</span>
+                <span><strong className="text-white">R / G / F</strong> — Şarjör / At / İncele</span>
+                <span><strong className="text-white">E / B / TAB</strong> — C4 / Al / Skor</span>
               </div>
             </div>
           </div>
