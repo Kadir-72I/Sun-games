@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { DUST2, getActiveColliders, getWalkableFloorY } from '../dust2Data';
+import { AdaptivePerfController, detectGpuTier } from '../../../engine/gpuPerf';
 import { getEyeHeight } from '../physics';
 import { drawSkinTextureCanvas, WEAPON_SKINS } from '../skins';
 import type {
@@ -117,9 +118,9 @@ const QUALITY_PRESETS: Record<
   GraphicsQuality,
   { dpr: number; shadowSize: number; maxDecals: number; maxCasings: number; fogFar: number }
 > = {
-  low: { dpr: 1, shadowSize: 512, maxDecals: 16, maxCasings: 12, fogFar: 115 },
-  medium: { dpr: 1.4, shadowSize: 1024, maxDecals: 36, maxCasings: 24, fogFar: 145 },
-  high: { dpr: 1.85, shadowSize: 2048, maxDecals: 64, maxCasings: 40, fogFar: 185 },
+  low: { dpr: 0.85, shadowSize: 0, maxDecals: 10, maxCasings: 8, fogFar: 105 },
+  medium: { dpr: 1.0, shadowSize: 512, maxDecals: 24, maxCasings: 16, fogFar: 135 },
+  high: { dpr: 1.35, shadowSize: 1024, maxDecals: 48, maxCasings: 28, fogFar: 175 },
 };
 
 const skinTextureCache = new Map<SkinId, THREE.CanvasTexture>();
@@ -230,13 +231,22 @@ export const Strike3DViewport: React.FC<Strike3DViewportProps> = ({
     const preset = QUALITY_PRESETS[qualityRef.current];
 
     const renderer = new THREE.WebGLRenderer({
-      antialias: qualityRef.current !== 'low',
+      antialias: qualityRef.current === 'high',
       powerPreference: 'high-performance',
     });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, preset.dpr));
+    const gpuTier = detectGpuTier(renderer.getContext());
+    const effectiveShadowSize = gpuTier === 'low' ? 0 : preset.shadowSize;
+    const initialDpr = Math.min(
+      window.devicePixelRatio || 1,
+      gpuTier === 'low' ? Math.min(0.88, preset.dpr) : preset.dpr,
+    );
+    renderer.setPixelRatio(initialDpr);
     renderer.setSize(container.clientWidth || 1280, container.clientHeight || 720);
-    renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.enabled = effectiveShadowSize > 0;
+    renderer.shadowMap.type =
+      gpuTier === 'high' && qualityRef.current === 'high' ? THREE.PCFSoftShadowMap : THREE.BasicShadowMap;
+    renderer.shadowMap.autoUpdate = false;
+    renderer.shadowMap.needsUpdate = true;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.12;
     renderer.autoClear = false;
@@ -271,8 +281,10 @@ export const Strike3DViewport: React.FC<Strike3DViewportProps> = ({
 
     const sun = new THREE.DirectionalLight('#fff2d4', 2.45);
     sun.position.set(38, 62, 28);
-    sun.castShadow = true;
-    sun.shadow.mapSize.set(preset.shadowSize, preset.shadowSize);
+    sun.castShadow = effectiveShadowSize > 0;
+    if (effectiveShadowSize > 0) {
+      sun.shadow.mapSize.set(effectiveShadowSize, effectiveShadowSize);
+    }
     sun.shadow.camera.near = 10;
     sun.shadow.camera.far = 165;
     sun.shadow.camera.left = -52;
@@ -282,13 +294,24 @@ export const Strike3DViewport: React.FC<Strike3DViewportProps> = ({
     sun.shadow.bias = -0.0006;
     scene.add(sun);
 
-    // Subtle warm bounce inside B-Tunnels
-    const bTunnelLight1 = new THREE.PointLight('#ffbf6b', 4.5, 16);
-    bTunnelLight1.position.set(-29, 5.6, 6);
-    scene.add(bTunnelLight1);
-    const bTunnelLight2 = new THREE.PointLight('#ffbf6b', 4.5, 16);
-    bTunnelLight2.position.set(-29, 5.6, -4);
-    scene.add(bTunnelLight2);
+    const perfCtrl = new AdaptivePerfController({
+      renderer,
+      initialDpr,
+      minDpr: 0.56,
+      maxDpr: initialDpr,
+      shadowLights: [sun],
+      shadowIntervalFrames: gpuTier === 'high' ? 2 : 4,
+    });
+
+    // Subtle warm bounce inside B-Tunnels (skip extra dynamic point lights on low-end GPUs)
+    if (gpuTier !== 'low') {
+      const bTunnelLight1 = new THREE.PointLight('#ffbf6b', 4.5, 16);
+      bTunnelLight1.position.set(-29, 5.6, 6);
+      scene.add(bTunnelLight1);
+      const bTunnelLight2 = new THREE.PointLight('#ffbf6b', 4.5, 16);
+      bTunnelLight2.position.set(-29, 5.6, -4);
+      scene.add(bTunnelLight2);
+    }
 
     // 2. Separate Depth-Cleared First-Person Viewmodel Scene (weapon NEVER clips walls!)
     const vmScene = new THREE.Scene();
@@ -336,11 +359,12 @@ export const Strike3DViewport: React.FC<Strike3DViewportProps> = ({
         g.scene.traverse((obj) => {
           const mesh = obj as THREE.Mesh;
           if (mesh.isMesh) {
-            mesh.castShadow = true;
-            mesh.receiveShadow = true;
+            mesh.castShadow = gpuTier === 'high' && effectiveShadowSize > 0;
+            mesh.receiveShadow = effectiveShadowSize > 0;
           }
         });
         scene.add(g.scene);
+        renderer.shadowMap.needsUpdate = true;
       }),
       loadOne('/models/sun-strike/char_ct_sas.glb').then((g) => {
         if (g) charTemplates.ct = g;
@@ -873,11 +897,14 @@ export const Strike3DViewport: React.FC<Strike3DViewportProps> = ({
     // Main Render Loop
     let rafId = 0;
     let lastMs = performance.now();
+    const tmpLerpPos = new THREE.Vector3();
 
     const animate = (nowMs: number) => {
       rafId = window.requestAnimationFrame(animate);
       const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastMs) / 1000));
       lastMs = nowMs;
+      if (document.hidden) return;
+      perfCtrl.tick(dt);
 
       const st = stateRef.current;
       if (!st) return;
@@ -1148,7 +1175,8 @@ export const Strike3DViewport: React.FC<Strike3DViewportProps> = ({
           }
         } else {
           // Smooth interpolation for living remote players/bots
-          rig.root.position.lerp(new THREE.Vector3(p.x, p.y, p.z), Math.min(1, dt * 18));
+          tmpLerpPos.set(p.x, p.y, p.z);
+          rig.root.position.lerp(tmpLerpPos, Math.min(1, dt * 18));
           rig.root.rotation.order = 'YXZ';
           rig.root.rotation.set(0, p.yaw + Math.PI, 0);
 

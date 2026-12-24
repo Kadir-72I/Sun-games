@@ -55,7 +55,7 @@ export function createDefaultStrikeSave(): StrikeSaveData {
       sensitivity: 1.15,
       zoomSensitivity: 0.85,
       fov: 82,
-      quality: 'high',
+      quality: 'medium',
       volume: 0.78,
       crosshair: {
         color: '#22ff66',

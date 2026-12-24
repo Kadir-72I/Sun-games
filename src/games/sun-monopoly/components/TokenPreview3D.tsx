@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { detectGpuTier } from '../../../engine/gpuPerf';
 import { instantiateMonopolyAsset, preloadMonopolyAssets } from '../board3d/assetLoader';
 import type { TokenId } from '../types';
 
@@ -57,8 +58,9 @@ export const TokenPreview3D: React.FC<TokenPreview3DProps> = ({ token, color }) 
     camera.position.set(0, 1.85, 3.65);
     camera.lookAt(0, 0.78, 0);
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    const renderer = new THREE.WebGLRenderer({ antialias: false, alpha: true, powerPreference: 'high-performance' });
+    const gpuTier = detectGpuTier(renderer.getContext());
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, gpuTier === 'low' ? 0.9 : 1.15));
     renderer.setSize(w, h);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.18;
@@ -134,10 +136,13 @@ export const TokenPreview3D: React.FC<TokenPreview3DProps> = ({ token, color }) 
 
     let raf = 0;
     let prev = performance.now();
+    let lastRender = 0;
     let elapsed = 0;
     const tick = (now: number) => {
       if (disposed) return;
       raf = requestAnimationFrame(tick);
+      if (document.hidden || now - lastRender < 33) return;
+      lastRender = now;
       const dt = Math.min((now - prev) / 1000, 0.05);
       prev = now;
       elapsed += dt;

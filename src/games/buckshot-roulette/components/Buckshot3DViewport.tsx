@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
+import { AdaptivePerfController, detectGpuTier } from '../../../engine/gpuPerf';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { ItemId, PublicBuckshotView, SeatIndex, ShellType } from '../types';
 import {
@@ -189,20 +190,26 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
       antialias: false,
       powerPreference: 'high-performance',
     });
+    const gpuTier = detectGpuTier(renderer.getContext());
+    const maxNormalDpr = gpuTier === 'low' ? 0.9 : gpuTier === 'medium' ? 1.15 : 1.5;
+    let perfCtrl: AdaptivePerfController | null = null;
     const applyRenderResolution = () => {
       const w = Math.max(1, container.clientWidth);
       const h = Math.max(1, container.clientHeight);
       const isPs1 = propsRef.current.ps1Mode;
-      const dpr = isPs1 ? 0.56 : Math.min(window.devicePixelRatio || 1, 2);
+      const dpr = isPs1 ? 0.56 : Math.min(window.devicePixelRatio || 1, maxNormalDpr);
       renderer.setPixelRatio(dpr);
+      perfCtrl?.setTargetBounds(dpr, isPs1 ? 0.52 : 0.58, dpr);
       renderer.setSize(w, h, false);
       renderer.domElement.style.width = '100%';
       renderer.domElement.style.height = '100%';
       renderer.domElement.style.imageRendering = isPs1 ? 'pixelated' : 'auto';
     };
     applyRenderResolution();
-    renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.enabled = gpuTier !== 'low';
+    renderer.shadowMap.type = gpuTier === 'high' ? THREE.PCFSoftShadowMap : THREE.BasicShadowMap;
+    renderer.shadowMap.autoUpdate = false;
+    renderer.shadowMap.needsUpdate = true;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.15;
     container.appendChild(renderer.domElement);
@@ -217,11 +224,21 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
     const overheadSpot = new THREE.SpotLight(0xffdca0, 10.2, 8.2, Math.PI * 0.34, 0.68, 1.35);
     overheadSpot.position.set(0, 1.44, 0.04);
     overheadSpot.target.position.set(0, 0, -0.06);
-    overheadSpot.castShadow = true;
-    overheadSpot.shadow.mapSize.set(1024, 1024);
+    overheadSpot.castShadow = gpuTier !== 'low';
+    const bsShadowSize = gpuTier === 'high' ? 1024 : 512;
+    overheadSpot.shadow.mapSize.set(bsShadowSize, bsShadowSize);
     overheadSpot.shadow.bias = -0.0005;
     scene.add(overheadSpot);
     scene.add(overheadSpot.target);
+
+    perfCtrl = new AdaptivePerfController({
+      renderer,
+      initialDpr: Math.min(window.devicePixelRatio || 1, maxNormalDpr),
+      minDpr: 0.56,
+      maxDpr: Math.min(window.devicePixelRatio || 1, maxNormalDpr),
+      shadowLights: [overheadSpot],
+      shadowIntervalFrames: gpuTier === 'high' ? 2 : 3,
+    });
 
     // Low eerie tungsten uplight highlighting Dealer's cheekbones & teeth while eye voids stay pitch black!
     const dealerFaceSpot = new THREE.SpotLight(0xffcba0, 3.6, 3.4, Math.PI * 0.28, 0.72, 1.55);
@@ -1215,6 +1232,8 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
       }
 
       // 11. Step all 3D particles & muzzle flash
+      if (document.hidden) return;
+      perfCtrl?.tick(dt);
       vfx.update(dt);
 
       renderer.render(scene, camera);

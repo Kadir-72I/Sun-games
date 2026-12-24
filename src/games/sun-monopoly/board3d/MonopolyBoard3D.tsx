@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { AdaptivePerfController, detectGpuTier } from '../../../engine/gpuPerf';
 import { Loader2 } from 'lucide-react';
 import { MONOPOLY_ASSET_PORTRAITS } from '../constants';
 import { getBoardForState, getCurrentPlayer } from '../engine';
@@ -161,15 +162,23 @@ export const MonopolyBoard3D: React.FC<MonopolyBoard3DProps> = ({
     camera.position.set(0, 14.2, 13.0);
 
     const renderer = new THREE.WebGLRenderer({
-      antialias: true,
+      antialias: quality !== 'low',
       powerPreference: 'high-performance',
     });
+    const gpuTier = detectGpuTier(renderer.getContext());
+    const initDpr = Math.min(
+      window.devicePixelRatio || 1,
+      gpuTier === 'low' ? 0.92 : gpuTier === 'medium' ? 1.15 : 1.45,
+    );
+    renderer.setPixelRatio(initDpr);
     renderer.setSize(width, height);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.14;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.enabled = gpuTier !== 'low';
+    renderer.shadowMap.type = gpuTier === 'high' ? THREE.PCFSoftShadowMap : THREE.BasicShadowMap;
+    renderer.shadowMap.autoUpdate = false;
+    renderer.shadowMap.needsUpdate = true;
     container.appendChild(renderer.domElement);
 
     const pmrem = new THREE.PMREMGenerator(renderer);
@@ -184,8 +193,9 @@ export const MonopolyBoard3D: React.FC<MonopolyBoard3DProps> = ({
 
     const keyLight = new THREE.DirectionalLight(0xfff1d0, 2.2);
     keyLight.position.set(8.5, 17.5, 9.5);
-    keyLight.castShadow = true;
-    keyLight.shadow.mapSize.set(2048, 2048);
+    keyLight.castShadow = gpuTier !== 'low';
+    const monoShadowSize = gpuTier === 'high' ? 1024 : 512;
+    keyLight.shadow.mapSize.set(monoShadowSize, monoShadowSize);
     keyLight.shadow.camera.near = 2;
     keyLight.shadow.camera.far = 42;
     const dShadow = 10.5;
@@ -196,6 +206,15 @@ export const MonopolyBoard3D: React.FC<MonopolyBoard3DProps> = ({
     keyLight.shadow.bias = -0.0004;
     keyLight.shadow.normalBias = 0.025;
     scene.add(keyLight);
+
+    const perfCtrl = new AdaptivePerfController({
+      renderer,
+      initialDpr: initDpr,
+      minDpr: 0.6,
+      maxDpr: initDpr,
+      shadowLights: [keyLight],
+      shadowIntervalFrames: gpuTier === 'high' ? 3 : 5,
+    });
 
     const rimLight = new THREE.DirectionalLight(0x4ade80, 0.65);
     rimLight.position.set(-10, 9, -11);
@@ -398,30 +417,35 @@ export const MonopolyBoard3D: React.FC<MonopolyBoard3DProps> = ({
 
       applyQuality(q: GraphicsQuality) {
         const dpr = window.devicePixelRatio || 1;
-        if (q === 'low') {
-          renderer.setPixelRatio(1);
+        if (q === 'low' || gpuTier === 'low') {
+          const targetDpr = Math.min(dpr, 0.92);
+          perfCtrl.setTargetBounds(targetDpr, 0.58, targetDpr);
           renderer.shadowMap.enabled = false;
           keyLight.castShadow = false;
-          scene.environmentIntensity = 0.55;
+          scene.environmentIntensity = 0.6;
           vfx.rebuildAmbient(0);
-        } else if (q === 'medium') {
-          renderer.setPixelRatio(Math.min(dpr, 1.5));
+        } else if (q === 'medium' || gpuTier === 'medium') {
+          const targetDpr = Math.min(dpr, 1.15);
+          perfCtrl.setTargetBounds(targetDpr, 0.62, targetDpr);
+          renderer.shadowMap.enabled = true;
+          keyLight.castShadow = true;
+          keyLight.shadow.mapSize.set(512, 512);
+          keyLight.shadow.map?.dispose();
+          keyLight.shadow.map = null;
+          renderer.shadowMap.needsUpdate = true;
+          scene.environmentIntensity = 0.78;
+          vfx.rebuildAmbient(28);
+        } else {
+          const targetDpr = Math.min(dpr, 1.45);
+          perfCtrl.setTargetBounds(targetDpr, 0.72, targetDpr);
           renderer.shadowMap.enabled = true;
           keyLight.castShadow = true;
           keyLight.shadow.mapSize.set(1024, 1024);
           keyLight.shadow.map?.dispose();
           keyLight.shadow.map = null;
-          scene.environmentIntensity = 0.78;
-          vfx.rebuildAmbient(40);
-        } else {
-          renderer.setPixelRatio(Math.min(dpr, 2));
-          renderer.shadowMap.enabled = true;
-          keyLight.castShadow = true;
-          keyLight.shadow.mapSize.set(2048, 2048);
-          keyLight.shadow.map?.dispose();
-          keyLight.shadow.map = null;
+          renderer.shadowMap.needsUpdate = true;
           scene.environmentIntensity = 0.92;
-          vfx.rebuildAmbient(90);
+          vfx.rebuildAmbient(60);
         }
       },
 
@@ -1027,6 +1051,8 @@ export const MonopolyBoard3D: React.FC<MonopolyBoard3DProps> = ({
         }
       }
 
+      if (document.hidden) return;
+      perfCtrl.tick(dt);
       ctxObj.vfx.update(dt, elapsed);
       controls.update();
       renderer.render(scene, camera);
