@@ -1,4 +1,5 @@
 import { computeBackoffMs } from '../../engine/mpNet';
+import { P2PRoomMesh, type P2PSignalPayload } from '../../engine/p2pMesh';
 import { buildWsUrl, type MpChatMessage } from '../../engine/mpUtils';
 import type {
   MonopolyAction,
@@ -34,6 +35,32 @@ export class MonopolyMpClient {
   private pingTimer: number | null = null;
   private sessionToken: { roomCode: string; playerId: string; token: string } | null = null;
   public playerId = '';
+  private hostId = '';
+  private expectedPeers = 0;
+  private p2p: P2PRoomMesh;
+
+  constructor() {
+    this.p2p = new P2PRoomMesh({
+      sendSignal: (toId, signal) => this.send({ type: 'rtc_signal', toId, signal }),
+      onData: (fromId, raw) => {
+        try {
+          const msg = JSON.parse(raw) as Record<string, unknown>;
+          const t = String(msg.type ?? '');
+          if (t === 'ping' && typeof msg.t === 'number') {
+            this.p2p.sendToPeer(fromId, JSON.stringify({ type: 'pong', t: msg.t }));
+          } else if (t === 'pong' && typeof msg.t === 'number') {
+            this.cb.onPing?.(Math.max(1, Math.round(performance.now() - msg.t)));
+          } else if (t === 'host_state' && msg.state) {
+            this.cb.onHostState?.(msg.state as MonopolyState);
+          } else if (t === 'client_action') {
+            this.cb.onClientAction?.(fromId, msg.action as MonopolyAction);
+          }
+        } catch {
+          // ignore
+        }
+      },
+    });
+  }
 
   connect(cb: MonopolyMpCallbacks): void {
     this.cb = cb;
@@ -101,12 +128,30 @@ export class MonopolyMpClient {
         } else if (t === 'rooms_list' && Array.isArray(msg.rooms)) {
           this.cb.onRoomsList?.(msg.rooms as MonopolyRoomListing[], String(msg.localHost ?? ''));
         } else if (t === 'room_state') {
-          this.cb.onRoomState?.((msg.room as MonopolyRoomState | null) ?? null);
+          const room = (msg.room as MonopolyRoomState | null) ?? null;
+          if (room) {
+            this.hostId = room.hostId;
+            this.expectedPeers = Math.max(0, room.players.filter((p) => p.id !== this.playerId && p.connected).length);
+          } else {
+            this.hostId = '';
+            this.expectedPeers = 0;
+            this.p2p.closeAll();
+          }
+          this.cb.onRoomState?.(room);
         } else if (t === 'match_start' && msg.room) {
-          this.cb.onMatchStart?.(msg.room as MonopolyRoomState, {
+          const room = msg.room as MonopolyRoomState;
+          this.hostId = room.hostId;
+          const remotes = room.players.filter((p) => p.id !== this.playerId && p.connected);
+          this.expectedPeers = remotes.length;
+          this.cb.onMatchStart?.(room, {
             spectator: Boolean(msg.spectator),
             reconnect: Boolean(msg.reconnect),
           });
+          if (room.hostId === this.playerId) {
+            for (const peer of remotes) void this.p2p.connectToPeer(peer.id);
+          }
+        } else if (t === 'rtc_signal' && typeof msg.fromId === 'string' && msg.signal) {
+          void this.p2p.handleSignal(msg.fromId, msg.signal as P2PSignalPayload);
         } else if (t === 'host_migrated' && msg.room) {
           this.cb.onHostMigrated?.(String(msg.newHostId ?? ''), String(msg.newHostName ?? ''), msg.room as MonopolyRoomState);
         } else if (t === 'chat') {
@@ -150,6 +195,9 @@ export class MonopolyMpClient {
 
   leaveRoom(): void {
     this.sessionToken = null;
+    this.p2p.closeAll();
+    this.hostId = '';
+    this.expectedPeers = 0;
     this.send({ type: 'leave_room' });
     this.cb.onRoomState?.(null);
   }
@@ -167,11 +215,19 @@ export class MonopolyMpClient {
   }
 
   sendAction(action: MonopolyAction): void {
+    if (this.hostId && this.hostId !== this.playerId && this.p2p.isPeerOpen(this.hostId)) {
+      if (this.p2p.sendToPeer(this.hostId, JSON.stringify({ type: 'client_action', action }))) return;
+    }
     this.send({ type: 'client_action', action });
   }
 
   sendHostState(state: MonopolyState): void {
-    this.send({ type: 'host_state', state });
+    const raw = JSON.stringify({ type: 'host_state', state });
+    const sent = this.p2p.broadcast(raw, 64 * 1024);
+    if (sent >= this.expectedPeers && this.expectedPeers > 0) return;
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.ws.send(raw);
+    }
   }
 
   retryNow(): void {
@@ -194,6 +250,7 @@ export class MonopolyMpClient {
   disconnect(): void {
     this.closed = true;
     this.sessionToken = null;
+    this.p2p.closeAll();
     this.cleanupTimers();
     if (this.ws) {
       try {

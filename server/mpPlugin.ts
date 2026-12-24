@@ -606,6 +606,16 @@ export function attachSolarisRoomServer(
         room.rematchVotes = [];
         publishRoomToLan(room);
         sendToRoom(room, { type: 'match_end', summary: msg.summary });
+        return;
+      }
+
+      if (type === 'rtc_signal' && typeof msg.toId === 'string' && msg.signal) {
+        const target =
+          room.players.find((p) => p.id === msg.toId) ??
+          room.spectators.find((s) => s.id === msg.toId);
+        if (target && target.ws && target.id !== curId) {
+          sendJson(target.ws, { type: 'rtc_signal', fromId: curId, signal: msg.signal });
+        }
       }
     });
 

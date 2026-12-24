@@ -517,6 +517,16 @@ export function attachMonopolyRoomServer(
         return;
       }
 
+      if (type === 'rtc_signal' && typeof msg.toId === 'string' && msg.signal) {
+        const target =
+          room.players.find((p) => p.id === msg.toId) ??
+          room.spectators.find((s) => s.id === msg.toId);
+        if (target && target.ws && target.id !== meta.id) {
+          sendJson(target.ws, { type: 'rtc_signal', fromId: meta.id, signal: msg.signal });
+        }
+        return;
+      }
+
       if (type === 'host_state' && room.hostId === meta.id) {
         const payload = { type: 'host_state', state: msg.state };
         for (const p of room.players) {

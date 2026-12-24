@@ -4,6 +4,7 @@ import {
   type MpChatMessage,
   type MpEmoteEvent,
 } from '../../../engine/mpUtils';
+import { P2PRoomMesh, type P2PSignalPayload } from '../../../engine/p2pMesh';
 import type { BiomeId, HeroId, SpellId } from '../types';
 
 export type MpMode = 'coop' | 'pvp';
@@ -218,9 +219,32 @@ export class SolarisMpClient {
     spectator?: boolean;
   } | null = null;
   playerId: string | null = null;
+  private hostId = '';
+  private expectedPeers = 0;
+  private p2p: P2PRoomMesh;
 
   constructor(handlers: MpClientHandlers) {
     this.handlers = handlers;
+    this.p2p = new P2PRoomMesh({
+      sendSignal: (toId, signal) => this.send({ type: 'rtc_signal', toId, signal }),
+      onData: (fromId, raw) => {
+        try {
+          const msg = JSON.parse(raw) as Record<string, unknown>;
+          const t = String(msg.type ?? '');
+          if (t === 'ping' && typeof msg.t === 'number') {
+            this.p2p.sendToPeer(fromId, JSON.stringify({ type: 'pong', t: msg.t }));
+          } else if (t === 'pong' && typeof msg.t === 'number') {
+            this.handlers.onPing?.(Math.max(1, Math.round(performance.now() - msg.t)));
+          } else if (t === 'host_state' && msg.state) {
+            this.handlers.onHostState?.(msg.state as MpWorldSnapshot);
+          } else if (t === 'client_input') {
+            this.handlers.onClientInput?.(fromId, msg.input as MpClientInput);
+          }
+        } catch {
+          // ignore
+        }
+      },
+    });
   }
 
   getActiveHost(): string {
@@ -276,6 +300,9 @@ export class SolarisMpClient {
 
   leaveRoom(): void {
     this.pendingJoin = null;
+    this.p2p.closeAll();
+    this.hostId = '';
+    this.expectedPeers = 0;
     this.send({ type: 'leave_room' });
     if (this.customHost) {
       window.setTimeout(() => {
@@ -428,15 +455,35 @@ export class SolarisMpClient {
           this.pendingJoin = null;
           this.handlers.onSpectatorJoined?.(msg.room as MpRoomState);
           break;
-        case 'room_state':
+        case 'room_state': {
           this.pendingJoin = null;
-          this.handlers.onRoomState?.(msg.room as MpRoomState);
+          const room = msg.room as MpRoomState;
+          this.hostId = room.hostId;
+          this.expectedPeers = Math.max(
+            0,
+            room.players.filter((p) => p.id !== this.playerId && p.connected).length,
+          );
+          this.handlers.onRoomState?.(room);
           break;
-        case 'match_start':
-          this.handlers.onMatchStart?.(msg.room as MpRoomState, {
+        }
+        case 'match_start': {
+          const room = msg.room as MpRoomState;
+          this.hostId = room.hostId;
+          const remotes = room.players.filter((p) => p.id !== this.playerId && p.connected);
+          this.expectedPeers = remotes.length;
+          this.handlers.onMatchStart?.(room, {
             spectator: Boolean(msg.spectator),
             reconnected: Boolean(msg.reconnected),
           });
+          if (room.hostId === this.playerId) {
+            for (const peer of remotes) void this.p2p.connectToPeer(peer.id);
+          }
+          break;
+        }
+        case 'rtc_signal':
+          if (typeof msg.fromId === 'string' && msg.signal) {
+            void this.p2p.handleSignal(msg.fromId, msg.signal as P2PSignalPayload);
+          }
           break;
         case 'kicked':
         case 'room_closed':
@@ -509,7 +556,12 @@ export class SolarisMpClient {
     this.stopPingLoop();
     this.send({ type: 'ping', t: performance.now() });
     this.pingTimer = window.setInterval(() => {
-      this.send({ type: 'ping', t: performance.now() });
+      const now = performance.now();
+      if (this.hostId && this.hostId !== this.playerId && this.p2p.isPeerOpen(this.hostId)) {
+        this.p2p.sendToPeer(this.hostId, JSON.stringify({ type: 'ping', t: now }));
+      } else {
+        this.send({ type: 'ping', t: now });
+      }
     }, 2000);
   }
 
@@ -521,6 +573,24 @@ export class SolarisMpClient {
   }
 
   send(payload: Record<string, unknown>, droppable = false): void {
+    const t = payload.type;
+    if (t === 'host_state' || t === 'client_input') {
+      const raw = JSON.stringify(payload);
+      if (t === 'host_state') {
+        const sent = this.p2p.broadcast(raw, 24 * 1024);
+        if (sent >= this.expectedPeers && this.expectedPeers > 0) return;
+      } else if (this.hostId && this.hostId !== this.playerId && this.p2p.isPeerOpen(this.hostId)) {
+        if (this.p2p.sendToPeer(this.hostId, raw, 24 * 1024)) return;
+      }
+      if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+      if (droppable && this.ws.bufferedAmount > 16384) return;
+      try {
+        this.ws.send(raw);
+      } catch {
+        // ignore send failure on closing socket
+      }
+      return;
+    }
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
     if (droppable && this.ws.bufferedAmount > 16384) return;
     try {
@@ -552,6 +622,7 @@ export class SolarisMpClient {
 
   disconnect(): void {
     this.intentionallyClosed = true;
+    this.p2p.closeAll();
     this.cleanupSocket();
   }
 }

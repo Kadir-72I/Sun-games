@@ -1,4 +1,5 @@
 import { computeBackoffMs } from '../../engine/mpNet';
+import { P2PRoomMesh, type P2PSignalPayload } from '../../engine/p2pMesh';
 import {
   buildWsUrl,
   normalizeMpHost,
@@ -53,6 +54,32 @@ export class BrawlMpClient {
     spectator?: boolean;
   } | null = null;
   public playerId = '';
+  private hostId = '';
+  private expectedPeers = 0;
+  private p2p: P2PRoomMesh;
+
+  constructor() {
+    this.p2p = new P2PRoomMesh({
+      sendSignal: (toId, signal) => this.send({ type: 'rtc_signal', toId, signal }),
+      onData: (fromId, raw) => {
+        try {
+          const msg = JSON.parse(raw) as Record<string, unknown>;
+          const t = String(msg.type ?? '');
+          if (t === 'ping' && typeof msg.t === 'number') {
+            this.p2p.sendToPeer(fromId, JSON.stringify({ type: 'pong', t: msg.t }));
+          } else if (t === 'pong' && typeof msg.t === 'number') {
+            this.cb.onPing?.(Math.max(1, Math.round(performance.now() - msg.t)));
+          } else if (t === 'host_state' && msg.snap) {
+            this.cb.onHostState?.(msg.snap as ReturnType<SunBrawlSimulation['serializeSnapshot']>);
+          } else if (t === 'client_input') {
+            this.cb.onClientInput?.(fromId, msg.input as BrawlPlayerInput);
+          }
+        } catch {
+          // ignore
+        }
+      },
+    });
+  }
 
   getActiveHost(): string {
     if (this.customHost) return this.customHost;
@@ -126,7 +153,12 @@ export class BrawlMpClient {
       this.reconnectAttempt = 0;
       this.cb.onOpen?.();
       this.pingTimer = window.setInterval(() => {
-        this.send({ type: 'ping', t: performance.now() });
+        const now = performance.now();
+        if (this.hostId && this.hostId !== this.playerId && this.p2p.isPeerOpen(this.hostId)) {
+          this.p2p.sendToPeer(this.hostId, JSON.stringify({ type: 'ping', t: now }));
+        } else {
+          this.send({ type: 'ping', t: now });
+        }
       }, 2500);
     };
 
@@ -225,12 +257,24 @@ export class BrawlMpClient {
         this.cb.onSpectatorJoined?.(msg.room as BrawlRoomState);
       } else if (t === 'room_state' && msg.room) {
         this.pendingJoin = null;
-        this.cb.onRoomState?.(msg.room as BrawlRoomState);
+        const room = msg.room as BrawlRoomState;
+        this.hostId = room.hostId;
+        this.expectedPeers = Math.max(0, room.players.filter((p) => p.id !== this.playerId && p.connected).length);
+        this.cb.onRoomState?.(room);
       } else if (t === 'match_start' && msg.room) {
-        this.cb.onMatchStart?.(msg.room as BrawlRoomState, {
+        const room = msg.room as BrawlRoomState;
+        this.hostId = room.hostId;
+        const remotes = room.players.filter((p) => p.id !== this.playerId && p.connected);
+        this.expectedPeers = remotes.length;
+        this.cb.onMatchStart?.(room, {
           spectator: Boolean(msg.spectator),
           reconnected: Boolean(msg.reconnected),
         });
+        if (room.hostId === this.playerId) {
+          for (const peer of remotes) void this.p2p.connectToPeer(peer.id);
+        }
+      } else if (t === 'rtc_signal' && typeof msg.fromId === 'string' && msg.signal) {
+        void this.p2p.handleSignal(msg.fromId, msg.signal as P2PSignalPayload);
       } else if (t === 'kicked' || t === 'room_closed') {
         this.cb.onKicked?.(String(msg.message ?? 'Odadan çıkarıldın.'));
       } else if (t === 'host_left') {
@@ -267,6 +311,24 @@ export class BrawlMpClient {
   }
 
   send(payload: unknown, droppable = false): void {
+    const rec = payload as { type?: string } | null;
+    if (rec && (rec.type === 'host_state' || rec.type === 'client_input')) {
+      const raw = JSON.stringify(payload);
+      if (rec.type === 'host_state') {
+        const sent = this.p2p.broadcast(raw, 24 * 1024);
+        if (sent >= this.expectedPeers && this.expectedPeers > 0) return;
+      } else if (this.hostId && this.hostId !== this.playerId && this.p2p.isPeerOpen(this.hostId)) {
+        if (this.p2p.sendToPeer(this.hostId, raw, 24 * 1024)) return;
+      }
+      if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+      if (droppable && this.ws.bufferedAmount > 32 * 1024) return;
+      try {
+        this.ws.send(raw);
+      } catch {
+        // ignore
+      }
+      return;
+    }
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
     if (droppable && this.ws.bufferedAmount > 32 * 1024) return;
     try {
@@ -331,6 +393,9 @@ export class BrawlMpClient {
   leaveRoom(): void {
     this.pendingJoin = null;
     this.sessionToken = null;
+    this.p2p.closeAll();
+    this.hostId = '';
+    this.expectedPeers = 0;
     this.send({ type: 'leave_room' });
     if (this.customHost) {
       window.setTimeout(() => {
@@ -372,6 +437,7 @@ export class BrawlMpClient {
     this.closed = true;
     this.pendingJoin = null;
     this.sessionToken = null;
+    this.p2p.closeAll();
     this.cleanup();
   }
 }

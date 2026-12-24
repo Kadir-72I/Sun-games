@@ -650,6 +650,16 @@ export function attachBrawlRoomServer(httpServer: HttpServer | null | undefined)
         return;
       }
 
+      if (type === 'rtc_signal' && typeof msg.toId === 'string' && msg.signal) {
+        const target =
+          room.players.find((p) => p.id === msg.toId) ??
+          room.spectators.find((s) => s.id === msg.toId);
+        if (target && target.ws && target.id !== meta.playerId) {
+          sendJson(target.ws, { type: 'rtc_signal', fromId: meta.playerId, signal: msg.signal });
+        }
+        return;
+      }
+
       if (type === 'host_state') {
         if (!isSafeAction(msg.snap, 384 * 1024)) {
           sendProtocolError((p) => sendJson(ws, p), 'INVALID_ACTION', 'Geçersiz oyun durumu.');
