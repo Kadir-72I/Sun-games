@@ -34,6 +34,7 @@ interface StrikeHudProps {
   isMultiplayer: boolean;
   mpConnected: boolean;
   mpPingMs: number | null;
+  mpP2PActive?: boolean;
   onRequestLock: () => void;
   onOpenBuyMenu: () => void;
   onOpenSettings: () => void;
@@ -225,6 +226,7 @@ export const StrikeHud: React.FC<StrikeHudProps> = ({
   isMultiplayer,
   mpConnected,
   mpPingMs,
+  mpP2PActive,
   onRequestLock,
   onOpenBuyMenu,
   onOpenSettings,
@@ -491,8 +493,13 @@ export const StrikeHud: React.FC<StrikeHudProps> = ({
         </div>
         <Cs2Dust2Radar state={state} me={localPlayer} />
         {isMultiplayer && (
-          <div className="mt-1">
+          <div className="mt-1 flex items-center gap-1">
             <MpPingBadge pingMs={mpPingMs} connected={mpConnected} />
+            {mpP2PActive && (
+              <span className="border border-emerald-400/50 bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-black tracking-wider text-emerald-300 uppercase">
+                ⚡ P2P
+              </span>
+            )}
           </div>
         )}
       </div>

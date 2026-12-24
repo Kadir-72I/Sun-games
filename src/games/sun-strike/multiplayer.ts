@@ -4,6 +4,7 @@ import {
   type MpChatMessage,
 } from '../../engine/mpUtils';
 import { computeBackoffMs } from '../../engine/mpNet';
+import { P2PRoomMesh, type P2PSignalPayload } from '../../engine/p2pMesh';
 import type {
   StrikeGameState,
   StrikePlayerInput,
@@ -23,6 +24,7 @@ export interface StrikeMpCallbacks {
   onClientInput?: (fromId: string, input: StrikePlayerInput) => void;
   onChat?: (msg: MpChatMessage) => void;
   onPing?: (ms: number) => void;
+  onP2PChange?: (active: boolean, peers: number) => void;
   onError?: (msg: string) => void;
 }
 
@@ -36,9 +38,44 @@ export class StrikeMpClient {
   private closed = false;
   private pingPendingAt = 0;
   private lastSentEventId = 0;
+  private myId = '';
+  private hostId = '';
+  private expectedRemotePeers = 0;
+  private p2p: P2PRoomMesh;
 
   constructor(cb: StrikeMpCallbacks) {
     this.cb = cb;
+    this.p2p = new P2PRoomMesh({
+      sendSignal: (toId, signal) => {
+        this.send({ type: 'rtc_signal', toId, signal });
+      },
+      onData: (fromId, raw) => {
+        this.handleIncomingP2P(fromId, raw);
+      },
+      onStatusChange: (count) => {
+        this.cb.onP2PChange?.(count > 0, count);
+      },
+    });
+  }
+
+  private handleIncomingP2P(fromId: string, raw: string): void {
+    let msg: Record<string, unknown>;
+    try {
+      msg = JSON.parse(raw) as Record<string, unknown>;
+    } catch {
+      return;
+    }
+    const t = String(msg.type ?? '');
+    if (t === 'ping' && typeof msg.t === 'number') {
+      this.p2p.sendToPeer(fromId, JSON.stringify({ type: 'pong', t: msg.t }));
+    } else if (t === 'pong' && typeof msg.t === 'number') {
+      this.pingPendingAt = 0;
+      this.cb.onPing?.(Math.max(1, Math.round(performance.now() - msg.t)));
+    } else if (t === 'host_state' && msg.state) {
+      this.cb.onHostState?.(msg.state as StrikeGameState);
+    } else if (t === 'client_input' && msg.input) {
+      this.cb.onClientInput?.(fromId, msg.input as StrikePlayerInput);
+    }
   }
 
   connect(host = ''): void {
@@ -97,7 +134,8 @@ export class StrikeMpClient {
           this.pingPendingAt = 0;
           this.cb.onPing?.(Math.max(1, Math.round(performance.now() - msg.t)));
         } else if (t === 'welcome') {
-          this.cb.onWelcome?.(String(msg.playerId ?? ''), String(msg.localHost ?? ''));
+          this.myId = String(msg.playerId ?? '');
+          this.cb.onWelcome?.(this.myId, String(msg.localHost ?? ''));
           if (Array.isArray(msg.rooms)) {
             this.cb.onRoomsList?.(msg.rooms as StrikeRoomListing[], String(msg.localHost ?? ''));
           }
@@ -107,9 +145,30 @@ export class StrikeMpClient {
             String(msg.localHost ?? ''),
           );
         } else if (t === 'room_state') {
-          this.cb.onRoomState?.((msg.room as StrikeRoomState | null) ?? null);
+          const room = (msg.room as StrikeRoomState | null) ?? null;
+          if (room) {
+            this.hostId = room.hostId;
+            this.expectedRemotePeers = Math.max(0, room.players.filter((p) => p.id !== this.myId && p.connected).length);
+          } else {
+            this.hostId = '';
+            this.expectedRemotePeers = 0;
+            this.p2p.closeAll();
+          }
+          this.cb.onRoomState?.(room);
         } else if (t === 'match_start' && msg.room) {
-          this.cb.onMatchStart?.(msg.room as StrikeRoomState, Boolean(msg.spectator));
+          const room = msg.room as StrikeRoomState;
+          this.hostId = room.hostId;
+          const remotes = room.players.filter((p) => p.id !== this.myId && p.connected);
+          this.expectedRemotePeers = remotes.length;
+          this.cb.onMatchStart?.(room, Boolean(msg.spectator));
+          // Essential Mod style: host automatically initiates direct WebRTC P2P connections!
+          if (room.hostId === this.myId) {
+            for (const peer of remotes) {
+              void this.p2p.connectToPeer(peer.id);
+            }
+          }
+        } else if (t === 'rtc_signal' && typeof msg.fromId === 'string' && msg.signal) {
+          void this.p2p.handleSignal(msg.fromId, msg.signal as P2PSignalPayload);
         } else if (t === 'host_state' && msg.state) {
           this.cb.onHostState?.(msg.state as StrikeGameState);
         } else if (t === 'client_input' && typeof msg.fromId === 'string' && msg.input) {
@@ -136,6 +195,11 @@ export class StrikeMpClient {
     // Never stack pings when a previous ping is still in flight
     if (this.pingPendingAt > 0 && now - this.pingPendingAt < 8000) return;
     this.pingPendingAt = now;
+    // Measure TRUE direct P2P latency to host when DataChannel is open!
+    if (this.hostId && this.hostId !== this.myId && this.p2p.isPeerOpen(this.hostId)) {
+      this.p2p.sendToPeer(this.hostId, JSON.stringify({ type: 'ping', t: now }));
+      return;
+    }
     this.send({ type: 'ping', t: now });
   }
 
@@ -195,8 +259,9 @@ export class StrikeMpClient {
   }
 
   sendHostState(state: StrikeGameState): void {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
-    if (this.ws.bufferedAmount > 16 * 1024) return;
+    const hasP2P = this.p2p.getOpenPeerCount() > 0;
+    const wsOpen = this.ws && this.ws.readyState === WebSocket.OPEN;
+    if (!hasP2P && (!wsOpen || this.ws!.bufferedAmount > 16 * 1024)) return;
     const r2 = (n: number) => Math.round(n * 100) / 100;
     const newEvents = state.events.filter((ev) => ev.id > this.lastSentEventId);
     if (newEvents.length > 0) {
@@ -250,14 +315,32 @@ export class StrikeMpClient {
         vz: r2(g.vz),
       })),
     };
-    this.send({ type: 'host_state', state: compact }, true);
+    const raw = JSON.stringify({ type: 'host_state', state: compact });
+    // Send directly PC-to-PC via WebRTC DataChannel first (Essential Mod mode!)
+    const p2pSent = this.p2p.broadcast(raw, 16 * 1024);
+    // Only fall back to WebSocket relay for peers without an open P2P DataChannel yet
+    if (p2pSent < this.expectedRemotePeers && wsOpen && this.ws!.bufferedAmount <= 16 * 1024) {
+      try {
+        this.ws!.send(raw);
+      } catch {
+        // ignore
+      }
+    }
   }
 
   sendClientInput(input: StrikePlayerInput, droppable = true): void {
+    if (this.hostId && this.hostId !== this.myId && this.p2p.isPeerOpen(this.hostId)) {
+      if (this.p2p.sendToPeer(this.hostId, JSON.stringify({ type: 'client_input', input }), 16 * 1024)) {
+        return;
+      }
+    }
     this.send({ type: 'client_input', input }, droppable);
   }
 
   leaveRoom(): void {
+    this.p2p.closeAll();
+    this.hostId = '';
+    this.expectedRemotePeers = 0;
     this.send({ type: 'leave_room' });
     this.cb.onRoomState?.(null);
   }
@@ -288,6 +371,7 @@ export class StrikeMpClient {
 
   disconnect(): void {
     this.closed = true;
+    this.p2p.closeAll();
     this.cleanup();
   }
 }

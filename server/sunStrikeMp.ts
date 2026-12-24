@@ -514,6 +514,17 @@ export function attachSunStrikeRoomServer(
         return;
       }
 
+      // Lightweight WebRTC P2P signaling relay (Essential Mod style direct PC-to-PC!)
+      if (type === 'rtc_signal' && typeof msg.toId === 'string' && msg.signal) {
+        const target =
+          room.players.find((p) => p.id === msg.toId) ??
+          room.spectators.find((s) => s.id === msg.toId);
+        if (target && target.ws && target.id !== meta.id) {
+          sendJson(target.ws, { type: 'rtc_signal', fromId: meta.id, signal: msg.signal });
+        }
+        return;
+      }
+
       if (type === 'host_state') {
         if (room.hostId !== meta.id) return;
         let serialized: string;

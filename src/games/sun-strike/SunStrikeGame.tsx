@@ -50,6 +50,7 @@ export const SunStrikeGame: React.FC<GameComponentProps> = ({ onExitToPortal }) 
   // Multiplayer state
   const [mpConnected, setMpConnected] = useState(false);
   const [mpPingMs, setMpPingMs] = useState<number | null>(null);
+  const [mpP2PActive, setMpP2PActive] = useState(false);
   const [mpLocalHost, setMpLocalHost] = useState('');
   const [mpPlayerId, setMpPlayerId] = useState('local_player');
   const [mpRooms, setMpRooms] = useState<StrikeRoomListing[]>([]);
@@ -243,6 +244,7 @@ export const SunStrikeGame: React.FC<GameComponentProps> = ({ onExitToPortal }) 
       },
       onChat: (msg) => setMpChat((prev) => [...prev.slice(-39), msg]),
       onPing: setMpPingMs,
+      onP2PChange: (active) => setMpP2PActive(active),
       onError: setMpError,
     });
     mpClientRef.current = client;
@@ -727,6 +729,7 @@ export const SunStrikeGame: React.FC<GameComponentProps> = ({ onExitToPortal }) 
               isMultiplayer={isMpMatch}
               mpConnected={mpConnected}
               mpPingMs={mpPingMs}
+              mpP2PActive={mpP2PActive}
               onRequestLock={requestPointerLock}
               onOpenBuyMenu={() => {
                 document.exitPointerLock?.();
