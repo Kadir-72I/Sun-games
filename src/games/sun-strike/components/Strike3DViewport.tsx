@@ -53,6 +53,17 @@ interface DecalItem {
   expiresAt: number;
 }
 
+interface ImpactParticle {
+  mesh: THREE.Mesh;
+  vx: number;
+  vy: number;
+  vz: number;
+  gravity: number;
+  grow: number;
+  expiresAt: number;
+  maxLife: number;
+}
+
 const QUALITY_PRESETS: Record<
   GraphicsQuality,
   { dpr: number; shadowSize: number; maxDecals: number; maxCasings: number; fogFar: number }
@@ -257,7 +268,7 @@ export const Strike3DViewport: React.FC<Strike3DViewportProps> = ({
     const loadOne = (url: string) =>
       new Promise<GLTF | null>((resolve) => {
         loader.load(
-          `${url}?v=2`,
+          `${url}?v=4`,
           (gltf) => resolve(gltf),
           undefined,
           () => resolve(null),
@@ -318,16 +329,23 @@ export const Strike3DViewport: React.FC<Strike3DViewportProps> = ({
     const tracers: TracerItem[] = [];
     const casings: CasingItem[] = [];
     const decals: DecalItem[] = [];
+    const particles: ImpactParticle[] = [];
     let lastProcessedEventId = 0;
 
     // Shared VFX geometries & materials
-    const tracerMat = new THREE.MeshBasicMaterial({ color: '#ffe699', transparent: true, opacity: 0.78 });
+    const tracerMat = new THREE.MeshBasicMaterial({ color: '#ffe699', transparent: true, opacity: 0.82 });
     const casingGeo = new THREE.CylinderGeometry(0.0045, 0.0045, 0.020, 6);
     const casingMat = new THREE.MeshStandardMaterial({ color: '#e6b84c', metalness: 0.9, roughness: 0.25 });
     const decalGeo = new THREE.CircleGeometry(0.055, 8);
     const decalStoneMat = new THREE.MeshBasicMaterial({ color: '#1a1816', side: THREE.DoubleSide, transparent: true, opacity: 0.85, depthWrite: false });
     const decalWoodMat = new THREE.MeshBasicMaterial({ color: '#2b1e12', side: THREE.DoubleSide, transparent: true, opacity: 0.85, depthWrite: false });
-    const bloodMat = new THREE.MeshBasicMaterial({ color: '#991b1b', transparent: true, opacity: 0.85 });
+    const bloodMat = new THREE.MeshBasicMaterial({ color: '#991b1b', transparent: true, opacity: 0.88 });
+    const sparkGeo = new THREE.BoxGeometry(0.022, 0.022, 0.055);
+    const dustGeo = new THREE.IcosahedronGeometry(0.055, 0);
+    const sparkMat = new THREE.MeshBasicMaterial({ color: '#ffdd66', transparent: true, opacity: 0.95 });
+    const dustMat = new THREE.MeshBasicMaterial({ color: '#d8c39e', transparent: true, opacity: 0.65 });
+    const woodSplinterMat = new THREE.MeshBasicMaterial({ color: '#9a6838', transparent: true, opacity: 0.9 });
+    const bloodDropMat = new THREE.MeshBasicMaterial({ color: '#b91c1c', transparent: true, opacity: 0.92 });
 
     // Current viewmodel state
     let vmKey = '';
@@ -335,13 +353,56 @@ export const Strike3DViewport: React.FC<Strike3DViewportProps> = ({
     let vmArmsObj: THREE.Object3D | null = null;
     let vmBoltNode: THREE.Object3D | null = null;
     let vmMagNode: THREE.Object3D | null = null;
+    let vmMuzzleNode: THREE.Object3D | null = null;
     let vmBoltBaseZ = 0;
     let vmMagBaseY = 0;
     let vmRecoil = 0;
+    let vmRecoilRoll = 0;
+    let vmSlash = 0;
     let vmFlashTimer = 0;
     let lastLocalShotAt = 0;
+    let lastLocalSwitchedAt = -1;
+    let vmDrawProgress = 1;
     let walkBobPhase = 0;
     let smoothEyeY = 1.60;
+    let wasGrounded = true;
+    let landingDip = 0;
+    const tmpMuzzlePos = new THREE.Vector3();
+
+    const spawnImpactBurst = (x: number, y: number, z: number, surface: string | undefined, now: number) => {
+      const count = surface === 'flesh' ? 7 : surface === 'metal' ? 6 : 5;
+      const mat =
+        surface === 'flesh'
+          ? bloodDropMat
+          : surface === 'metal'
+            ? sparkMat
+            : surface === 'wood'
+              ? woodSplinterMat
+              : dustMat;
+      const geo = surface === 'stone' || !surface ? dustGeo : sparkGeo;
+      for (let i = 0; i < count; i++) {
+        if (particles.length >= 64) {
+          const old = particles.shift()!;
+          scene.remove(old.mesh);
+        }
+        const m = new THREE.Mesh(geo, mat);
+        m.position.set(x, y, z);
+        const speed = surface === 'metal' ? 4.5 : surface === 'flesh' ? 2.6 : 1.9;
+        const life = surface === 'stone' ? 0.36 : 0.24;
+        m.scale.setScalar(surface === 'stone' ? 0.8 + Math.random() * 0.7 : 0.7 + Math.random() * 0.6);
+        scene.add(m);
+        particles.push({
+          mesh: m,
+          vx: (Math.random() - 0.5) * speed * 2,
+          vy: (Math.random() * 0.8 + 0.15) * speed,
+          vz: (Math.random() - 0.5) * speed * 2,
+          gravity: surface === 'stone' ? 1.8 : 11.5,
+          grow: surface === 'stone' ? 2.8 : -0.8,
+          expiresAt: now + life,
+          maxLife: life,
+        });
+      }
+    };
 
     const spawnTracer = (sx: number, sy: number, sz: number, ex: number, ey: number, ez: number, now: number) => {
       const a = new THREE.Vector3(sx, sy, sz);
@@ -426,10 +487,11 @@ export const Strike3DViewport: React.FC<Strike3DViewportProps> = ({
       vmArmsObj = null;
       vmBoltNode = null;
       vmMagNode = null;
+      vmMuzzleNode = null;
 
       const gun = wepTpl.scene.clone(true);
       if (skinId !== 'default') applySkinToWeapon(gun, skinId);
-      // Scale & orient weapon cleanly in CS2 right-hand FPS corner!
+      // Authentic CS2 weapon-specific FPS viewmodel framing!
       if (activeId === 'c4') {
         gun.scale.setScalar(0.95);
         gun.position.set(0.08, -0.18, -0.34);
@@ -439,27 +501,35 @@ export const Strike3DViewport: React.FC<Strike3DViewportProps> = ({
         gun.position.set(0.16, -0.16, -0.34);
         gun.rotation.set(0.25, -0.3, 0.1);
       } else if (activeId === 'knife') {
-        gun.scale.setScalar(1.05);
-        gun.position.set(0.20, -0.16, -0.36);
-        gun.rotation.set(0.15, -0.45, -0.22);
+        gun.scale.setScalar(1.12);
+        gun.position.set(0.20, -0.15, -0.35);
+        gun.rotation.set(0.14, -0.42, -0.18);
+      } else if (activeId === 'awp') {
+        gun.scale.setScalar(0.84);
+        gun.position.set(0.22, -0.175, -0.38);
+        gun.rotation.set(0.015, 0.045, 0.0);
+      } else if (activeId === 'glock18' || activeId === 'usps' || activeId === 'deagle') {
+        gun.scale.setScalar(0.98);
+        gun.position.set(0.185, -0.155, -0.35);
+        gun.rotation.set(0.02, 0.04, 0.0);
       } else {
-        const isPistol = activeId === 'glock18' || activeId === 'usps' || activeId === 'deagle';
-        gun.scale.setScalar(isPistol ? 0.96 : 0.88);
-        gun.position.set(isPistol ? 0.19 : 0.21, isPistol ? -0.16 : -0.17, isPistol ? -0.36 : -0.40);
-        gun.rotation.set(0.02, 0.05, 0.0);
+        gun.scale.setScalar(0.88);
+        gun.position.set(0.205, -0.165, -0.39);
+        gun.rotation.set(0.018, 0.048, 0.0);
       }
       vmWeaponObj = gun;
       vmRig.add(gun);
 
-      // Locate articulated Bolt / Slide / Pump & Magazine for fire/reload choreography!
+      // Locate articulated Bolt / Slide / Pump, Magazine & MuzzleAnchor for live recoil/flash choreography!
       vmBoltNode = gun.getObjectByName('Bolt') ?? gun.getObjectByName('Slide') ?? gun.getObjectByName('Pump') ?? null;
       vmMagNode = gun.getObjectByName('Magazine') ?? null;
+      vmMuzzleNode = gun.getObjectByName('MuzzleAnchor') ?? null;
       vmBoltBaseZ = vmBoltNode ? vmBoltNode.position.z : 0;
       vmMagBaseY = vmMagNode ? vmMagNode.position.y : 0;
 
       if (armTpl && activeId !== 'c4' && !activeId.startsWith('gren_')) {
         const arms = armTpl.scene.clone(true);
-        arms.scale.setScalar(0.88);
+        arms.scale.setScalar(gun.scale.x);
         arms.position.copy(gun.position);
         arms.rotation.copy(gun.rotation);
         vmArmsObj = arms;
@@ -543,9 +613,15 @@ export const Strike3DViewport: React.FC<Strike3DViewportProps> = ({
           st.players.find((p) => p.alive) ??
           local;
 
-      // Smooth crouch eye-height transition & AWP zoom FOV!
+      // Smooth crouch eye-height transition, jump landing shock dip & AWP zoom FOV!
       const targetEye = getEyeHeight(camPlayer.crouching);
       smoothEyeY += (targetEye - smoothEyeY) * Math.min(1, dt * 15);
+      if (camPlayer.grounded && !wasGrounded) {
+        landingDip = 0.085;
+      }
+      wasGrounded = camPlayer.grounded;
+      landingDip = Math.max(0, landingDip - dt * 0.48);
+
       const targetFov =
         camPlayer.scopeLevel === 2 ? 19 : camPlayer.scopeLevel === 1 ? 42 : fovRef.current;
       if (Math.abs(camera.fov - targetFov) > 0.15) {
@@ -553,11 +629,18 @@ export const Strike3DViewport: React.FC<Strike3DViewportProps> = ({
         camera.updateProjectionMatrix();
       }
 
-      camera.position.set(camPlayer.x, camPlayer.y + smoothEyeY, camPlayer.z);
+      // Authentic CS2 Camera Viewpunch Tracking (view_recoil_tracking ≈ 0.52 pitch / 0.45 yaw!)
+      const punchPitch = camPlayer.aimPunchPitch ?? 0;
+      const punchYaw = camPlayer.aimPunchYaw ?? 0;
+      camera.position.set(camPlayer.x, camPlayer.y + smoothEyeY - landingDip, camPlayer.z);
       camera.rotation.order = 'YXZ';
-      camera.rotation.set(camPlayer.pitch + vmRecoil * 0.045, camPlayer.yaw, 0);
+      camera.rotation.set(
+        camPlayer.pitch + punchPitch * 0.52,
+        camPlayer.yaw + punchYaw * 0.45,
+        vmRecoilRoll * 0.018,
+      );
 
-      // Process new VFX events (tracers, wall decals, shell casings!)
+      // Process new VFX events (tracers, wall decals, impact sparks/dust/blood, shell casings!)
       for (const ev of st.events) {
         if (ev.id <= lastProcessedEventId) continue;
         lastProcessedEventId = ev.id;
@@ -565,34 +648,61 @@ export const Strike3DViewport: React.FC<Strike3DViewportProps> = ({
           if (ev.weaponId && ev.weaponId !== 'knife') {
             const suppressed = ev.weaponId === 'm4a1s' || ev.weaponId === 'usps';
             if (!suppressed || ev.actorId === camPlayer.id) {
-              spawnTracer(ev.x, ev.y - 0.08, ev.z, ev.tx, ev.ty, ev.tz, st.simTime);
+              spawnTracer(ev.x, ev.y - 0.06, ev.z, ev.tx, ev.ty, ev.tz, st.simTime);
             }
-            if (ev.surface) spawnDecal(ev.tx, ev.ty, ev.tz, ev.surface, st.simTime);
+            if (ev.surface) {
+              spawnDecal(ev.tx, ev.ty, ev.tz, ev.surface, st.simTime);
+              spawnImpactBurst(ev.tx, ev.ty, ev.tz, ev.surface, st.simTime);
+            }
             const shooter = st.players.find((p) => p.id === ev.actorId);
             if (shooter) spawnCasing(shooter, st.simTime);
           }
         }
       }
 
-      // First-Person Viewmodel Rig & Animations
+      // First-Person Viewmodel Rig & Snappy CS2 Weapon Choreography
       const showVm = camPlayer.alive && camPlayer.scopeLevel === 0;
       vmRig.visible = showVm;
       if (showVm) {
         ensureViewmodel(camPlayer);
+        const activeWepId =
+          camPlayer.activeSlot === 'primary' && camPlayer.primary
+            ? camPlayer.primary
+            : camPlayer.activeSlot === 'secondary' && camPlayer.secondary
+              ? camPlayer.secondary
+              : 'knife';
+
+        // Weapon draw / equip pull-up animation
+        if (camPlayer.switchedAt !== lastLocalSwitchedAt) {
+          lastLocalSwitchedAt = camPlayer.switchedAt;
+          vmDrawProgress = 0;
+        }
+        vmDrawProgress = Math.min(1, vmDrawProgress + dt * 4.4);
+        const drawEase = 1 - Math.pow(1 - vmDrawProgress, 3);
+        const drawDropY = (1 - drawEase) * -0.18;
+        const drawTiltX = (1 - drawEase) * -0.42;
+
         if (camPlayer.lastShotAt > lastLocalShotAt) {
           lastLocalShotAt = camPlayer.lastShotAt;
-          vmRecoil = 1.0;
-          vmFlashTimer = 0.045;
+          if (activeWepId === 'knife') {
+            vmSlash = 1.0;
+          } else {
+            vmRecoil = 1.0;
+            vmRecoilRoll = (Math.random() < 0.5 ? -1 : 1) * (0.7 + Math.random() * 0.6);
+            vmFlashTimer = 0.048;
+          }
         }
-        vmRecoil = Math.max(0, vmRecoil - dt * 8.5);
+        vmRecoil = Math.max(0, vmRecoil - dt * 9.2);
+        vmRecoilRoll *= Math.exp(-14 * dt);
+        vmSlash = Math.max(0, vmSlash - dt * 4.5);
         vmFlashTimer = Math.max(0, vmFlashTimer - dt);
 
         const speed = Math.hypot(camPlayer.vx, camPlayer.vz);
         if (camPlayer.grounded && speed > 0.4) {
           walkBobPhase += dt * (camPlayer.walking ? 6.5 : 10.5);
         }
-        const bobX = Math.sin(walkBobPhase) * 0.010 * Math.min(1, speed / 4.5);
-        const bobY = Math.abs(Math.cos(walkBobPhase)) * 0.008 * Math.min(1, speed / 4.5);
+        const bobX = Math.sin(walkBobPhase) * 0.009 * Math.min(1, speed / 4.5);
+        const bobY = Math.abs(Math.cos(walkBobPhase)) * 0.007 * Math.min(1, speed / 4.5);
 
         // Reload tilt & magazine drop choreography
         const isReloading = camPlayer.reloadingUntil > st.simTime;
@@ -601,32 +711,48 @@ export const Strike3DViewport: React.FC<Strike3DViewportProps> = ({
 
         // Inspect (`F`) 360° show-off spin!
         const inspecting = camPlayer.inspectUntil > st.simTime;
-        const inspectYaw = inspecting ? Math.sin((camPlayer.inspectUntil - st.simTime) * 2.4) * 0.65 : 0;
-        const inspectRoll = inspecting ? Math.sin((camPlayer.inspectUntil - st.simTime) * 2.4) * 0.35 : 0;
+        const inspectYaw = inspecting ? Math.sin((camPlayer.inspectUntil - st.simTime) * 2.4) * 0.72 : 0;
+        const inspectRoll = inspecting ? Math.sin((camPlayer.inspectUntil - st.simTime) * 2.4) * 0.38 : 0;
 
-        vmRig.position.set(bobX, -bobY + reloadDip + vmRecoil * 0.014, vmRecoil * 0.055);
-        vmRig.rotation.set(vmRecoil * 0.14 - reloadTilt * 0.5, inspectYaw, reloadTilt + inspectRoll);
+        // Karambit curved diagonal slash arc!
+        const slashArc = Math.sin(vmSlash * Math.PI);
+        const slashX = -slashArc * 0.19;
+        const slashY = -slashArc * 0.07;
+        const slashZ = -slashArc * 0.11;
+
+        const kickScale = activeWepId === 'awp' || activeWepId === 'nova' ? 1.45 : activeWepId === 'deagle' ? 1.3 : 1.0;
+        vmRig.position.set(
+          bobX + slashX,
+          -bobY - landingDip * 0.32 + drawDropY + reloadDip + slashY + vmRecoil * 0.016 * kickScale,
+          slashZ + vmRecoil * 0.068 * kickScale,
+        );
+        vmRig.rotation.set(
+          drawTiltX + vmRecoil * 0.16 * kickScale - reloadTilt * 0.5 - slashArc * 0.45,
+          inspectYaw + slashArc * 0.75,
+          reloadTilt + inspectRoll + vmRecoilRoll * 0.055 - slashArc * 0.55,
+        );
 
         if (vmBoltNode) {
-          vmBoltNode.position.z = vmBoltBaseZ + vmRecoil * 0.045;
+          vmBoltNode.position.z = vmBoltBaseZ + vmRecoil * (activeWepId === 'nova' ? 0.085 : 0.048);
         }
         if (vmMagNode) {
           vmMagNode.position.y = vmMagBaseY - (isReloading ? Math.abs(Math.sin(st.simTime * 3.2)) * 0.12 : 0);
         }
 
-        const activeWepId =
-          camPlayer.activeSlot === 'primary' && camPlayer.primary
-            ? camPlayer.primary
-            : camPlayer.activeSlot === 'secondary' && camPlayer.secondary
-              ? camPlayer.secondary
-              : 'knife';
         const showFlash = vmFlashTimer > 0 && activeWepId !== 'knife' && activeWepId !== 'm4a1s' && activeWepId !== 'usps';
         vmFlashMesh.visible = showFlash;
-        vmFlashLight.intensity = showFlash ? 6.5 : 0;
+        vmFlashLight.intensity = showFlash ? 7.5 : 0;
         if (showFlash) {
-          vmFlashMesh.position.set(0.19, -0.10, -0.78);
+          if (vmMuzzleNode && vmWeaponObj) {
+            vmWeaponObj.updateMatrixWorld(true);
+            vmMuzzleNode.getWorldPosition(tmpMuzzlePos);
+            vmRig.worldToLocal(tmpMuzzlePos);
+            vmFlashMesh.position.copy(tmpMuzzlePos);
+          } else {
+            vmFlashMesh.position.set(0.19, -0.10, -0.78);
+          }
           vmFlashMesh.rotation.set(Math.random() * 6, Math.random() * 6, Math.random() * 6);
-          vmFlashMesh.scale.setScalar(0.8 + Math.random() * 0.7);
+          vmFlashMesh.scale.setScalar((activeWepId === 'awp' || activeWepId === 'nova' ? 1.35 : 0.78) + Math.random() * 0.65);
         }
       }
 
@@ -864,6 +990,24 @@ export const Strike3DViewport: React.FC<Strike3DViewportProps> = ({
         if (st.simTime >= decals[i].expiresAt) {
           scene.remove(decals[i].mesh);
           decals.splice(i, 1);
+        }
+      }
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const pt = particles[i];
+        if (st.simTime >= pt.expiresAt) {
+          scene.remove(pt.mesh);
+          particles.splice(i, 1);
+          continue;
+        }
+        pt.vy -= pt.gravity * dt;
+        pt.mesh.position.x += pt.vx * dt;
+        pt.mesh.position.y += pt.vy * dt;
+        pt.mesh.position.z += pt.vz * dt;
+        pt.mesh.rotation.x += dt * 10;
+        pt.mesh.rotation.y += dt * 8;
+        if (pt.grow !== 0) {
+          const s = Math.max(0.05, pt.mesh.scale.x + pt.grow * dt);
+          pt.mesh.scale.setScalar(s);
         }
       }
 

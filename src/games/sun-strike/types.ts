@@ -83,6 +83,7 @@ export interface CrosshairSettings {
   dot: boolean;
   outline: boolean;
   dynamic: boolean;
+  followRecoil: boolean;
 }
 
 export interface StrikeUserSettings {
@@ -135,6 +136,9 @@ export interface StrikePlayer {
   nextFireAt: number;
   sprayIndex: number;
   lastShotAt: number;
+  switchedAt: number;
+  aimPunchPitch: number;
+  aimPunchYaw: number;
   scopeLevel: 0 | 1 | 2;
   inspectUntil: number;
   flashBlindUntil: number;
@@ -230,7 +234,7 @@ export interface KillFeedEntry {
 
 export interface StrikeVfxEvent {
   id: number;
-  kind: 'shot' | 'hit' | 'explosion' | 'flash_pop' | 'smoke_bloom' | 'molotov_break' | 'c4_explode' | 'footstep' | 'radio';
+  kind: 'shot' | 'hit' | 'kill' | 'reload' | 'explosion' | 'flash_pop' | 'smoke_bloom' | 'molotov_break' | 'c4_explode' | 'footstep' | 'radio';
   x: number;
   y: number;
   z: number;
@@ -240,6 +244,7 @@ export interface StrikeVfxEvent {
   actorId?: string;
   weaponId?: WeaponId;
   hitZone?: HitZone;
+  headshot?: boolean;
   wallbang?: boolean;
   surface?: 'stone' | 'wood' | 'metal' | 'flesh';
   text?: string;

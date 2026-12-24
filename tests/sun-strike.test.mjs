@@ -1,10 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import http from 'node:http';
 import { WebSocket } from 'ws';
 import { WEAPONS, computeBulletDamage, getRecoilOffset } from '../src/games/sun-strike/weapons.ts';
 import { DUST2, getBombsiteAt, getCalloutLabel, getWalkableFloorY } from '../src/games/sun-strike/dust2Data.ts';
-import { hasLineOfSight, traceBullet } from '../src/games/sun-strike/physics.ts';
+import { hasLineOfSight, stepPlayerPhysics, traceBullet } from '../src/games/sun-strike/physics.ts';
+import { StrikeBotController } from '../src/games/sun-strike/botAi.ts';
 import { StrikeSimulation } from '../src/games/sun-strike/simulation.ts';
 import { getRankForElo, getSkinsForWeapon, WEAPON_SKINS } from '../src/games/sun-strike/skins.ts';
 import { attachSunStrikeRoomServer } from '../server/sunStrikeMp.ts';
@@ -196,4 +199,135 @@ test('SUN STRIKE 2 /ws/strike WebSocket server handles room creation & join clea
   ws1.close();
   ws2.close();
   await new Promise((res) => srv.close(res));
+});
+
+test('CS2 Gunplay viewpunch aimPunch kick/recovery & counter-strafe snap braking', () => {
+  const sim = new StrikeSimulation({
+    mode: 'deathmatch',
+    maxRounds: 12,
+    botCount: 2,
+    botDifficulty: 'medium',
+    playerTeam: 't',
+    isMultiplayer: false,
+    isHost: true,
+    localPlayerId: 'local_player',
+    localPlayerName: 'Tester',
+  });
+  const me = sim.state.players.find((p) => p.id === 'local_player');
+  assert.ok(me);
+  me.primary = 'ak47';
+  me.activeSlot = 'primary';
+  me.ammoInMag.ak47 = 30;
+  me.aimPunchPitch = 0;
+
+  // Fire 4 rounds -> aimPunchPitch rises cleanly!
+  for (let i = 0; i < 20; i++) {
+    sim.setPlayerInput(me.id, {
+      forward: 0, right: 0, yaw: me.yaw, pitch: 0, jump: false, crouch: false, walk: false,
+      fire: true, altFire: false, reload: false, use: false, drop: false, inspect: false,
+    });
+    sim.tick(0.05);
+  }
+  const peakPunch = me.aimPunchPitch;
+  assert.ok(peakPunch > 0.025, `Expected CS2 aimPunchPitch > 0.025 during AK spray, got ${peakPunch}`);
+
+  // Stop firing -> aimPunch decays smoothly back toward 0!
+  for (let i = 0; i < 16; i++) {
+    sim.setPlayerInput(me.id, {
+      forward: 0, right: 0, yaw: me.yaw, pitch: 0, jump: false, crouch: false, walk: false,
+      fire: false, altFire: false, reload: false, use: false, drop: false, inspect: false,
+    });
+    sim.tick(0.05);
+  }
+  assert.ok(me.aimPunchPitch < peakPunch * 0.25, `Expected aimPunch recovery, peak=${peakPunch} now=${me.aimPunchPitch}`);
+
+  // Counter-strafing opposite to velocity brakes strictly faster than passive friction coasting!
+  const pCoast = { ...me, x: 0, y: 0, z: -5, vx: 4.5, vy: 0, vz: 0, grounded: true, crouching: false, walking: false };
+  const pBrake = { ...me, x: 0, y: 0, z: -5, vx: 4.5, vy: 0, vz: 0, grounded: true, crouching: false, walking: false };
+  stepPlayerPhysics(pCoast, 0, 0, 4.78, false, 0.02, false);
+  stepPlayerPhysics(pBrake, -1, 0, 4.78, false, 0.02, false);
+  assert.ok(pBrake.vx < pCoast.vx, `Expected counter-strafe vx (${pBrake.vx}) < passive coast vx (${pCoast.vx})`);
+});
+
+test('Tactical CS2 Bot AI: sound reaction to enemy gunshots & disciplined hold-angle behavior', () => {
+  const sim = new StrikeSimulation({
+    mode: 'competitive',
+    maxRounds: 12,
+    botCount: 4,
+    botDifficulty: 'hard',
+    playerTeam: 't',
+    isMultiplayer: false,
+    isHost: true,
+    localPlayerId: 'local_player',
+    localPlayerName: 'Tester',
+  });
+  sim.state.phase = 'live';
+  sim.state.phaseEndsAt = 120;
+  const ctBot = sim.state.players.find((p) => p.team === 'ct' && p.isBot);
+  const tPlayer = sim.state.players.find((p) => p.id === 'local_player');
+  assert.ok(ctBot && tPlayer);
+
+  // Place CT bot at A-Site holding angle facing away from enemy gunshot behind a wall (no LOS!)
+  ctBot.x = 24;
+  ctBot.y = 3.0;
+  ctBot.z = -36;
+  ctBot.yaw = 0; // looking north toward wall
+  const botCtrl = new StrikeBotController('hard');
+  const startYaw = ctBot.yaw;
+
+  // Emit a loud unsuppressed AK-47 gunshot from A-Long (28, 3.0, -21) within hearing range!
+  sim.state.events.push({
+    id: 999,
+    kind: 'shot',
+    x: 28,
+    y: 3.5,
+    z: -21,
+    actorId: tPlayer.id,
+    weaponId: 'ak47',
+  });
+  sim.state.simTime = 10.0;
+  // Let bot compute input across several ticks so it turns toward the gunshot sound!
+  for (let i = 0; i < 6; i++) {
+    sim.state.simTime += 0.05;
+    const inp = botCtrl.computeInput(ctBot, sim.state);
+    ctBot.yaw = inp.yaw;
+  }
+  assert.notEqual(ctBot.yaw, startYaw, 'Expected CT bot to turn toward nearby enemy AK-47 gunfire');
+});
+
+test('All 20 high-detail Blender Poly Haven GLB assets exist and have valid glTF binary headers', () => {
+  const root = path.resolve(process.cwd(), 'public', 'models', 'sun-strike');
+  const expectedFiles = [
+    'map_dust2.glb',
+    'char_ct_sas.glb',
+    'char_t_phoenix.glb',
+    'weapons/arms_ct.glb',
+    'weapons/arms_t.glb',
+    'weapons/item_c4.glb',
+    'weapons/weapon_ak47.glb',
+    'weapons/weapon_m4a1s.glb',
+    'weapons/weapon_awp.glb',
+    'weapons/weapon_deagle.glb',
+    'weapons/weapon_usps.glb',
+    'weapons/weapon_glock18.glb',
+    'weapons/weapon_mp9.glb',
+    'weapons/weapon_mac10.glb',
+    'weapons/weapon_nova.glb',
+    'weapons/weapon_knife_karambit.glb',
+    'weapons/grenade_he.glb',
+    'weapons/grenade_flash.glb',
+    'weapons/grenade_smoke.glb',
+    'weapons/grenade_molotov.glb',
+  ];
+  for (const rel of expectedFiles) {
+    const full = path.join(root, rel);
+    assert.ok(fs.existsSync(full), `Missing GLB asset: ${rel}`);
+    const stat = fs.statSync(full);
+    assert.ok(stat.size > 10_000, `Expected ${rel} > 10KB, got ${stat.size}B`);
+    const fd = fs.openSync(full, 'r');
+    const hdr = Buffer.alloc(4);
+    fs.readSync(fd, hdr, 0, 4, 0);
+    fs.closeSync(fd);
+    assert.equal(hdr.toString('ascii'), 'glTF', `Invalid glTF magic header in ${rel}`);
+  }
 });

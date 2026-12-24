@@ -69,14 +69,18 @@ export function stepPlayerPhysics(
   const step = Math.min(0.05, Math.max(0.001, dt));
   const speedCap = maxSpeed * (p.crouching ? 0.45 : p.walking ? 0.54 : 1.0);
 
-  // Horizontal CS2 acceleration & crisp counter-strafe deceleration
+  // Horizontal CS2 acceleration & razor-sharp counter-strafe braking!
   const wishLen = Math.hypot(wishDirX, wishDirZ);
-  const accel = p.grounded ? 38.0 : 8.5;
-  const friction = p.grounded ? 14.5 : 0.6;
+  const baseAccel = p.grounded ? 34.0 : 8.5;
+  const friction = p.grounded ? 16.5 : 0.6;
 
   if (wishLen > 0.01) {
     const nx = wishDirX / wishLen;
     const nz = wishDirZ / wishLen;
+    // Detect counter-strafing (pressing opposite to current momentum -> extra CS2 snap stop!)
+    const curSpd = Math.hypot(p.vx, p.vz);
+    const dot = curSpd > 0.25 ? (p.vx * nx + p.vz * nz) / curSpd : 1;
+    const accel = p.grounded && dot < -0.25 ? 62.0 : baseAccel;
     const targetVx = nx * speedCap;
     const targetVz = nz * speedCap;
     const blend = Math.min(1, accel * step);
@@ -86,7 +90,7 @@ export function stepPlayerPhysics(
     const drop = Math.max(0, 1 - friction * step);
     p.vx *= drop;
     p.vz *= drop;
-    if (Math.hypot(p.vx, p.vz) < 0.05) {
+    if (Math.hypot(p.vx, p.vz) < 0.08) {
       p.vx = 0;
       p.vz = 0;
     }

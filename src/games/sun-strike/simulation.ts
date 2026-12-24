@@ -196,6 +196,9 @@ export class StrikeSimulation {
       nextFireAt: 0,
       sprayIndex: 0,
       lastShotAt: 0,
+      switchedAt: 0,
+      aimPunchPitch: 0,
+      aimPunchYaw: 0,
       scopeLevel: 0,
       inspectUntil: 0,
       flashBlindUntil: 0,
@@ -252,6 +255,9 @@ export class StrikeSimulation {
       p.hasC4 = false;
       p.reloadingUntil = 0;
       p.sprayIndex = 0;
+      p.switchedAt = this.state.simTime;
+      p.aimPunchPitch = 0;
+      p.aimPunchYaw = 0;
       p.scopeLevel = 0;
       p.flashBlindUntil = 0;
       p.flashStrength = 0;
@@ -633,6 +639,7 @@ export class StrikeSimulation {
         p.reloadingUntil = now + wep.reloadSec;
         p.scopeLevel = 0;
         p.inspectUntil = 0;
+        this.emitEvent({ kind: 'reload', x: p.x, y: p.y + 1.3, z: p.z, actorId: p.id, weaponId: wepId });
       }
 
       // Alt-Fire (AWP 2-stage zoom scope!)
@@ -664,10 +671,16 @@ export class StrikeSimulation {
       }
       this.prevFire.set(p.id, inp.fire);
 
-      // Decay spray index when not firing
-      if (now - p.lastShotAt > 0.36) {
+      // Decay spray index & CS2 spring-damped aimPunch recovery!
+      if (now - p.lastShotAt > 0.34) {
         p.sprayIndex = 0;
       }
+      const punchDecayRate = now - p.lastShotAt < 0.14 ? 4.2 : 9.6;
+      const punchFactor = Math.exp(-punchDecayRate * step);
+      p.aimPunchPitch *= punchFactor;
+      p.aimPunchYaw *= punchFactor;
+      if (Math.abs(p.aimPunchPitch) < 0.0004) p.aimPunchPitch = 0;
+      if (Math.abs(p.aimPunchYaw) < 0.0004) p.aimPunchYaw = 0;
 
       // Update animation state for Three.js AnimationMixer
       const hSpd = Math.hypot(p.vx, p.vz);
@@ -725,7 +738,10 @@ export class StrikeSimulation {
       p.reloadingUntil = 0;
       p.scopeLevel = 0;
       p.inspectUntil = 0;
-      p.nextFireAt = Math.max(p.nextFireAt, this.state.simTime + 0.22);
+      p.switchedAt = this.state.simTime;
+      p.aimPunchPitch *= 0.3;
+      p.aimPunchYaw *= 0.3;
+      p.nextFireAt = Math.max(p.nextFireAt, this.state.simTime + 0.24);
     }
   }
 
@@ -870,6 +886,7 @@ export class StrikeSimulation {
       if ((p.ammoReserve[wepId] ?? 0) > 0) {
         p.reloadingUntil = now + wep.reloadSec;
         p.scopeLevel = 0;
+        this.emitEvent({ kind: 'reload', x: p.x, y: p.y + 1.3, z: p.z, actorId: p.id, weaponId: wepId });
       }
       return;
     }
@@ -878,24 +895,33 @@ export class StrikeSimulation {
     p.nextFireAt = now + getWeaponFireIntervalSec(wep);
     p.lastShotAt = now;
 
+    // Authentic CS2 Recoil & Viewpunch:
+    // First-shot accuracy is razor-crisp when stopped; continuous fire builds deterministic aimPunch
+    // which visibly kicks camera + follow-recoil crosshair so pulling mouse down genuinely compensates spray!
     const recoil = getRecoilOffset(wep, p.sprayIndex);
     p.sprayIndex += 1;
+    const targetPitchRad = (recoil.pitchDeg * Math.PI) / 180;
+    const targetYawRad = (recoil.yawDeg * Math.PI) / 180;
+    // Kick aimPunch smoothly toward pattern envelope (first bullet stays nearly dead-on!)
+    const firstShot = p.sprayIndex === 1;
+    const shotPitchRad = firstShot ? targetPitchRad * 0.22 : targetPitchRad;
+    const shotYawRad = firstShot ? targetYawRad * 0.25 : targetYawRad;
 
     const horizSpeed = Math.hypot(p.vx, p.vz);
-    const moveFactor = Math.min(1.5, horizSpeed / 4.2);
+    // Counter-strafe sweet spot: below 0.55 m/s acts as fully stopped (true CS2 counter-strafe!)
+    const effectiveMove = Math.max(0, horizSpeed - 0.55);
+    const moveFactor = Math.min(1.55, effectiveMove / 3.8);
     let spread = wep.baseSpread + wep.moveSpread * moveFactor;
     if (p.crouching) spread *= wep.crouchFactor;
     if (!p.grounded) spread += 0.085;
     if (wep.hasScope && p.scopeLevel === 0) spread += 0.055; // CS2 AWP unscoped inaccuracy!
 
     const eye = { x: p.x, y: p.y + getEyeHeight(p.crouching), z: p.z };
-    const pitchKickRad = (recoil.pitchDeg * Math.PI) / 180;
-    const yawKickRad = (recoil.yawDeg * Math.PI) / 180;
 
     for (let pel = 0; pel < wep.pellets; pel++) {
       const randPitch = (Math.random() - 0.5) * 2 * spread;
       const randYaw = (Math.random() - 0.5) * 2 * spread;
-      const dir = getLookDirection(p.yaw + yawKickRad + randYaw, p.pitch + pitchKickRad + randPitch);
+      const dir = getLookDirection(p.yaw + shotYawRad + randYaw, p.pitch + shotPitchRad + randPitch);
       const res = traceBullet({
         origin: eye,
         dir,
@@ -955,6 +981,11 @@ export class StrikeSimulation {
         }
       }
     }
+
+    // Apply post-shot CS2 camera viewpunch kick (heavier on AK/Deagle/AWP/Nova, tighter on M4A1-S/USP-S)
+    const kickScale = wepId === 'awp' ? 1.55 : wepId === 'deagle' ? 1.25 : wepId === 'nova' ? 1.45 : wep.suppressed ? 0.78 : 1.0;
+    p.aimPunchPitch = Math.min(0.145, Math.max(p.aimPunchPitch * 0.45, targetPitchRad * 0.92 * kickScale) + 0.011 * kickScale);
+    p.aimPunchYaw = p.aimPunchYaw * 0.35 + targetYawRad * 0.85;
 
     // AWP auto-unscopes briefly to cycle bolt
     if (wep.hasScope) {
@@ -1090,6 +1121,13 @@ export class StrikeSimulation {
     victim.hp = Math.max(0, victim.hp - hpDamage);
     victim.armor = Math.max(0, victim.armor - armorDamage);
     victim.lastHitAt = this.state.simTime;
+    // Authentic CS2 Aim-Punch Flinch when tagged (dramatically reduced by Kevlar armor!)
+    const flinch = victim.armor > 0 ? 0.012 : 0.055;
+    victim.aimPunchPitch = Math.min(0.14, victim.aimPunchPitch + flinch);
+    victim.aimPunchYaw += (Math.random() - 0.5) * flinch * 0.9;
+    // CS2 Bullet Tagging slowdown when hit!
+    victim.vx *= 0.62;
+    victim.vz *= 0.62;
     if (attacker && attacker.id !== victim.id) {
       attacker.damageDealt += hpDamage;
     }
@@ -1105,6 +1143,17 @@ export class StrikeSimulation {
       victim.defusingProgress = 0;
       if (this.state.c4 && this.state.c4.defuserId === victim.id) {
         this.state.c4.defuserId = null;
+      }
+
+      if (attacker && attacker.id !== victim.id) {
+        this.emitEvent({
+          kind: 'kill',
+          x: victim.x,
+          y: victim.y + 1.4,
+          z: victim.z,
+          actorId: attacker.id,
+          headshot,
+        });
       }
 
       // Drop primary weapon & C4 on death in Competitive/Wingman

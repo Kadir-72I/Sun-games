@@ -344,6 +344,14 @@ export const ArsenalAndSettingsModal: React.FC<ArsenalAndSettingsModalProps> = (
                     <input type="checkbox" checked={ch.dynamic} onChange={(e) => patchCrosshair({ dynamic: e.target.checked })} />
                     Dinamik Açılma
                   </label>
+                  <label className="flex items-center gap-1.5">
+                    <input
+                      type="checkbox"
+                      checked={ch.followRecoil ?? true}
+                      onChange={(e) => patchCrosshair({ followRecoil: e.target.checked })}
+                    />
+                    Tepmeyi Takip Et (CS2)
+                  </label>
                 </div>
               </div>
 

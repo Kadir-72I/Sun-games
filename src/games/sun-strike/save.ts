@@ -65,6 +65,7 @@ export function createDefaultStrikeSave(): StrikeSaveData {
         dot: false,
         outline: true,
         dynamic: true,
+        followRecoil: true,
       },
     },
     unlockedAchievements: [],

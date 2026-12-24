@@ -12,7 +12,9 @@ class StrikeAudioEngine {
   private ensure(): AudioContext | null {
     if (typeof window === 'undefined') return null;
     if (!this.ctx) {
-      const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const AC =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (!AC) return null;
       this.ctx = new AC();
     }
@@ -20,7 +22,7 @@ class StrikeAudioEngine {
       this.ctx.resume().catch(() => {});
     }
     if (!this.noiseBuf && this.ctx) {
-      const len = this.ctx.sampleRate * 1.2;
+      const len = Math.floor(this.ctx.sampleRate * 1.4);
       const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
       const data = buf.getChannelData(0);
       for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
@@ -30,29 +32,37 @@ class StrikeAudioEngine {
   }
 
   private gainAt(distM: number, base: number): number {
-    const atten = 1 / (1 + distM * 0.065);
-    return Math.max(0.01, base * atten * this.volume);
+    const atten = 1 / (1 + distM * 0.058);
+    return Math.max(0.012, base * atten * this.volume);
   }
 
+  /**
+   * Multi-layered CS2 Weapon Audio:
+   * 1) Sub-bass chest thump (45..160 Hz)
+   * 2) Supersonic muzzle crack transient (filtered white noise + crisp attack)
+   * 3) Mechanical bolt/chamber clack (close-range tactile realism)
+   * 4) Dust II sandstone canyon slapback echo tail (95ms delayed filtered reflection)
+   */
   playShot(weaponId: WeaponId, distM = 0): void {
     const ctx = this.ensure();
     if (!ctx || !this.noiseBuf || this.volume <= 0.01) return;
     const t = ctx.currentTime;
-    const g = this.gainAt(distM, 0.75);
+    const g = this.gainAt(distM, 0.84);
 
     if (weaponId === 'knife') {
       const src = ctx.createBufferSource();
       src.buffer = this.noiseBuf;
       const filt = ctx.createBiquadFilter();
       filt.type = 'bandpass';
-      filt.frequency.setValueAtTime(2200, t);
-      filt.frequency.exponentialRampToValueAtTime(650, t + 0.12);
+      filt.frequency.setValueAtTime(2800, t);
+      filt.frequency.exponentialRampToValueAtTime(520, t + 0.13);
+      filt.Q.value = 1.6;
       const gn = ctx.createGain();
-      gn.gain.setValueAtTime(g * 0.35, t);
-      gn.gain.exponentialRampToValueAtTime(0.001, t + 0.13);
+      gn.gain.setValueAtTime(g * 0.42, t);
+      gn.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
       src.connect(filt).connect(gn).connect(ctx.destination);
       src.start(t);
-      src.stop(t + 0.14);
+      src.stop(t + 0.15);
       return;
     }
 
@@ -61,43 +71,95 @@ class StrikeAudioEngine {
     const isAk = weaponId === 'ak47';
     const isDeagle = weaponId === 'deagle';
     const isNova = weaponId === 'nova';
+    const isSmg = weaponId === 'mp9' || weaponId === 'mac10';
 
-    // 1. Percussive low-mid punch oscillator
+    // Layer 1: Sub-bass punch / barrel boom
     const osc = ctx.createOscillator();
-    osc.type = isAwp || isAk || isDeagle ? 'sawtooth' : 'triangle';
-    const fStart = isAwp ? 170 : isAk ? 210 : isDeagle ? 240 : suppressed ? 320 : 280;
-    const dur = isAwp ? 0.34 : isNova ? 0.24 : suppressed ? 0.09 : 0.16;
+    osc.type = isAwp || isAk || isDeagle ? 'sawtooth' : isNova ? 'square' : 'triangle';
+    const fStart = isAwp ? 155 : isAk ? 195 : isDeagle ? 235 : isNova ? 175 : suppressed ? 310 : isSmg ? 290 : 250;
+    const dur = isAwp ? 0.38 : isNova ? 0.28 : isDeagle ? 0.24 : suppressed ? 0.085 : 0.17;
     osc.frequency.setValueAtTime(fStart, t);
-    osc.frequency.exponentialRampToValueAtTime(36, t + dur);
+    osc.frequency.exponentialRampToValueAtTime(isAwp ? 28 : 38, t + dur);
+
+    const lowFilt = ctx.createBiquadFilter();
+    lowFilt.type = 'lowpass';
+    lowFilt.frequency.setValueAtTime(isAwp ? 620 : suppressed ? 900 : 1200, t);
 
     const oGain = ctx.createGain();
-    oGain.gain.setValueAtTime(g * (suppressed ? 0.28 : isAwp ? 0.95 : 0.65), t);
+    oGain.gain.setValueAtTime(g * (suppressed ? 0.24 : isAwp ? 1.0 : isAk || isDeagle ? 0.78 : 0.62), t);
     oGain.gain.exponentialRampToValueAtTime(0.001, t + dur);
-    osc.connect(oGain).connect(ctx.destination);
+    osc.connect(lowFilt).connect(oGain).connect(ctx.destination);
     osc.start(t);
     osc.stop(t + dur + 0.02);
 
-    // 2. Crack / gunpowder noise transient
+    // Layer 2: Crisp muzzle blast & supersonic crack
     const src = ctx.createBufferSource();
     src.buffer = this.noiseBuf;
     const filt = ctx.createBiquadFilter();
     filt.type = suppressed ? 'highpass' : 'bandpass';
-    filt.frequency.setValueAtTime(suppressed ? 2400 : isAwp ? 900 : isAk ? 1150 : 1600, t);
-    filt.Q.value = suppressed ? 0.7 : 0.9;
+    filt.frequency.setValueAtTime(
+      suppressed ? 2650 : isAwp ? 780 : isAk ? 1180 : isDeagle ? 1380 : isNova ? 860 : 1750,
+      t,
+    );
+    filt.frequency.exponentialRampToValueAtTime(suppressed ? 1800 : 380, t + (isAwp ? 0.44 : 0.19));
+    filt.Q.value = suppressed ? 0.65 : isAk ? 0.82 : 0.95;
 
     const nGain = ctx.createGain();
-    const nDur = isAwp ? 0.42 : isNova ? 0.28 : suppressed ? 0.08 : 0.18;
-    nGain.gain.setValueAtTime(g * (suppressed ? 0.24 : isAwp ? 1.0 : 0.75), t);
+    const nDur = isAwp ? 0.46 : isNova ? 0.30 : isDeagle ? 0.26 : suppressed ? 0.075 : 0.19;
+    nGain.gain.setValueAtTime(g * (suppressed ? 0.26 : isAwp ? 1.05 : isAk ? 0.88 : 0.72), t);
     nGain.gain.exponentialRampToValueAtTime(0.001, t + nDur);
     src.connect(filt).connect(nGain).connect(ctx.destination);
     src.start(t);
     src.stop(t + nDur + 0.02);
 
-    // 3. AWP iconic bolt cycle click-clack!
-    if (isAwp && distM < 4) {
-      this.playClick(0.32, 0.22, 920);
-      this.playClick(0.54, 0.24, 1280);
+    // Layer 3: Sharp mechanical metallic snap (for local shooter / close shots)
+    if (distM < 6) {
+      this.playClick(0.012, suppressed ? 0.22 : 0.16, suppressed ? 2450 : isAk ? 1680 : 1950);
     }
+
+    // Layer 4: Dust II Desert Courtyard Echo Tail (for unsuppressed heavy shots!)
+    if (!suppressed) {
+      const echoDelay = 0.085 + Math.min(0.08, distM * 0.002);
+      const echoSrc = ctx.createBufferSource();
+      echoSrc.buffer = this.noiseBuf;
+      const echoFilt = ctx.createBiquadFilter();
+      echoFilt.type = 'bandpass';
+      echoFilt.frequency.setValueAtTime(isAwp ? 540 : 720, t + echoDelay);
+      echoFilt.Q.value = 1.4;
+      const echoDur = isAwp ? 0.55 : isDeagle || isNova ? 0.34 : 0.25;
+      const echoGain = ctx.createGain();
+      echoGain.gain.setValueAtTime(0.001, t);
+      echoGain.gain.setValueAtTime(g * (isAwp ? 0.42 : isAk || isDeagle ? 0.22 : 0.14), t + echoDelay);
+      echoGain.gain.exponentialRampToValueAtTime(0.001, t + echoDelay + echoDur);
+      echoSrc.connect(echoFilt).connect(echoGain).connect(ctx.destination);
+      echoSrc.start(t + echoDelay);
+      echoSrc.stop(t + echoDelay + echoDur + 0.02);
+    }
+
+    // Layer 5: Iconic mechanical bolt / pump cycle sounds!
+    if (isAwp && distM < 5) {
+      this.playClick(0.30, 0.24, 960);
+      this.playClick(0.50, 0.26, 1340);
+      this.playClick(0.64, 0.20, 820);
+    } else if (isNova && distM < 5) {
+      this.playClick(0.24, 0.24, 720);
+      this.playClick(0.40, 0.26, 1080);
+    }
+  }
+
+  playReload(weaponId: WeaponId): void {
+    const ctx = this.ensure();
+    if (!ctx || this.volume <= 0.01 || weaponId === 'knife') return;
+    // Mag release click -> mag insert thud -> bolt rack metallic snap!
+    this.playClick(0.18, 0.20, 1150);
+    this.playClick(0.95, 0.25, 620);
+    this.playClick(1.48, 0.24, 1480);
+    this.playClick(1.64, 0.22, 1820);
+  }
+
+  playEquip(): void {
+    this.playClick(0.02, 0.14, 1380);
+    this.playClick(0.08, 0.11, 980);
   }
 
   private playClick(delaySec: number, gain: number, freq: number): void {
@@ -107,32 +169,70 @@ class StrikeAudioEngine {
     const osc = ctx.createOscillator();
     osc.type = 'square';
     osc.frequency.setValueAtTime(freq, t);
-    osc.frequency.exponentialRampToValueAtTime(freq * 0.45, t + 0.045);
+    osc.frequency.exponentialRampToValueAtTime(freq * 0.42, t + 0.042);
+    const filt = ctx.createBiquadFilter();
+    filt.type = 'bandpass';
+    filt.frequency.value = freq * 1.1;
     const gn = ctx.createGain();
     gn.gain.setValueAtTime(gain * this.volume, t);
-    gn.gain.exponentialRampToValueAtTime(0.001, t + 0.05);
+    gn.gain.exponentialRampToValueAtTime(0.001, t + 0.048);
+    osc.connect(filt).connect(gn).connect(ctx.destination);
+    osc.start(t);
+    osc.stop(t + 0.052);
+  }
+
+  playBodyHit(): void {
+    const ctx = this.ensure();
+    if (!ctx || this.volume <= 0.01) return;
+    const t = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(220, t);
+    osc.frequency.exponentialRampToValueAtTime(75, t + 0.055);
+    const gn = ctx.createGain();
+    gn.gain.setValueAtTime(0.24 * this.volume, t);
+    gn.gain.exponentialRampToValueAtTime(0.001, t + 0.06);
     osc.connect(gn).connect(ctx.destination);
     osc.start(t);
-    osc.stop(t + 0.055);
+    osc.stop(t + 0.065);
   }
 
   playHeadshotDink(): void {
     const ctx = this.ensure();
     if (!ctx || this.volume <= 0.01) return;
     const t = ctx.currentTime;
-    // Iconic metallic CS2 helmet "GUSH / DINK"!
-    for (const freq of [1950, 2940, 4120]) {
+    // Iconic metallic CS2 helmet "GUSH + DINK"!
+    for (const freq of [1980, 2980, 4260]) {
       const osc = ctx.createOscillator();
       osc.type = 'triangle';
       osc.frequency.setValueAtTime(freq, t);
-      osc.frequency.exponentialRampToValueAtTime(freq * 0.78, t + 0.11);
+      osc.frequency.exponentialRampToValueAtTime(freq * 0.76, t + 0.13);
       const gn = ctx.createGain();
-      gn.gain.setValueAtTime(0.24 * this.volume, t);
-      gn.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
+      gn.gain.setValueAtTime(0.28 * this.volume, t);
+      gn.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
       osc.connect(gn).connect(ctx.destination);
       osc.start(t);
-      osc.stop(t + 0.13);
+      osc.stop(t + 0.15);
     }
+    this.playBodyHit();
+  }
+
+  playKillConfirm(headshot: boolean): void {
+    const ctx = this.ensure();
+    if (!ctx || this.volume <= 0.01) return;
+    const t = ctx.currentTime + 0.02;
+    const notes = headshot ? [880, 1320] : [660, 990];
+    notes.forEach((f, idx) => {
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(f, t + idx * 0.045);
+      const gn = ctx.createGain();
+      gn.gain.setValueAtTime(0.16 * this.volume, t + idx * 0.045);
+      gn.gain.exponentialRampToValueAtTime(0.001, t + idx * 0.045 + 0.14);
+      osc.connect(gn).connect(ctx.destination);
+      osc.start(t + idx * 0.045);
+      osc.stop(t + idx * 0.045 + 0.15);
+    });
   }
 
   playFootstep(distM = 0): void {
@@ -143,13 +243,13 @@ class StrikeAudioEngine {
     src.buffer = this.noiseBuf;
     const filt = ctx.createBiquadFilter();
     filt.type = 'lowpass';
-    filt.frequency.value = 520;
+    filt.frequency.value = 480 + Math.random() * 140;
     const gn = ctx.createGain();
-    gn.gain.setValueAtTime(this.gainAt(distM, 0.22), t);
-    gn.gain.exponentialRampToValueAtTime(0.001, t + 0.07);
+    gn.gain.setValueAtTime(this.gainAt(distM, 0.26), t);
+    gn.gain.exponentialRampToValueAtTime(0.001, t + 0.075);
     src.connect(filt).connect(gn).connect(ctx.destination);
     src.start(t);
-    src.stop(t + 0.08);
+    src.stop(t + 0.085);
   }
 
   playExplosion(distM = 0): void {
@@ -161,14 +261,14 @@ class StrikeAudioEngine {
     src.buffer = this.noiseBuf;
     const filt = ctx.createBiquadFilter();
     filt.type = 'lowpass';
-    filt.frequency.setValueAtTime(520, t);
-    filt.frequency.exponentialRampToValueAtTime(75, t + 0.85);
+    filt.frequency.setValueAtTime(560, t);
+    filt.frequency.exponentialRampToValueAtTime(68, t + 0.9);
     const gn = ctx.createGain();
     gn.gain.setValueAtTime(g, t);
-    gn.gain.exponentialRampToValueAtTime(0.001, t + 0.9);
+    gn.gain.exponentialRampToValueAtTime(0.001, t + 0.95);
     src.connect(filt).connect(gn).connect(ctx.destination);
     src.start(t);
-    src.stop(t + 0.95);
+    src.stop(t + 1.0);
   }
 
   playFlashRing(): void {

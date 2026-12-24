@@ -311,11 +311,11 @@ export const SunStrikeGame: React.FC<GameComponentProps> = ({ onExitToPortal }) 
       }
 
       keysRef.current.add(e.code);
-      if (e.code === 'Digit1') pendingSlotRef.current = 'primary';
-      if (e.code === 'Digit2') pendingSlotRef.current = 'secondary';
-      if (e.code === 'Digit3') pendingSlotRef.current = 'knife';
-      if (e.code === 'Digit4') pendingSlotRef.current = 'grenade';
-      if (e.code === 'Digit5') pendingSlotRef.current = 'c4';
+      if (e.code === 'Digit1') { pendingSlotRef.current = 'primary'; strikeAudio.playEquip(); }
+      if (e.code === 'Digit2') { pendingSlotRef.current = 'secondary'; strikeAudio.playEquip(); }
+      if (e.code === 'Digit3') { pendingSlotRef.current = 'knife'; strikeAudio.playEquip(); }
+      if (e.code === 'Digit4') { pendingSlotRef.current = 'grenade'; strikeAudio.playEquip(); }
+      if (e.code === 'Digit5') { pendingSlotRef.current = 'c4'; strikeAudio.playEquip(); }
     };
 
     const onKeyUp = (e: KeyboardEvent) => {
@@ -440,9 +440,14 @@ export const SunStrikeGame: React.FC<GameComponentProps> = ({ onExitToPortal }) 
           const dist = listener ? Math.hypot(ev.x - listener.x, ev.z - listener.z) : 0;
           if (ev.kind === 'shot' && ev.weaponId) {
             strikeAudio.playShot(ev.weaponId, ev.actorId === myId ? 0 : dist);
+          } else if (ev.kind === 'reload' && ev.actorId === myId && ev.weaponId) {
+            strikeAudio.playReload(ev.weaponId);
           } else if (ev.kind === 'hit' && ev.actorId === myId) {
             setHitmarker({ at: st.simTime, head: ev.hitZone === 'head' });
             if (ev.hitZone === 'head') strikeAudio.playHeadshotDink();
+            else strikeAudio.playBodyHit();
+          } else if (ev.kind === 'kill' && ev.actorId === myId) {
+            strikeAudio.playKillConfirm(Boolean(ev.headshot));
           } else if (ev.kind === 'footstep') {
             strikeAudio.playFootstep(ev.actorId === myId ? 0 : dist);
           } else if (ev.kind === 'explosion' || ev.kind === 'c4_explode') {

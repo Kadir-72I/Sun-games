@@ -192,12 +192,16 @@ export const StrikeHud: React.FC<StrikeHudProps> = ({
   const resAmmo = localPlayer.ammoReserve[activeWepId] ?? 0;
   const isReloading = localPlayer.reloadingUntil > state.simTime;
 
-  // Dynamic crosshair bloom from movement & spray recoil
+  // Dynamic crosshair bloom from movement & spray recoil + authentic CS2 Follow Recoil offset!
   const moveSpeed = Math.hypot(localPlayer.vx, localPlayer.vz);
+  const effMove = Math.max(0, moveSpeed - 0.55);
   const dynBloom = crosshair.dynamic
-    ? Math.round(moveSpeed * 2.1 + Math.min(18, localPlayer.sprayIndex * 2.2) + (localPlayer.grounded ? 0 : 12))
+    ? Math.round(effMove * 2.2 + Math.min(18, localPlayer.sprayIndex * 1.9) + (localPlayer.grounded ? 0 : 12))
     : 0;
   const gap = crosshair.gap + dynBloom;
+  // Project live aimPunch onto screen px when Follow Recoil is enabled (exact CS2 mechanic!)
+  const followX = crosshair.followRecoil ? Math.round(-(localPlayer.aimPunchYaw ?? 0) * 520) : 0;
+  const followY = crosshair.followRecoil ? Math.round(-(localPlayer.aimPunchPitch ?? 0) * 520) : 0;
 
   const ctPlayers = state.players.filter((p) => p.team === 'ct');
   const tPlayers = state.players.filter((p) => p.team === 't');
@@ -368,9 +372,14 @@ export const StrikeHud: React.FC<StrikeHudProps> = ({
         )}
       </div>
 
-      {/* Custom CS2 Dynamic Crosshair (hidden while AWP scoped) */}
+      {/* Custom CS2 Dynamic Crosshair with Follow-Recoil Tracking (hidden while AWP scoped) */}
       {localPlayer.alive && localPlayer.scopeLevel === 0 && (
-        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2">
+        <div
+          className="absolute top-1/2 left-1/2"
+          style={{
+            transform: `translate(calc(-50% + ${followX}px), calc(-50% + ${followY}px))`,
+          }}
+        >
           {/* Top */}
           <div
             style={{
