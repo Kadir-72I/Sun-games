@@ -172,3 +172,18 @@
     display: none;
   }
 }
+
+/* Counter-Strike 2 Panorama Source 2 Typography & Frosted Surface Utilities */
+.cs2-font {
+  font-family: 'Barlow Condensed', 'Space Grotesk', 'Inter', system-ui, sans-serif;
+}
+
+.cs2-glass {
+  background: rgba(13, 18, 25, 0.78);
+  backdrop-filter: blur(10px);
+}
+
+.cs2-glass-strong {
+  background: rgba(11, 15, 22, 0.90);
+  backdrop-filter: blur(14px);
+}

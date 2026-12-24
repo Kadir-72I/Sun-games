@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
-import { Award, Check, Crosshair, Lock, Palette, Sliders, X } from 'lucide-react';
-import { getRankForElo, getSkinsForWeapon, WEAPON_SKINS } from '../skins';
+import { Award, Check, Crosshair, Lock, Settings, Shield, X } from 'lucide-react';
+import { STRIKE_ACHIEVEMENTS } from '../save';
+import { getRankForElo, getSkinsForWeapon } from '../skins';
 import type {
+  CrosshairSettings,
   GraphicsQuality,
   SkinId,
   StrikeSaveData,
@@ -9,6 +11,7 @@ import type {
   WeaponId,
 } from '../types';
 import { ALL_WEAPON_IDS, WEAPONS } from '../weapons';
+import { Cs2PremierRatingBadge, Cs2WeaponIcon } from './Cs2Icons';
 
 interface ArsenalAndSettingsModalProps {
   initialTab: 'arsenal' | 'settings';
@@ -18,7 +21,28 @@ interface ArsenalAndSettingsModalProps {
   onClose: () => void;
 }
 
+type ModalSection = 'inventory' | 'crosshair' | 'video' | 'career';
+
 const CROSSHAIR_COLORS = ['#22ff66', '#00e5ff', '#facc15', '#ff3b3b', '#ffffff', '#e879f9'];
+
+const CS2_CROSSHAIR_PRESETS: Array<{ name: string; ch: CrosshairSettings }> = [
+  {
+    name: 'CS2 Varsayılan',
+    ch: { color: '#22ff66', size: 6, thickness: 2, gap: 3, dot: false, outline: true, dynamic: true, followRecoil: true },
+  },
+  {
+    name: 'Pro Statik',
+    ch: { color: '#00e5ff', size: 4, thickness: 1, gap: 2, dot: false, outline: true, dynamic: false, followRecoil: false },
+  },
+  {
+    name: 'Kafa Noktası',
+    ch: { color: '#22ff66', size: 3, thickness: 2, gap: 1, dot: true, outline: true, dynamic: false, followRecoil: true },
+  },
+  {
+    name: 'Altın Spray',
+    ch: { color: '#facc15', size: 7, thickness: 2, gap: 3, dot: false, outline: true, dynamic: true, followRecoil: true },
+  },
+];
 
 export const ArsenalAndSettingsModal: React.FC<ArsenalAndSettingsModalProps> = ({
   initialTab,
@@ -27,7 +51,9 @@ export const ArsenalAndSettingsModal: React.FC<ArsenalAndSettingsModalProps> = (
   onUpdateSettings,
   onClose,
 }) => {
-  const [tab, setTab] = useState<'arsenal' | 'settings'>(initialTab);
+  const [section, setSection] = useState<ModalSection>(
+    initialTab === 'arsenal' ? 'inventory' : 'crosshair',
+  );
   const [selectedWeapon, setSelectedWeapon] = useState<WeaponId>('ak47');
 
   const rank = getRankForElo(save.premierElo);
@@ -46,110 +72,84 @@ export const ArsenalAndSettingsModal: React.FC<ArsenalAndSettingsModalProps> = (
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-      <div className="flex max-h-[90vh] w-[960px] max-w-[96vw] flex-col overflow-hidden rounded-2xl border border-amber-400/35 bg-slate-950/95 text-white shadow-2xl">
-        {/* Header */}
-        <div className="flex items-center justify-between border-b border-white/10 px-5 py-3.5">
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setTab('arsenal')}
-              className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-black transition ${
-                tab === 'arsenal'
-                  ? 'bg-amber-500 text-slate-950'
-                  : 'bg-white/5 text-slate-300 hover:bg-white/10'
-              }`}
-            >
-              <Palette className="h-4 w-4" /> CEPHANELİK & RÜTBE
-            </button>
-            <button
-              type="button"
-              onClick={() => setTab('settings')}
-              className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-black transition ${
-                tab === 'settings'
-                  ? 'bg-amber-500 text-slate-950'
-                  : 'bg-white/5 text-slate-300 hover:bg-white/10'
-              }`}
-            >
-              <Sliders className="h-4 w-4" /> NİŞANGÂH & GRAFİK AYARLARI
-            </button>
+    <div className="cs2-font fixed inset-0 z-50 flex items-center justify-center bg-[#06090e]/80 p-4 backdrop-blur-md">
+      <div className="cs2-glass-strong flex max-h-[92vh] w-[1080px] max-w-[96vw] flex-col overflow-hidden border border-white/15 text-white shadow-[0_24px_80px_rgba(0,0,0,0.88)]">
+        {/* ============================================================
+            AUTHENTIC CS2 PANORAMA TOP NAVIGATION BAR
+        ============================================================ */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/15 bg-black/50 px-5">
+          <div className="flex items-stretch">
+            {(
+              [
+                ['inventory', 'ENVANTER & SKİNLER', Shield],
+                ['crosshair', 'NİŞANGÂH (CS2)', Crosshair],
+                ['video', 'OYUN, FARE & VİDEO', Settings],
+                ['career', 'KARİYER & BAŞARIMLAR', Award],
+              ] as Array<[ModalSection, string, React.FC<{ className?: string }>]>
+            ).map(([key, label, Icon]) => {
+              const active = section === key;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setSection(key)}
+                  className={`flex items-center gap-2 border-b-2 px-5 py-3.5 text-sm font-extrabold tracking-[0.14em] uppercase transition ${
+                    active
+                      ? 'border-white bg-white/10 text-white'
+                      : 'border-transparent text-slate-400 hover:bg-white/5 hover:text-slate-200'
+                  }`}
+                >
+                  <Icon className="h-4 w-4" />
+                  <span>{label}</span>
+                </button>
+              );
+            })}
           </div>
-          <div className="flex items-center gap-3">
-            <span className="rounded-lg border border-amber-400/40 bg-amber-500/15 px-3 py-1 font-mono text-xs font-black text-amber-300">
-              {save.credits} KREDİ
+
+          <div className="flex items-center gap-3 py-2">
+            <span className="border border-[#e5a94c]/45 bg-[#e5a94c]/15 px-3 py-1 font-mono text-xs font-black text-[#f5c774]">
+              {save.credits.toLocaleString('tr-TR')} KREDİ
             </span>
             <button
               type="button"
               onClick={onClose}
-              className="rounded-lg bg-white/10 p-1.5 text-slate-300 hover:bg-white/20 hover:text-white"
+              className="flex h-9 w-9 items-center justify-center border border-white/15 bg-white/5 text-slate-300 transition hover:bg-white/15 hover:text-white"
             >
               <X className="h-5 w-5" />
             </button>
           </div>
         </div>
 
-        {/* Body */}
-        <div className="overflow-y-auto p-5">
-          {tab === 'arsenal' ? (
+        {/* ============================================================
+            BODY
+        ============================================================ */}
+        <div className="overflow-y-auto p-6">
+          {section === 'inventory' && (
             <div className="flex flex-col gap-5">
-              {/* Career Rank Banner */}
-              <div className="grid grid-cols-2 gap-3 rounded-xl border border-white/10 bg-slate-900/75 p-4 md:grid-cols-5">
-                <div className="col-span-2 flex items-center gap-3">
-                  <div
-                    className="flex h-12 w-12 items-center justify-center rounded-xl border-2 font-black"
-                    style={{ borderColor: rank.color, color: rank.color, background: 'rgba(0,0,0,0.4)' }}
-                  >
-                    {rank.tier}
-                  </div>
-                  <div>
-                    <div className="flex items-center gap-1.5 text-sm font-black" style={{ color: rank.color }}>
-                      <Award className="h-4 w-4" /> {rank.name}
-                    </div>
-                    <div className="font-mono text-xs text-slate-400">
-                      Premier ELO: {save.premierElo.toLocaleString('tr-TR')}
-                    </div>
-                  </div>
-                </div>
-                <div className="rounded-lg bg-black/35 p-2.5 text-center">
-                  <div className="text-[10px] text-slate-400">K/D ORANI</div>
-                  <div className="font-mono text-base font-black text-white">
-                    {(save.kills / Math.max(1, save.deaths)).toFixed(2)}
-                  </div>
-                </div>
-                <div className="rounded-lg bg-black/35 p-2.5 text-center">
-                  <div className="text-[10px] text-slate-400">KAFA VURUŞU</div>
-                  <div className="font-mono text-base font-black text-rose-400">
-                    %{Math.round((save.headshots / Math.max(1, save.kills)) * 100)}
-                  </div>
-                </div>
-                <div className="rounded-lg bg-black/35 p-2.5 text-center">
-                  <div className="text-[10px] text-slate-400">ZAFERLER</div>
-                  <div className="font-mono text-base font-black text-emerald-400">
-                    {save.matchesWon}/{save.matchesPlayed}
-                  </div>
-                </div>
+              {/* Weapon Category Ribbon */}
+              <div className="flex flex-wrap gap-1.5 border-b border-white/10 pb-3">
+                {ALL_WEAPON_IDS.map((wid) => {
+                  const active = selectedWeapon === wid;
+                  return (
+                    <button
+                      key={wid}
+                      type="button"
+                      onClick={() => setSelectedWeapon(wid)}
+                      className={`flex items-center gap-2 border px-3 py-2 text-xs font-extrabold tracking-wider uppercase transition ${
+                        active
+                          ? 'border-white bg-white/15 text-white'
+                          : 'border-white/10 bg-black/40 text-slate-400 hover:border-white/30 hover:text-white'
+                      }`}
+                    >
+                      <Cs2WeaponIcon id={wid} className="h-3.5 w-auto max-w-[34px]" />
+                      <span>{WEAPONS[wid].shortName}</span>
+                    </button>
+                  );
+                })}
               </div>
 
-              {/* Weapon Picker */}
-              <div className="flex flex-wrap gap-1.5">
-                {ALL_WEAPON_IDS.map((wid) => (
-                  <button
-                    key={wid}
-                    type="button"
-                    onClick={() => setSelectedWeapon(wid)}
-                    className={`rounded-lg border px-3 py-1.5 text-xs font-black transition ${
-                      selectedWeapon === wid
-                        ? 'border-amber-400 bg-amber-500/25 text-amber-200'
-                        : 'border-white/10 bg-slate-900/70 text-slate-300 hover:bg-slate-800'
-                    }`}
-                  >
-                    {WEAPONS[wid].shortName}
-                  </button>
-                ))}
-              </div>
-
-              {/* Skin Grid */}
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {/* CS2 Inventory Tile Grid (Authentic Rarity Bottom Bar!) */}
+              <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
                 {skins.map((sk) => {
                   const unlocked = sk.id === 'default' || ownedForWep.includes(sk.id);
                   const equipped = equippedSkin === sk.id;
@@ -157,73 +157,79 @@ export const ArsenalAndSettingsModal: React.FC<ArsenalAndSettingsModalProps> = (
                   return (
                     <div
                       key={sk.id}
-                      className={`flex flex-col justify-between rounded-xl border p-3.5 transition ${
-                        equipped
-                          ? 'border-amber-400 bg-amber-500/15'
-                          : 'border-white/10 bg-slate-900/80'
+                      className={`group flex flex-col justify-between overflow-hidden border bg-[#111822]/90 transition ${
+                        equipped ? 'border-white shadow-[0_0_20px_rgba(255,255,255,0.12)]' : 'border-white/12 hover:border-white/35'
                       }`}
                     >
-                      <div>
+                      {/* CS2 Skin Showcase Chamber */}
+                      <div
+                        className="relative flex h-32 items-center justify-center overflow-hidden p-4"
+                        style={{
+                          background: `radial-gradient(circle at 50% 45%, ${sk.rarityColor}33 0%, rgba(12,17,24,0.95) 75%)`,
+                        }}
+                      >
+                        {/* Skin swatch subtle diagonal reflection bar */}
                         <div
-                          className="mb-2.5 h-16 w-full rounded-lg border border-white/15 shadow-inner"
+                          className="absolute inset-x-0 top-0 h-1.5 opacity-85"
                           style={{ background: sk.previewGradient }}
                         />
-                        <div className="flex items-center justify-between">
-                          <span className="text-sm font-black">{sk.name}</span>
-                          <span
-                            className="rounded px-1.5 py-0.5 text-[10px] font-black"
-                            style={{ color: sk.rarityColor, background: 'rgba(0,0,0,0.45)' }}
-                          >
-                            {sk.rarity}
-                          </span>
-                        </div>
-                        <div className="mt-0.5 text-[11px] text-slate-400">
-                          {WEAPONS[selectedWeapon].name} • PBR Metalik %{Math.round(sk.metalness * 100)}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={!unlocked && !canAfford}
-                        onClick={() => onUnlockOrEquipSkin(selectedWeapon, sk.id, sk.priceCredits)}
-                        className={`mt-3 inline-flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-black transition ${
-                          equipped
-                            ? 'bg-emerald-500/25 text-emerald-300'
-                            : unlocked
-                              ? 'bg-amber-500 text-slate-950 hover:brightness-110'
-                              : canAfford
-                                ? 'bg-sky-500 text-slate-950 hover:brightness-110'
-                                : 'cursor-not-allowed bg-slate-800 text-slate-500'
-                        }`}
-                      >
-                        {equipped ? (
-                          <>
-                            <Check className="h-3.5 w-3.5" /> KUŞANILDI
-                          </>
-                        ) : unlocked ? (
-                          'KUŞAN'
-                        ) : (
-                          <>
-                            <Lock className="h-3.5 w-3.5" /> AÇ ({sk.priceCredits} Kredi)
-                          </>
+                        {equipped && (
+                          <div className="absolute top-2.5 right-2.5 flex items-center gap-1 bg-[#22c55e] px-2 py-0.5 text-[10px] font-black tracking-widest uppercase text-slate-950">
+                            <Check className="h-3 w-3 stroke-[3]" /> KUŞANILDI
+                          </div>
                         )}
-                      </button>
+                        <Cs2WeaponIcon
+                          id={selectedWeapon}
+                          className="h-14 w-auto max-w-[85%] text-white drop-shadow-[0_6px_14px_rgba(0,0,0,0.85)] transition-transform group-hover:scale-105"
+                        />
+                      </div>
+
+                      {/* Exact CS2 Rarity Stripe */}
+                      <div className="h-[4px] w-full" style={{ backgroundColor: sk.rarityColor }} />
+
+                      {/* Footer Metadata & Action */}
+                      <div className="flex items-center justify-between gap-2 bg-black/50 p-3">
+                        <div>
+                          <div className="text-sm font-black tracking-wider uppercase text-white">
+                            {WEAPONS[selectedWeapon].shortName} | {sk.name}
+                          </div>
+                          <div className="text-[11px] font-bold tracking-wider uppercase" style={{ color: sk.rarityColor }}>
+                            {sk.rarity} • PBR %{Math.round(sk.metalness * 100)}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={!unlocked && !canAfford}
+                          onClick={() => onUnlockOrEquipSkin(selectedWeapon, sk.id, sk.priceCredits)}
+                          className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-extrabold tracking-wider uppercase transition ${
+                            equipped
+                              ? 'border border-emerald-400/50 bg-emerald-500/20 text-[#86efac]'
+                              : unlocked
+                                ? 'bg-white text-slate-950 hover:bg-slate-200'
+                                : canAfford
+                                  ? 'bg-[#39b54a] text-white hover:brightness-110'
+                                  : 'cursor-not-allowed bg-white/8 text-slate-500'
+                          }`}
+                        >
+                          {equipped ? 'AKTİF' : unlocked ? 'KUŞAN' : <><Lock className="h-3 w-3" /> {sk.priceCredits}</>}
+                        </button>
+                      </div>
                     </div>
                   );
                 })}
               </div>
             </div>
-          ) : (
-            <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
-              {/* Left: Live Crosshair Editor */}
-              <div className="flex flex-col gap-3 rounded-xl border border-white/10 bg-slate-900/75 p-4">
-                <div className="flex items-center gap-2 text-sm font-black text-amber-300">
-                  <Crosshair className="h-4 w-4" /> CS2 NİŞANGÂH EDİTÖRÜ
-                </div>
-                {/* Live Dust II sand preview */}
+          )}
+
+          {section === 'crosshair' && (
+            <div className="grid grid-cols-1 gap-6 md:grid-cols-12">
+              {/* Left: Live Dust II Crosshair Chamber + Presets */}
+              <div className="flex flex-col gap-4 md:col-span-6">
                 <div
-                  className="relative flex h-32 items-center justify-center rounded-xl border border-white/15"
-                  style={{ background: 'linear-gradient(180deg, #7db4e0 0%, #dfc59c 65%, #b8986b 100%)' }}
+                  className="relative flex h-56 items-center justify-center overflow-hidden border border-white/15 bg-cover bg-center"
+                  style={{ backgroundImage: "url('/covers/sun-strike-2.jpg')" }}
                 >
+                  <div className="absolute inset-0 bg-black/20" />
                   <div className="relative">
                     <div
                       style={{
@@ -282,160 +288,226 @@ export const ArsenalAndSettingsModal: React.FC<ArsenalAndSettingsModalProps> = (
                       />
                     )}
                   </div>
+                  <div className="absolute bottom-2 left-3 bg-black/70 px-2 py-0.5 text-[10px] font-bold tracking-widest uppercase text-slate-300">
+                    DUST II CANLI ÖNİZLEME
+                  </div>
                 </div>
 
-                <div className="flex items-center gap-2">
-                  <span className="text-xs text-slate-400">Renk:</span>
-                  {CROSSHAIR_COLORS.map((col) => (
-                    <button
-                      key={col}
-                      type="button"
-                      onClick={() => patchCrosshair({ color: col })}
-                      className={`h-6 w-6 rounded-full border-2 ${ch.color === col ? 'border-white scale-110' : 'border-black/50'}`}
-                      style={{ background: col }}
-                    />
-                  ))}
+                {/* CS2 Quick Crosshair Presets */}
+                <div>
+                  <div className="mb-2 text-xs font-extrabold tracking-[0.16em] uppercase text-slate-400">
+                    HAZIR CS2 ŞABLONLARI
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    {CS2_CROSSHAIR_PRESETS.map((pr) => (
+                      <button
+                        key={pr.name}
+                        type="button"
+                        onClick={() => patchCrosshair(pr.ch)}
+                        className="border border-white/12 bg-black/40 px-3 py-2 text-left text-xs font-bold tracking-wider uppercase text-slate-200 transition hover:border-white/45 hover:bg-white/10"
+                      >
+                        {pr.name}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Right: Sliders & Follow Recoil Controls */}
+              <div className="flex flex-col gap-4 border border-white/12 bg-black/35 p-5 md:col-span-6">
+                <div className="border-b border-white/10 pb-2 text-sm font-extrabold tracking-[0.16em] uppercase text-white">
+                  NİŞANGÂH AYARLARI
                 </div>
 
-                <label className="flex items-center justify-between text-xs">
-                  <span>Uzunluk ({ch.size}px)</span>
-                  <input
-                    type="range"
-                    min={3}
-                    max={14}
-                    value={ch.size}
-                    onChange={(e) => patchCrosshair({ size: Number(e.target.value) })}
-                    className="w-40 accent-amber-500"
-                  />
-                </label>
-                <label className="flex items-center justify-between text-xs">
-                  <span>Kalınlık ({ch.thickness}px)</span>
-                  <input
-                    type="range"
-                    min={1}
-                    max={4}
-                    value={ch.thickness}
-                    onChange={(e) => patchCrosshair({ thickness: Number(e.target.value) })}
-                    className="w-40 accent-amber-500"
-                  />
-                </label>
-                <label className="flex items-center justify-between text-xs">
-                  <span>Boşluk ({ch.gap}px)</span>
-                  <input
-                    type="range"
-                    min={0}
-                    max={10}
-                    value={ch.gap}
-                    onChange={(e) => patchCrosshair({ gap: Number(e.target.value) })}
-                    className="w-40 accent-amber-500"
-                  />
-                </label>
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold tracking-wider text-slate-300 uppercase">RENK</span>
+                  <div className="flex items-center gap-2">
+                    {CROSSHAIR_COLORS.map((col) => (
+                      <button
+                        key={col}
+                        type="button"
+                        onClick={() => patchCrosshair({ color: col })}
+                        className={`h-6 w-6 border-2 ${ch.color === col ? 'scale-110 border-white' : 'border-black/60'}`}
+                        style={{ background: col }}
+                      />
+                    ))}
+                  </div>
+                </div>
 
-                <div className="flex flex-wrap gap-3 pt-1 text-xs">
-                  <label className="flex items-center gap-1.5">
+                {[
+                  ['UZUNLUK', ch.size, 3, 14, 1, (v: number) => patchCrosshair({ size: v }), `${ch.size}px`],
+                  ['KALINLIK', ch.thickness, 1, 4, 1, (v: number) => patchCrosshair({ thickness: v }), `${ch.thickness}px`],
+                  ['BOŞLUK', ch.gap, 0, 10, 1, (v: number) => patchCrosshair({ gap: v }), `${ch.gap}px`],
+                ].map(([lbl, val, min, max, step, fn, txt]) => (
+                  <label key={String(lbl)} className="flex items-center justify-between gap-4 text-xs font-bold tracking-wider uppercase text-slate-300">
+                    <span>{String(lbl)}</span>
+                    <div className="flex items-center gap-3">
+                      <input
+                        type="range"
+                        min={Number(min)}
+                        max={Number(max)}
+                        step={Number(step)}
+                        value={Number(val)}
+                        onChange={(e) => (fn as (n: number) => void)(Number(e.target.value))}
+                        className="w-44 accent-[#4ade80]"
+                      />
+                      <span className="w-10 text-right font-mono text-white">{String(txt)}</span>
+                    </div>
+                  </label>
+                ))}
+
+                <div className="mt-2 grid grid-cols-2 gap-2.5 border-t border-white/10 pt-3 text-xs font-bold tracking-wider uppercase text-slate-200">
+                  <label className="flex items-center gap-2">
                     <input type="checkbox" checked={ch.dot} onChange={(e) => patchCrosshair({ dot: e.target.checked })} />
-                    Merkez Nokta
+                    MERKEZ NOKTA
                   </label>
-                  <label className="flex items-center gap-1.5">
+                  <label className="flex items-center gap-2">
                     <input type="checkbox" checked={ch.outline} onChange={(e) => patchCrosshair({ outline: e.target.checked })} />
-                    Dış Çizgi
+                    DIŞ ÇİZGİ
                   </label>
-                  <label className="flex items-center gap-1.5">
+                  <label className="flex items-center gap-2">
                     <input type="checkbox" checked={ch.dynamic} onChange={(e) => patchCrosshair({ dynamic: e.target.checked })} />
-                    Dinamik Açılma
+                    DİNAMİK AÇILMA
                   </label>
-                  <label className="flex items-center gap-1.5">
+                  <label className="flex items-center gap-2 text-[#86efac]">
                     <input
                       type="checkbox"
                       checked={ch.followRecoil ?? true}
                       onChange={(e) => patchCrosshair({ followRecoil: e.target.checked })}
                     />
-                    Tepmeyi Takip Et (CS2)
+                    TEPMEYİ TAKİP ET (CS2)
                   </label>
                 </div>
               </div>
+            </div>
+          )}
 
-              {/* Right: Sensitivity, FOV, Graphics & Audio */}
-              <div className="flex flex-col gap-4 rounded-xl border border-white/10 bg-slate-900/75 p-4">
-                <div className="text-sm font-black text-sky-300">FARE, GRAFİK & PERFORMANS</div>
+          {section === 'video' && (
+            <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+              {/* Mouse & Camera */}
+              <div className="flex flex-col gap-4 border border-white/12 bg-black/35 p-5">
+                <div className="border-b border-white/10 pb-2 text-sm font-extrabold tracking-[0.16em] uppercase text-white">
+                  KLAVYE / FARE &amp; SES
+                </div>
+                {[
+                  ['FARE HASSASİYETİ', s.sensitivity, 0.3, 3.5, 0.05, (v: number) => patchSettings({ sensitivity: v }), s.sensitivity.toFixed(2)],
+                  ['DÜRBÜN HASSASİYETİ', s.zoomSensitivity, 0.4, 1.6, 0.05, (v: number) => patchSettings({ zoomSensitivity: v }), s.zoomSensitivity.toFixed(2)],
+                  ['GÖRÜŞ AÇISI (FOV)', s.fov, 70, 100, 1, (v: number) => patchSettings({ fov: v }), `${s.fov}°`],
+                  ['ANA SES SEVİYESİ', s.volume, 0, 1, 0.05, (v: number) => patchSettings({ volume: v }), `%${Math.round(s.volume * 100)}`],
+                ].map(([lbl, val, min, max, step, fn, txt]) => (
+                  <label key={String(lbl)} className="flex items-center justify-between gap-4 text-xs font-bold tracking-wider uppercase text-slate-300">
+                    <span>{String(lbl)}</span>
+                    <div className="flex items-center gap-3">
+                      <input
+                        type="range"
+                        min={Number(min)}
+                        max={Number(max)}
+                        step={Number(step)}
+                        value={Number(val)}
+                        onChange={(e) => (fn as (n: number) => void)(Number(e.target.value))}
+                        className="w-44 accent-[#6ea8e6]"
+                      />
+                      <span className="w-12 text-right font-mono text-white">{String(txt)}</span>
+                    </div>
+                  </label>
+                ))}
+              </div>
 
-                <label className="flex items-center justify-between text-xs">
-                  <span>Fare Hassasiyeti ({s.sensitivity.toFixed(2)})</span>
-                  <input
-                    type="range"
-                    min={0.3}
-                    max={3.5}
-                    step={0.05}
-                    value={s.sensitivity}
-                    onChange={(e) => patchSettings({ sensitivity: Number(e.target.value) })}
-                    className="w-44 accent-amber-500"
-                  />
-                </label>
+              {/* Graphics Quality */}
+              <div className="flex flex-col gap-4 border border-white/12 bg-black/35 p-5">
+                <div className="border-b border-white/10 pb-2 text-sm font-extrabold tracking-[0.16em] uppercase text-white">
+                  VİDEO &amp; GRAFİK KALİTESİ
+                </div>
+                <div className="grid grid-cols-3 gap-2.5">
+                  {(
+                    [
+                      ['low', 'DÜŞÜK', 'Maksimum FPS'],
+                      ['medium', 'ORTA', 'Dengeli PBR'],
+                      ['high', 'YÜKSEK', '2K Gölge & PBR'],
+                    ] as Array<[GraphicsQuality, string, string]>
+                  ).map(([q, title, desc]) => (
+                    <button
+                      key={q}
+                      type="button"
+                      onClick={() => patchSettings({ quality: q })}
+                      className={`border p-4 text-center transition ${
+                        s.quality === q
+                          ? 'border-[#4ade80] bg-[#4ade80]/18 text-white'
+                          : 'border-white/12 bg-black/40 text-slate-400 hover:border-white/30'
+                      }`}
+                    >
+                      <div className="text-base font-black tracking-wider uppercase">{title}</div>
+                      <div className="mt-1 text-[11px] opacity-80">{desc}</div>
+                    </button>
+                  ))}
+                </div>
+                <div className="mt-auto border-t border-white/10 pt-3 text-xs text-slate-400">
+                  Okul bilgisayarlarında en yüksek akıcılık için DÜŞÜK veya ORTA grafik kalitesi önerilir.
+                </div>
+              </div>
+            </div>
+          )}
 
-                <label className="flex items-center justify-between text-xs">
-                  <span>AWP Dürbün Hassasiyeti ({s.zoomSensitivity.toFixed(2)})</span>
-                  <input
-                    type="range"
-                    min={0.4}
-                    max={1.6}
-                    step={0.05}
-                    value={s.zoomSensitivity}
-                    onChange={(e) => patchSettings({ zoomSensitivity: Number(e.target.value) })}
-                    className="w-44 accent-amber-500"
-                  />
-                </label>
-
-                <label className="flex items-center justify-between text-xs">
-                  <span>Görüş Açısı / FOV ({s.fov}°)</span>
-                  <input
-                    type="range"
-                    min={70}
-                    max={100}
-                    value={s.fov}
-                    onChange={(e) => patchSettings({ fov: Number(e.target.value) })}
-                    className="w-44 accent-amber-500"
-                  />
-                </label>
-
-                <label className="flex items-center justify-between text-xs">
-                  <span>Ses Seviyesi (%{Math.round(s.volume * 100)})</span>
-                  <input
-                    type="range"
-                    min={0}
-                    max={1}
-                    step={0.05}
-                    value={s.volume}
-                    onChange={(e) => patchSettings({ volume: Number(e.target.value) })}
-                    className="w-44 accent-amber-500"
-                  />
-                </label>
-
-                <div>
-                  <div className="mb-2 text-xs font-bold text-slate-300">Grafik Kalitesi (Okul PC'leri için Düşük/Orta önerilir)</div>
-                  <div className="grid grid-cols-3 gap-2">
-                    {(
-                      [
-                        ['low', 'DÜŞÜK', 'En Yüksek FPS'],
-                        ['medium', 'ORTA', 'Dengeli'],
-                        ['high', 'YÜKSEK', '2K Gölge & PBR'],
-                      ] as Array<[GraphicsQuality, string, string]>
-                    ).map(([q, title, desc]) => (
-                      <button
-                        key={q}
-                        type="button"
-                        onClick={() => patchSettings({ quality: q })}
-                        className={`rounded-xl border p-2.5 text-center transition ${
-                          s.quality === q
-                            ? 'border-amber-400 bg-amber-500/20 text-amber-200'
-                            : 'border-white/10 bg-black/40 text-slate-400 hover:bg-white/5'
-                        }`}
-                      >
-                        <div className="text-xs font-black">{title}</div>
-                        <div className="text-[10px] opacity-80">{desc}</div>
-                      </button>
-                    ))}
+          {section === 'career' && (
+            <div className="flex flex-col gap-5">
+              {/* Career Summary Banner */}
+              <div className="grid grid-cols-2 gap-3 border border-white/12 bg-black/45 p-4 md:grid-cols-5">
+                <div className="col-span-2 flex items-center gap-4">
+                  <Cs2PremierRatingBadge elo={save.premierElo} />
+                  <div>
+                    <div className="text-base font-black tracking-wider uppercase" style={{ color: rank.color }}>
+                      {rank.name}
+                    </div>
+                    <div className="text-xs text-slate-400 uppercase">
+                      PREMIER DERECE • {save.matchesPlayed} MAÇ
+                    </div>
                   </div>
                 </div>
+                <div className="border-l border-white/10 pl-3">
+                  <div className="text-[10px] font-bold tracking-wider text-slate-400 uppercase">K/D ORANI</div>
+                  <div className="font-mono text-xl font-black text-white">
+                    {(save.kills / Math.max(1, save.deaths)).toFixed(2)}
+                  </div>
+                </div>
+                <div className="border-l border-white/10 pl-3">
+                  <div className="text-[10px] font-bold tracking-wider text-slate-400 uppercase">KAFA VURUŞU</div>
+                  <div className="font-mono text-xl font-black text-rose-400">
+                    %{Math.round((save.headshots / Math.max(1, save.kills)) * 100)}
+                  </div>
+                </div>
+                <div className="border-l border-white/10 pl-3">
+                  <div className="text-[10px] font-bold tracking-wider text-slate-400 uppercase">ZAFERLER</div>
+                  <div className="font-mono text-xl font-black text-[#86efac]">
+                    {save.matchesWon}/{save.matchesPlayed}
+                  </div>
+                </div>
+              </div>
+
+              {/* Achievements Grid */}
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                {STRIKE_ACHIEVEMENTS.map((ach) => {
+                  const unlocked = save.unlockedAchievements.includes(ach.id);
+                  return (
+                    <div
+                      key={ach.id}
+                      className={`border p-3 ${
+                        unlocked
+                          ? 'border-[#e5a94c]/60 bg-[#e5a94c]/12'
+                          : 'border-white/10 bg-black/35 opacity-60'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="text-sm font-black tracking-wider uppercase text-white">
+                          {ach.name}
+                        </span>
+                        <span className="text-[10px] font-bold tracking-wider uppercase text-[#f5c774]">
+                          {unlocked ? 'AÇILDI ✓' : ach.rewardText}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-xs text-slate-400">{ach.description}</p>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           )}

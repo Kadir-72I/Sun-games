@@ -1,20 +1,16 @@
 import React, { useState } from 'react';
 import {
-  ArrowLeft,
-  Bot,
-  Crosshair,
+  Check,
   Globe,
-  Palette,
   Play,
+  Power,
   RefreshCw,
-  Shield,
-  Sliders,
-  Swords,
+  Settings,
   Users,
 } from 'lucide-react';
 import { MpChatBox, MpInviteCard, MpPingBadge } from '../../../components/MpRoomTools';
 import type { MpChatMessage } from '../../../engine/mpUtils';
-import { getRankForElo } from '../skins';
+import { getRankForElo, WEAPON_SKINS } from '../skins';
 import type {
   BotDifficulty,
   StrikeMode,
@@ -23,6 +19,13 @@ import type {
   StrikeSaveData,
   TeamId,
 } from '../types';
+import {
+  Cs2PremierRatingBadge,
+  Cs2WeaponIcon,
+  CtCrestIcon,
+  OperatorSilhouette,
+  TCrestIcon,
+} from './Cs2Icons';
 
 interface StrikeLobbyProps {
   save: StrikeSaveData;
@@ -62,6 +65,8 @@ interface StrikeLobbyProps {
   onExitToPortal: () => void;
 }
 
+type PlayTab = 'competitive' | 'wingman' | 'deathmatch' | 'online';
+
 export const StrikeLobby: React.FC<StrikeLobbyProps> = ({
   save,
   playerName,
@@ -86,8 +91,8 @@ export const StrikeLobby: React.FC<StrikeLobbyProps> = ({
   onOpenSettings,
   onExitToPortal,
 }) => {
-  const [tab, setTab] = useState<'solo' | 'mp'>(mpRoom ? 'mp' : 'solo');
-  const [mode, setMode] = useState<StrikeMode>('competitive');
+  const [playTab, setPlayTab] = useState<PlayTab>(mpRoom ? 'online' : 'competitive');
+  const [mpMode, setMpMode] = useState<StrikeMode>('competitive');
   const [maxRounds, setMaxRounds] = useState<number>(12);
   const [botCount, setBotCount] = useState<number>(10);
   const [fillBots, setFillBots] = useState<boolean>(true);
@@ -100,485 +105,727 @@ export const StrikeLobby: React.FC<StrikeLobbyProps> = ({
   const rank = getRankForElo(save.premierElo);
   const isHost = mpRoom ? mpRoom.hostId === mpPlayerId : false;
   const myMember = mpRoom?.players.find((p) => p.id === mpPlayerId);
+  const soloMode: StrikeMode = playTab === 'online' ? mpMode : playTab;
+
+  const selectPlayTab = (t: PlayTab) => {
+    setPlayTab(t);
+    if (t === 'wingman') setBotCount(4);
+    else if (t === 'competitive' || t === 'deathmatch') {
+      if (botCount < 6) setBotCount(10);
+    } else if (t === 'online') {
+      onRefreshRooms();
+    }
+  };
+
+  const kdRatio = (save.kills / Math.max(1, save.deaths)).toFixed(2);
+  const hsPct = Math.round((save.headshots / Math.max(1, save.kills)) * 100);
 
   return (
-    <div className="relative flex h-full w-full flex-col overflow-hidden bg-slate-950 text-white">
-      {/* Cinematic CS2 Cover Backdrop */}
+    <div className="cs2-font relative flex h-full w-full flex-col overflow-hidden bg-[#0a0f15] text-white select-none">
+      {/* ================================================================
+          PANORAMIC DUST II CS2 MAIN MENU BACKDROP
+      ================================================================ */}
       <div
-        className="absolute inset-0 bg-cover bg-center opacity-35"
+        className="absolute inset-0 bg-cover bg-center opacity-45 scale-[1.02]"
         style={{ backgroundImage: "url('/covers/sun-strike-2.jpg')" }}
       />
-      <div className="absolute inset-0 bg-gradient-to-r from-slate-950 via-slate-950/88 to-slate-950/65" />
+      <div className="absolute inset-0 bg-gradient-to-b from-[#0b1017]/88 via-[#0d131c]/65 to-[#080c12]/94" />
 
-      {/* Top Nav Bar */}
-      <div className="relative z-10 flex flex-wrap items-center justify-between gap-3 border-b border-white/10 bg-slate-950/75 px-5 py-3 backdrop-blur-md">
+      {/* ================================================================
+          1. TOP COUNTER-STRIKE 2 GLOBAL PANORAMA NAVIGATION BAR
+      ================================================================ */}
+      <header className="cs2-glass relative z-20 flex h-14 items-center justify-between border-b border-white/12 px-5">
+        {/* Left: CS2 Home / Logo */}
         <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={onExitToPortal}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-bold text-slate-200 hover:bg-white/15"
-          >
-            <ArrowLeft className="h-4 w-4" /> Portal
-          </button>
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="text-xl font-black tracking-tight text-amber-400">SUN STRIKE 2</span>
-              <span className="rounded bg-amber-500/20 px-1.5 py-0.5 font-mono text-[10px] font-black text-amber-300">
-                DUST II • 3D PBR
-              </span>
+          <div className="flex h-8 w-8 items-center justify-center border border-[#e5a94c]/60 bg-[#e5a94c]/15 font-black text-[#f5c774]">
+            S2
+          </div>
+          <div className="leading-none">
+            <div className="text-lg font-black tracking-[0.14em] uppercase text-white">
+              SUN STRIKE <span className="text-[#e5a94c]">2</span>
             </div>
-            <div className="text-[11px] text-slate-400">
-              Blender 5.3 İskeletli CT/T • 10 Hareketli Silah • Gerçek Spray & Wallbang • 60ms Online
+            <div className="text-[10px] font-semibold tracking-[0.2em] text-slate-400 uppercase">
+              COUNTER-STRIKE 2 REPLİKA • DUST II
             </div>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-2 rounded-lg border border-white/15 bg-black/45 px-3 py-1.5 text-xs">
-            <span className="font-black" style={{ color: rank.color }}>
-              {rank.tier} • {rank.name}
-            </span>
-            <span className="font-mono text-amber-300">{save.credits} Cr</span>
-          </div>
+        {/* Center: Iconic CS2 Top Navigation Tabs (OYNA | ENVANTER | AYARLAR) */}
+        <nav className="flex h-full items-stretch gap-1">
+          <button
+            type="button"
+            className="relative flex items-center border-b-2 border-[#4ade80] bg-white/8 px-6 text-base font-extrabold tracking-[0.16em] uppercase text-white"
+          >
+            OYNA
+          </button>
           <button
             type="button"
             onClick={onOpenArsenal}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/40 bg-amber-500/15 px-3 py-1.5 text-xs font-black text-amber-200 hover:bg-amber-500/25"
+            className="flex items-center border-b-2 border-transparent px-6 text-base font-bold tracking-[0.16em] uppercase text-slate-300 transition hover:bg-white/6 hover:text-white"
           >
-            <Palette className="h-4 w-4" /> Cephanelik & Skinler
+            ENVANTER
           </button>
           <button
             type="button"
             onClick={onOpenSettings}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/10 px-3 py-1.5 text-xs font-black text-white hover:bg-white/20"
+            className="flex items-center gap-2 border-b-2 border-transparent px-5 text-base font-bold tracking-[0.16em] uppercase text-slate-300 transition hover:bg-white/6 hover:text-white"
           >
-            <Sliders className="h-4 w-4" /> Ayarlar
+            <Settings className="h-4 w-4" />
+            AYARLAR
+          </button>
+        </nav>
+
+        {/* Right: Portal Exit Power Button */}
+        <div className="flex items-center gap-3">
+          <div className="hidden items-center gap-2 border border-white/12 bg-black/40 px-2.5 py-1 text-xs font-bold text-[#f5c774] sm:flex">
+            <span>{save.credits.toLocaleString('tr-TR')} KREDİ</span>
+          </div>
+          <button
+            type="button"
+            onClick={onExitToPortal}
+            title="Sun Games Portalına Dön"
+            className="flex h-9 items-center gap-1.5 border border-white/15 bg-white/5 px-3 text-xs font-bold tracking-wider uppercase text-slate-300 transition hover:border-rose-400/50 hover:bg-rose-500/20 hover:text-white"
+          >
+            <Power className="h-4 w-4" />
+            <span className="hidden sm:inline">PORTAL</span>
           </button>
         </div>
-      </div>
+      </header>
 
-      {/* Main Content */}
-      <div className="relative z-10 mx-auto flex w-full max-w-6xl flex-1 flex-col gap-5 overflow-y-auto p-5 md:flex-row">
-        {/* Left Navigation & Profile */}
-        <div className="flex w-full flex-col gap-3 md:w-72">
-          <div className="rounded-2xl border border-white/15 bg-slate-950/85 p-4 backdrop-blur">
-            <label className="mb-1.5 block text-[11px] font-bold text-slate-400">OPERATÖR ADIN</label>
-            <input
-              type="text"
-              value={playerName}
-              maxLength={18}
-              onChange={(e) => onChangePlayerName(e.target.value)}
-              className="w-full rounded-lg border border-white/15 bg-black/50 px-3 py-2 text-sm font-bold text-white outline-none focus:border-amber-400"
-            />
-          </div>
-
-          <div className="flex flex-col gap-2 rounded-2xl border border-white/15 bg-slate-950/85 p-3 backdrop-blur">
-            <button
-              type="button"
-              onClick={() => setTab('solo')}
-              className={`flex items-center gap-2.5 rounded-xl px-4 py-3 text-left text-sm font-black transition ${
-                tab === 'solo'
-                  ? 'bg-gradient-to-r from-amber-500 to-orange-600 text-slate-950'
-                  : 'bg-white/5 text-slate-200 hover:bg-white/10'
-              }`}
-            >
-              <Bot className="h-5 w-5" />
-              <div>
-                <div>TEK OYUNCULU / BOTLAR</div>
-                <div className="text-[10px] font-bold opacity-80">Anında Dust II'ye Gir</div>
-              </div>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setTab('mp');
-                onRefreshRooms();
-              }}
-              className={`flex items-center justify-between rounded-xl px-4 py-3 text-left text-sm font-black transition ${
-                tab === 'mp'
-                  ? 'bg-gradient-to-r from-sky-500 to-indigo-600 text-white'
-                  : 'bg-white/5 text-slate-200 hover:bg-white/10'
-              }`}
-            >
-              <div className="flex items-center gap-2.5">
-                <Globe className="h-5 w-5" />
-                <div>
-                  <div>ÇOK OYUNCULU ONLINE</div>
-                  <div className="text-[10px] font-bold opacity-80">Arkadaşınla 2–10P Oda</div>
-                </div>
-              </div>
-              <MpPingBadge pingMs={mpPingMs} connected={mpConnected} />
-            </button>
-          </div>
-
-          <div className="rounded-2xl border border-white/10 bg-slate-950/80 p-4 text-xs text-slate-300">
-            <div className="mb-1.5 font-black text-amber-300">HARİTA: DUST II (CS2 PBR)</div>
-            <p className="leading-relaxed text-slate-400">
-              A Uzun & Araba, Catwalk, Orta Çift Kapı (Wallbang!), Xbox, Üst/Alt B Tünelleri ve A/B Bomba Bölgeleri — akıllı duman/flaş duyarlı taktik botlarla!
-            </p>
-          </div>
-        </div>
-
-        {/* Right Panel: Solo Config OR Online Room */}
-        <div className="flex-1 rounded-2xl border border-white/15 bg-slate-950/85 p-5 backdrop-blur">
-          {tab === 'solo' ? (
-            <div className="flex flex-col gap-5">
-              <div>
-                <h2 className="text-lg font-black text-amber-300">OYUN MODU SEÇ</h2>
-                <div className="mt-2.5 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                  {(
-                    [
-                      ['competitive', '5v5 REKABETÇİ', 'Tam Dust II • C4 & Ekonomi'],
-                      ['wingman', '2v2 WINGMAN', 'A Bölgesi Odaklı Hızlı Maç'],
-                      ['deathmatch', 'ÖLÜM MAÇI', 'Anında Doğma • Ücretsiz Silah'],
-                    ] as Array<[StrikeMode, string, string]>
-                  ).map(([m, title, desc]) => (
-                    <button
-                      key={m}
-                      type="button"
-                      onClick={() => {
-                        setMode(m);
-                        if (m === 'wingman') setBotCount(4);
-                        else if (botCount < 6) setBotCount(10);
-                      }}
-                      className={`rounded-xl border p-3.5 text-left transition ${
-                        mode === m
-                          ? 'border-amber-400 bg-amber-500/20 text-white'
-                          : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
-                      }`}
-                    >
-                      <div className="text-sm font-black">{title}</div>
-                      <div className="mt-0.5 text-[11px] text-slate-400">{desc}</div>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <div>
-                  <div className="mb-2 text-xs font-black text-slate-300">TARAF SEÇ</div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setTeam('ct')}
-                      className={`flex items-center justify-center gap-2 rounded-xl border py-3 text-xs font-black ${
-                        team === 'ct'
-                          ? 'border-sky-400 bg-sky-500/25 text-sky-200'
-                          : 'border-white/10 bg-white/5 text-slate-400'
-                      }`}
-                    >
-                      <Shield className="h-4 w-4" /> CT (SAS)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setTeam('t')}
-                      className={`flex items-center justify-center gap-2 rounded-xl border py-3 text-xs font-black ${
-                        team === 't'
-                          ? 'border-amber-400 bg-amber-500/25 text-amber-200'
-                          : 'border-white/10 bg-white/5 text-slate-400'
-                      }`}
-                    >
-                      <Swords className="h-4 w-4" /> T (PHOENIX)
-                    </button>
-                  </div>
-                </div>
-
-                <div>
-                  <div className="mb-2 text-xs font-black text-slate-300">BOT ZORLUĞU</div>
-                  <div className="grid grid-cols-3 gap-2">
-                    {(
-                      [
-                        ['easy', 'KOLAY'],
-                        ['medium', 'ORTA'],
-                        ['hard', 'ZOR'],
-                      ] as Array<[BotDifficulty, string]>
-                    ).map(([d, lbl]) => (
-                      <button
-                        key={d}
-                        type="button"
-                        onClick={() => setBotDifficulty(d)}
-                        className={`rounded-xl border py-3 text-xs font-black ${
-                          botDifficulty === d
-                            ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
-                            : 'border-white/10 bg-white/5 text-slate-400'
-                        }`}
-                      >
-                        {lbl}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-
-              {mode !== 'deathmatch' && (
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  <div>
-                    <div className="mb-1.5 text-xs font-black text-slate-300">MAÇ UZUNLUĞU</div>
-                    <div className="grid grid-cols-3 gap-2">
-                      {[8, 12, 24].map((r) => (
-                        <button
-                          key={r}
-                          type="button"
-                          onClick={() => setMaxRounds(r)}
-                          className={`rounded-lg border py-2 text-xs font-black ${
-                            maxRounds === r
-                              ? 'border-amber-400 bg-amber-500/20 text-amber-200'
-                              : 'border-white/10 bg-white/5 text-slate-400'
-                          }`}
-                        >
-                          {r === 24 ? 'MR12 (24R)' : r === 12 ? 'Kısa (12R)' : 'Hızlı (8R)'}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="mb-1.5 text-xs font-black text-slate-300">
-                      TOPLAM OYUNCU ({botCount} Kişi)
-                    </div>
-                    <input
-                      type="range"
-                      min={2}
-                      max={mode === 'wingman' ? 4 : 10}
-                      step={2}
-                      value={botCount}
-                      onChange={(e) => setBotCount(Number(e.target.value))}
-                      className="mt-2 w-full accent-amber-500"
-                    />
-                  </div>
-                </div>
-              )}
-
-              <button
-                type="button"
-                onClick={() =>
-                  onStartSolo({ mode, maxRounds, botCount, botDifficulty, playerTeam: team })
-                }
-                className="mt-2 flex items-center justify-center gap-2.5 rounded-xl bg-gradient-to-r from-amber-500 via-orange-500 to-rose-500 py-4 text-base font-black tracking-wide text-slate-950 shadow-xl transition hover:brightness-110"
-              >
-                <Play className="h-5 w-5 fill-current" /> DUST II MAÇINI BAŞLAT
-              </button>
-            </div>
-          ) : mpRoom ? (
-            /* Active Online Room Lobby */
-            <div className="flex flex-col gap-4">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
-                <div>
-                  <div className="text-lg font-black text-sky-300">
-                    ODA KODU: <span className="font-mono text-amber-300">{mpRoom.code}</span>
-                  </div>
-                  <div className="text-xs text-slate-400">
-                    Dust II • {mpRoom.settings.mode.toUpperCase()} •{' '}
-                    {mpRoom.settings.fillBots ? 'Boş yerler Botla dolar' : 'Sadece İnsan Oyuncular'}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={onLeaveRoom}
-                  className="rounded-lg border border-rose-400/40 bg-rose-500/20 px-3 py-1.5 text-xs font-black text-rose-200 hover:bg-rose-500/35"
-                >
-                  ODADAN AYRIL
-                </button>
-              </div>
-
-              <MpInviteCard gameId="sun-strike-2" code={mpRoom.code} host={mpLocalHost} />
-
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                {(['ct', 't'] as const).map((tKey) => (
-                  <div
-                    key={tKey}
-                    className={`rounded-xl border p-3 ${
-                      tKey === 'ct'
-                        ? 'border-sky-400/35 bg-sky-950/35'
-                        : 'border-amber-400/35 bg-amber-950/35'
+      {/* ================================================================
+          2. MAIN CS2 WORKSPACE (PLAY PANEL LEFT + PLAYER PROFILE SIDEBAR RIGHT)
+      ================================================================ */}
+      <div className="relative z-10 flex flex-1 overflow-hidden">
+        {/* LEFT / CENTER: CS2 PLAY MENU WORKSPACE */}
+        <main className="flex flex-1 flex-col overflow-y-auto">
+          {/* Authentic CS2 Play Sub-Tab Ribbon */}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-black/45 px-6">
+            <div className="flex items-stretch">
+              {(
+                [
+                  ['competitive', 'REKABETÇİ'],
+                  ['wingman', 'YOLDAŞ (2v2)'],
+                  ['deathmatch', 'ÖLÜM MAÇI'],
+                  ['online', 'ÇEVRİMİÇİ / LAN'],
+                ] as Array<[PlayTab, string]>
+              ).map(([key, label]) => {
+                const active = playTab === key;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => selectPlayTab(key)}
+                    className={`relative flex items-center gap-2 border-b-2 px-5 py-3 text-sm font-extrabold tracking-[0.14em] uppercase transition ${
+                      active
+                        ? 'border-white bg-white/8 text-white'
+                        : 'border-transparent text-slate-400 hover:bg-white/4 hover:text-slate-200'
                     }`}
                   >
-                    <div className="mb-2 flex items-center justify-between">
-                      <span className="text-xs font-black">
-                        {tKey === 'ct' ? 'CT — SAS' : 'T — PHOENIX'}
+                    {key === 'online' && <Globe className="h-3.5 w-3.5 text-[#6ea8e6]" />}
+                    {label}
+                    {key === 'online' && mpRooms.length > 0 && (
+                      <span className="bg-[#4ade80]/20 px-1.5 py-0.2 font-mono text-[10px] text-[#86efac]">
+                        {mpRooms.length}
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => onUpdateMember({ team: tKey })}
-                        className="rounded bg-white/10 px-2 py-0.5 text-[10px] font-bold hover:bg-white/20"
-                      >
-                        Bu Takıma Geç
-                      </button>
-                    </div>
-                    <div className="flex flex-col gap-1.5">
-                      {mpRoom.players
-                        .filter((p) => p.team === tKey)
-                        .map((p) => (
-                          <div
-                            key={p.id}
-                            className="flex items-center justify-between rounded-lg bg-black/40 px-2.5 py-1.5 text-xs font-bold"
-                          >
-                            <span>
-                              {p.name} {p.id === mpRoom.hostId && <span className="text-amber-300">★</span>}
-                            </span>
-                            <span className={p.ready ? 'text-emerald-400' : 'text-slate-500'}>
-                              {p.ready ? 'HAZIR' : 'Bekliyor'}
-                            </span>
-                          </div>
-                        ))}
-                    </div>
-                  </div>
-                ))}
-              </div>
-
-              <MpChatBox messages={mpChat} onSend={onSendChat} />
-
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => onUpdateMember({ ready: !(myMember?.ready ?? false) })}
-                  className="flex-1 rounded-xl border border-emerald-400/40 bg-emerald-500/20 py-3 text-sm font-black text-emerald-200 hover:bg-emerald-500/30"
-                >
-                  {myMember?.ready ? 'HAZIRLIĞI İPTAL ET' : 'HAZIRIM ✓'}
-                </button>
-                {isHost && (
-                  <button
-                    type="button"
-                    onClick={onStartMpMatch}
-                    className="flex-1 rounded-xl bg-gradient-to-r from-amber-500 to-orange-600 py-3 text-sm font-black text-slate-950 shadow-lg hover:brightness-110"
-                  >
-                    MAÇI BAŞLAT ▶
+                    )}
                   </button>
-                )}
-              </div>
+                );
+              })}
             </div>
-          ) : (
-            /* Online Room Browser + Create */
-            <div className="flex flex-col gap-4">
-              {mpError && (
-                <div className="rounded-lg border border-rose-500/50 bg-rose-500/15 px-3 py-2 text-xs font-bold text-rose-200">
-                  {mpError}
-                </div>
-              )}
 
-              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-                {/* Create Room */}
-                <div className="flex flex-col gap-3 rounded-xl border border-white/10 bg-black/35 p-4">
-                  <div className="text-sm font-black text-amber-300">YENİ ONLINE ODA KUR</div>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {(['competitive', 'wingman', 'deathmatch'] as StrikeMode[]).map((m) => (
-                      <button
-                        key={m}
-                        type="button"
-                        onClick={() => setMode(m)}
-                        className={`rounded-lg border py-1.5 text-[11px] font-black ${
-                          mode === m ? 'border-amber-400 bg-amber-500/20 text-amber-200' : 'border-white/10 bg-white/5 text-slate-400'
-                        }`}
-                      >
-                        {m === 'competitive' ? '5v5' : m === 'wingman' ? '2v2' : 'DM'}
-                      </button>
-                    ))}
+            <div className="flex items-center gap-2 py-2">
+              <MpPingBadge pingMs={mpPingMs} connected={mpConnected} />
+            </div>
+          </div>
+
+          {/* PLAY CONTENT AREA */}
+          <div className="flex flex-1 flex-col justify-between p-6">
+            {playTab !== 'online' ? (
+              <>
+                <div className="flex flex-col gap-5">
+                  {/* Map Section Header */}
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <h2 className="text-xl font-black tracking-[0.14em] uppercase text-white">
+                        {playTab === 'competitive'
+                          ? '5v5 REKABETÇİ — AKTİF GÖREV HARİTASI'
+                          : playTab === 'wingman'
+                            ? '2v2 YOLDAŞ — A BÖLGESİ TAKTİK MAÇI'
+                            : 'ÖLÜM MAÇI — ANINDA DOĞMA & ÜCRETSİZ SİLAHLAR'}
+                      </h2>
+                      <p className="text-xs font-semibold tracking-wider text-slate-400 uppercase">
+                        POLY HAVEN PBR DUST II • GERÇEK CS2 SPRAY &amp; FOLLOW-RECOIL • AKILLI TAKTİK BOTLAR
+                      </p>
+                    </div>
                   </div>
-                  <label className="flex items-center gap-2 text-xs text-slate-300">
-                    <input
-                      type="checkbox"
-                      checked={fillBots}
-                      onChange={(e) => setFillBots(e.target.checked)}
-                    />
-                    Boş slotları akıllı CT/T botlarla doldur
-                  </label>
-                  <input
-                    type="text"
-                    value={roomPassword}
-                    onChange={(e) => setRoomPassword(e.target.value)}
-                    placeholder="Oda Şifresi (isteğe bağlı)"
-                    className="rounded-lg border border-white/15 bg-black/50 px-3 py-2 text-xs text-white outline-none focus:border-amber-400"
-                  />
-                  <button
-                    type="button"
-                    disabled={!mpConnected}
-                    onClick={() =>
-                      onCreateRoom({ mode, maxRounds, fillBots, botDifficulty, team, password: roomPassword })
-                    }
-                    className="rounded-xl bg-amber-500 py-2.5 text-xs font-black text-slate-950 hover:brightness-110 disabled:opacity-45"
-                  >
-                    ONLINE ODA OLUŞTUR
-                  </button>
-                </div>
 
-                {/* Join by Code */}
-                <div className="flex flex-col gap-3 rounded-xl border border-white/10 bg-black/35 p-4">
-                  <div className="text-sm font-black text-sky-300">KOD İLE ODAYA KATIL</div>
-                  <input
-                    type="text"
-                    value={joinCode}
-                    maxLength={6}
-                    onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
-                    placeholder="ODA KODU (Örn: A7K2)"
-                    className="rounded-lg border border-white/15 bg-black/50 px-3 py-2 font-mono text-sm font-bold uppercase text-white outline-none focus:border-sky-400"
-                  />
-                  <input
-                    type="text"
-                    value={joinPassword}
-                    onChange={(e) => setJoinPassword(e.target.value)}
-                    placeholder="Şifre (varsa)"
-                    className="rounded-lg border border-white/15 bg-black/50 px-3 py-2 text-xs text-white outline-none focus:border-sky-400"
-                  />
-                  <button
-                    type="button"
-                    disabled={!mpConnected || joinCode.trim().length < 2}
-                    onClick={() => onJoinRoom(joinCode, joinPassword)}
-                    className="rounded-xl bg-sky-500 py-2.5 text-xs font-black text-slate-950 hover:brightness-110 disabled:opacity-45"
-                  >
-                    ODAYA KATIL
-                  </button>
-                </div>
-              </div>
-
-              {/* Active Rooms List */}
-              <div className="rounded-xl border border-white/10 bg-black/35 p-4">
-                <div className="mb-2.5 flex items-center justify-between">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-black text-slate-300">
-                    <Users className="h-4 w-4 text-emerald-400" /> AKTİF SUN STRIKE 2 ODALARI ({mpRooms.length})
-                  </span>
-                  <button
-                    type="button"
-                    onClick={onRefreshRooms}
-                    className="inline-flex items-center gap-1 rounded bg-white/10 px-2.5 py-1 text-[11px] font-bold hover:bg-white/20"
-                  >
-                    <RefreshCw className="h-3 w-3" /> Yenile
-                  </button>
-                </div>
-                {mpRooms.length === 0 ? (
-                  <div className="py-5 text-center text-xs text-slate-500">
-                    Henüz açık oda yok — hemen yukarıdan yeni bir oda kurabilirsin!
-                  </div>
-                ) : (
-                  <div className="flex flex-col gap-2">
-                    {mpRooms.map((r) => (
+                  {/* Hero CS2 Active-Duty Map Selection Card (DUST II) */}
+                  <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
+                    <div className="group relative overflow-hidden border-2 border-[#4ade80] bg-[#101822] shadow-[0_12px_40px_rgba(0,0,0,0.65)] xl:col-span-5">
                       <div
-                        key={r.code}
-                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/10 bg-slate-900/75 px-3 py-2 text-xs"
-                      >
+                        className="h-52 w-full bg-cover bg-center transition-transform duration-500 group-hover:scale-105"
+                        style={{ backgroundImage: "url('/covers/sun-strike-2.jpg')" }}
+                      />
+                      <div className="absolute inset-0 bg-gradient-to-t from-[#090d13] via-[#090d13]/30 to-transparent" />
+                      {/* CS2 Selected Green Check Badge */}
+                      <div className="absolute top-3 right-3 flex items-center gap-1 bg-[#22c55e] px-2.5 py-0.5 text-xs font-black tracking-wider uppercase text-slate-950 shadow">
+                        <Check className="h-3.5 w-3.5 stroke-[3]" /> SEÇİLİ
+                      </div>
+                      <div className="absolute top-3 left-3 border border-white/25 bg-black/70 px-2 py-0.5 text-[10px] font-bold tracking-[0.18em] uppercase text-slate-200">
+                        AKTİF GÖREV GRUBU
+                      </div>
+                      <div className="absolute right-0 bottom-0 left-0 flex items-end justify-between p-4">
                         <div>
-                          <span className="font-mono font-black text-amber-300">{r.code}</span>{' '}
-                          <span className="font-bold text-white">{r.hostName}</span>{' '}
-                          <span className="text-slate-400">• {r.label}</span>
+                          <div className="text-3xl leading-none font-black tracking-[0.1em] uppercase text-white">
+                            DUST II
+                          </div>
+                          <div className="mt-1 text-xs font-semibold tracking-wider text-slate-300 uppercase">
+                            DE_DUST2 • İMHA GÖREVİ • 31K PBR MİMARİ
+                          </div>
                         </div>
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono text-slate-300">
-                            {r.playerCount}/{r.maxPlayers}
-                          </span>
+                        <div className="text-right font-mono text-xs text-slate-300">
+                          <div>A UZUN • CATWALK</div>
+                          <div>ORTA KAPI • B TÜNEL</div>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Right Match Parameters Panel (CS2 Frosted Modular Cards) */}
+                    <div className="cs2-glass flex flex-col justify-between gap-4 border border-white/12 p-5 xl:col-span-7">
+                      {/* Team Side Picker */}
+                      <div>
+                        <div className="mb-2 text-xs font-extrabold tracking-[0.16em] uppercase text-slate-400">
+                          BAŞLANGIÇ TARAFI SEÇ
+                        </div>
+                        <div className="grid grid-cols-2 gap-3">
                           <button
                             type="button"
-                            onClick={() => onJoinRoom(r.code, joinPassword)}
-                            className="rounded-lg bg-emerald-500 px-3 py-1 font-black text-slate-950 hover:brightness-110"
+                            onClick={() => setTeam('ct')}
+                            className={`flex items-center gap-3 border p-3.5 text-left transition ${
+                              team === 'ct'
+                                ? 'border-[#6ea8e6] bg-[#6ea8e6]/18 text-white'
+                                : 'border-white/12 bg-black/35 text-slate-400 hover:border-white/30 hover:text-slate-200'
+                            }`}
                           >
-                            KATIL
+                            <CtCrestIcon className="h-8 w-8 shrink-0 text-[#6ea8e6]" />
+                            <div>
+                              <div className="text-base font-black tracking-wider uppercase">
+                                ANTİ-TERÖRİST
+                              </div>
+                              <div className="text-xs font-semibold text-slate-400">
+                                SAS • M4A1-S / USP-S
+                              </div>
+                            </div>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setTeam('t')}
+                            className={`flex items-center gap-3 border p-3.5 text-left transition ${
+                              team === 't'
+                                ? 'border-[#e5a94c] bg-[#e5a94c]/18 text-white'
+                                : 'border-white/12 bg-black/35 text-slate-400 hover:border-white/30 hover:text-slate-200'
+                            }`}
+                          >
+                            <TCrestIcon className="h-8 w-8 shrink-0 text-[#e5a94c]" />
+                            <div>
+                              <div className="text-base font-black tracking-wider uppercase">
+                                TERÖRİST
+                              </div>
+                              <div className="text-xs font-semibold text-slate-400">
+                                PHOENIX • AK-47 / GLOCK-18
+                              </div>
+                            </div>
                           </button>
                         </div>
                       </div>
-                    ))}
+
+                      {/* Bot Difficulty + Match Length */}
+                      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                        <div>
+                          <div className="mb-2 text-xs font-extrabold tracking-[0.16em] uppercase text-slate-400">
+                            BOT ZORLUK SEVİYESİ
+                          </div>
+                          <div className="grid grid-cols-3 gap-1.5">
+                            {(
+                              [
+                                ['easy', 'KOLAY'],
+                                ['medium', 'ORTA'],
+                                ['hard', 'UZMAN'],
+                              ] as Array<[BotDifficulty, string]>
+                            ).map(([d, lbl]) => (
+                              <button
+                                key={d}
+                                type="button"
+                                onClick={() => setBotDifficulty(d)}
+                                className={`border py-2.5 text-xs font-extrabold tracking-wider uppercase transition ${
+                                  botDifficulty === d
+                                    ? 'border-[#4ade80] bg-[#4ade80]/18 text-[#86efac]'
+                                    : 'border-white/12 bg-black/35 text-slate-400 hover:bg-white/6'
+                                }`}
+                              >
+                                {lbl}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        {playTab !== 'deathmatch' ? (
+                          <div>
+                            <div className="mb-2 text-xs font-extrabold tracking-[0.16em] uppercase text-slate-400">
+                              MAÇ FORMATI
+                            </div>
+                            <div className="grid grid-cols-3 gap-1.5">
+                              {[
+                                [8, 'HIZLI (8R)'],
+                                [12, 'KISA (12R)'],
+                                [24, 'MR12 (24R)'],
+                              ].map(([r, lbl]) => (
+                                <button
+                                  key={String(r)}
+                                  type="button"
+                                  onClick={() => setMaxRounds(Number(r))}
+                                  className={`border py-2.5 text-xs font-extrabold tracking-wider uppercase transition ${
+                                    maxRounds === Number(r)
+                                      ? 'border-white bg-white/15 text-white'
+                                      : 'border-white/12 bg-black/35 text-slate-400 hover:bg-white/6'
+                                  }`}
+                                >
+                                  {lbl}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        ) : (
+                          <div>
+                            <div className="mb-2 text-xs font-extrabold tracking-[0.16em] uppercase text-slate-400">
+                              ÖLÜM MAÇI KURALLARI
+                            </div>
+                            <div className="border border-white/10 bg-black/35 px-3 py-2 text-xs font-semibold text-slate-300">
+                              30 Öldürme / 6 Dakika • Tüm silahlar ücretsiz ([B])
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
+                      {playTab !== 'deathmatch' && (
+                        <div className="flex items-center justify-between gap-4 border-t border-white/10 pt-3">
+                          <span className="text-xs font-extrabold tracking-[0.16em] uppercase text-slate-400">
+                            TOPLAM OYUNCU ({botCount} KİŞİ — {botCount / 2}v{botCount / 2})
+                          </span>
+                          <input
+                            type="range"
+                            min={2}
+                            max={playTab === 'wingman' ? 4 : 10}
+                            step={2}
+                            value={botCount}
+                            onChange={(e) => setBotCount(Number(e.target.value))}
+                            className="w-44 accent-[#4ade80]"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* BOTTOM ICONIC CS2 GREEN LAUNCH BAR ("BAŞLAT" / GO!) */}
+                <div className="mt-6 flex flex-wrap items-center justify-between gap-4 border-t border-white/12 pt-4">
+                  <div className="text-xs font-semibold tracking-wider text-slate-400 uppercase">
+                    HARİTA: <span className="text-white">DUST II</span> • MOD:{' '}
+                    <span className="text-white">
+                      {soloMode === 'competitive'
+                        ? 'REKABETÇİ'
+                        : soloMode === 'wingman'
+                          ? 'YOLDAŞ'
+                          : 'ÖLÜM MAÇI'}
+                    </span>{' '}
+                    • BOTLAR: <span className="text-[#86efac]">{botDifficulty.toUpperCase()}</span>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onStartSolo({
+                        mode: soloMode,
+                        maxRounds,
+                        botCount,
+                        botDifficulty,
+                        playerTeam: team,
+                      })
+                    }
+                    className="flex min-w-[240px] items-center justify-center gap-3 border border-[#86efac]/60 bg-gradient-to-b from-[#39b54a] to-[#268434] px-10 py-3.5 text-2xl font-black tracking-[0.18em] uppercase text-white shadow-[0_0_28px_rgba(57,181,74,0.42)] transition hover:brightness-110 active:scale-[0.99]"
+                  >
+                    <Play className="h-5 w-5 fill-current" />
+                    BAŞLAT
+                  </button>
+                </div>
+              </>
+            ) : mpRoom ? (
+              /* ============================================================
+                 CS2 ONLINE PARTY / ROOM LOBBY
+              ============================================================ */
+              <div className="cs2-glass flex flex-col gap-4 border border-white/15 p-5">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/12 pb-3">
+                  <div>
+                    <div className="text-xl font-black tracking-[0.12em] uppercase text-white">
+                      ÇEVRİMİÇİ LÖBİ — KOD:{' '}
+                      <span className="font-mono text-[#f5c774]">{mpRoom.code}</span>
+                    </div>
+                    <div className="text-xs font-semibold tracking-wider text-slate-400 uppercase">
+                      DE_DUST2 • {mpRoom.settings.mode} •{' '}
+                      {mpRoom.settings.fillBots ? 'BOŞ YERLER BOTLA DOLAR' : 'SADECE OYUNCULAR'}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onLeaveRoom}
+                    className="border border-rose-400/50 bg-rose-500/20 px-4 py-1.5 text-xs font-extrabold tracking-widest uppercase text-rose-200 hover:bg-rose-500/35"
+                  >
+                    ODADAN AYRIL
+                  </button>
+                </div>
+
+                <MpInviteCard gameId="sun-strike-2" code={mpRoom.code} host={mpLocalHost} />
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  {(['ct', 't'] as const).map((tKey) => (
+                    <div
+                      key={tKey}
+                      className="border p-3.5"
+                      style={{
+                        borderColor: tKey === 'ct' ? 'rgba(110,168,230,0.4)' : 'rgba(229,169,76,0.4)',
+                        backgroundColor: tKey === 'ct' ? 'rgba(110,168,230,0.08)' : 'rgba(229,169,76,0.08)',
+                      }}
+                    >
+                      <div className="mb-2.5 flex items-center justify-between">
+                        <span className="flex items-center gap-2 text-sm font-black tracking-wider uppercase">
+                          {tKey === 'ct' ? (
+                            <CtCrestIcon className="h-4 w-4 text-[#6ea8e6]" />
+                          ) : (
+                            <TCrestIcon className="h-4 w-4 text-[#e5a94c]" />
+                          )}
+                          {tKey === 'ct' ? 'CT — SAS' : 'T — PHOENIX'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => onUpdateMember({ team: tKey })}
+                          className="border border-white/20 bg-white/10 px-2.5 py-0.5 text-[11px] font-bold tracking-wider uppercase hover:bg-white/20"
+                        >
+                          KATIL
+                        </button>
+                      </div>
+                      <div className="flex flex-col gap-1.5">
+                        {mpRoom.players
+                          .filter((p) => p.team === tKey)
+                          .map((p) => (
+                            <div
+                              key={p.id}
+                              className="flex items-center justify-between bg-black/45 px-3 py-1.5 text-sm font-bold"
+                            >
+                              <span>
+                                {p.name}{' '}
+                                {p.id === mpRoom.hostId && <span className="text-[#f5c774]">★</span>}
+                              </span>
+                              <span
+                                className={
+                                  p.ready
+                                    ? 'text-xs font-extrabold tracking-wider text-[#86efac]'
+                                    : 'text-xs text-slate-500'
+                                }
+                              >
+                                {p.ready ? 'HAZIR' : 'BEKLİYOR'}
+                              </span>
+                            </div>
+                          ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <MpChatBox messages={mpChat} onSend={onSendChat} />
+
+                <div className="flex gap-3">
+                  <button
+                    type="button"
+                    onClick={() => onUpdateMember({ ready: !(myMember?.ready ?? false) })}
+                    className="flex-1 border border-[#4ade80]/50 bg-[#4ade80]/15 py-3 text-base font-extrabold tracking-[0.14em] uppercase text-[#86efac] transition hover:bg-[#4ade80]/25"
+                  >
+                    {myMember?.ready ? 'HAZIRLIĞI İPTAL ET' : 'HAZIRIM ✓'}
+                  </button>
+                  {isHost && (
+                    <button
+                      type="button"
+                      onClick={onStartMpMatch}
+                      className="flex-1 border border-[#86efac]/60 bg-gradient-to-b from-[#39b54a] to-[#268434] py-3 text-lg font-black tracking-[0.16em] uppercase text-white shadow-lg transition hover:brightness-110"
+                    >
+                      MAÇI BAŞLAT ▶
+                    </button>
+                  )}
+                </div>
+              </div>
+            ) : (
+              /* ============================================================
+                 CS2 SERVER BROWSER / CREATE & JOIN ONLINE ROOMS
+              ============================================================ */
+              <div className="flex flex-col gap-4">
+                {mpError && (
+                  <div className="border-l-4 border-rose-500 bg-rose-500/15 px-4 py-2 text-sm font-bold text-rose-200">
+                    {mpError}
                   </div>
                 )}
+
+                <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                  {/* Create Online Room */}
+                  <div className="cs2-glass flex flex-col gap-3 border border-white/12 p-5">
+                    <div className="border-b border-white/10 pb-2 text-base font-extrabold tracking-[0.14em] uppercase text-[#f5c774]">
+                      YENİ ÇEVRİMİÇİ ODA KUR
+                    </div>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {(['competitive', 'wingman', 'deathmatch'] as StrikeMode[]).map((m) => (
+                        <button
+                          key={m}
+                          type="button"
+                          onClick={() => setMpMode(m)}
+                          className={`border py-2 text-xs font-extrabold tracking-wider uppercase ${
+                            mpMode === m
+                              ? 'border-white bg-white/15 text-white'
+                              : 'border-white/12 bg-black/35 text-slate-400'
+                          }`}
+                        >
+                          {m === 'competitive' ? '5v5' : m === 'wingman' ? '2v2' : 'ÖLÜM MAÇI'}
+                        </button>
+                      ))}
+                    </div>
+                    <label className="flex items-center gap-2 text-xs font-semibold text-slate-300">
+                      <input
+                        type="checkbox"
+                        checked={fillBots}
+                        onChange={(e) => setFillBots(e.target.checked)}
+                      />
+                      Boş slotları akıllı CT/T botlarla doldur
+                    </label>
+                    <input
+                      type="text"
+                      value={roomPassword}
+                      onChange={(e) => setRoomPassword(e.target.value)}
+                      placeholder="Oda Şifresi (İsteğe bağlı)"
+                      className="border border-white/15 bg-black/50 px-3 py-2 text-sm text-white outline-none focus:border-white/50"
+                    />
+                    <button
+                      type="button"
+                      disabled={!mpConnected}
+                      onClick={() =>
+                        onCreateRoom({
+                          mode: mpMode,
+                          maxRounds,
+                          fillBots,
+                          botDifficulty,
+                          team,
+                          password: roomPassword,
+                        })
+                      }
+                      className="border border-[#86efac]/50 bg-gradient-to-b from-[#39b54a] to-[#268434] py-2.5 text-sm font-black tracking-[0.14em] uppercase text-white hover:brightness-110 disabled:opacity-45"
+                    >
+                      ODA OLUŞTUR
+                    </button>
+                  </div>
+
+                  {/* Join by Code */}
+                  <div className="cs2-glass flex flex-col gap-3 border border-white/12 p-5">
+                    <div className="border-b border-white/10 pb-2 text-base font-extrabold tracking-[0.14em] uppercase text-[#8ec5ff]">
+                      ODA KODU İLE KATIL
+                    </div>
+                    <input
+                      type="text"
+                      value={joinCode}
+                      maxLength={6}
+                      onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
+                      placeholder="ODA KODU (ÖRN: A7K2)"
+                      className="border border-white/15 bg-black/50 px-3 py-2 font-mono text-base font-bold uppercase text-white outline-none focus:border-[#6ea8e6]"
+                    />
+                    <input
+                      type="text"
+                      value={joinPassword}
+                      onChange={(e) => setJoinPassword(e.target.value)}
+                      placeholder="Şifre (Varsa)"
+                      className="border border-white/15 bg-black/50 px-3 py-2 text-sm text-white outline-none focus:border-[#6ea8e6]"
+                    />
+                    <button
+                      type="button"
+                      disabled={!mpConnected || joinCode.trim().length < 2}
+                      onClick={() => onJoinRoom(joinCode, joinPassword)}
+                      className="border border-[#6ea8e6]/60 bg-[#6ea8e6]/25 py-2.5 text-sm font-black tracking-[0.14em] uppercase text-[#8ec5ff] hover:bg-[#6ea8e6]/35 disabled:opacity-45"
+                    >
+                      ODAYA BAĞLAN
+                    </button>
+                  </div>
+                </div>
+
+                {/* Active Server Browser Table */}
+                <div className="cs2-glass border border-white/12 p-4">
+                  <div className="mb-3 flex items-center justify-between border-b border-white/10 pb-2">
+                    <span className="inline-flex items-center gap-2 text-sm font-extrabold tracking-[0.14em] uppercase text-slate-200">
+                      <Users className="h-4 w-4 text-[#4ade80]" /> AKTİF SUNUCULAR / ODALAR ({mpRooms.length})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={onRefreshRooms}
+                      className="inline-flex items-center gap-1.5 border border-white/15 bg-white/8 px-3 py-1 text-xs font-bold tracking-wider uppercase hover:bg-white/15"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" /> YENİLE
+                    </button>
+                  </div>
+                  {mpRooms.length === 0 ? (
+                    <div className="py-6 text-center text-sm text-slate-500">
+                      Şu an açık çevrimiçi oda bulunmuyor — yukarıdan yeni oda kurabilirsin.
+                    </div>
+                  ) : (
+                    <div className="flex flex-col gap-1.5">
+                      {mpRooms.map((r) => (
+                        <div
+                          key={r.code}
+                          className="flex flex-wrap items-center justify-between gap-2 border border-white/10 bg-black/45 px-4 py-2 text-sm"
+                        >
+                          <div className="flex items-center gap-3">
+                            <span className="font-mono font-black text-[#f5c774]">{r.code}</span>
+                            <span className="font-bold text-white">{r.hostName}</span>
+                            <span className="text-xs text-slate-400 uppercase">{r.label}</span>
+                          </div>
+                          <div className="flex items-center gap-3">
+                            <span className="font-mono text-xs text-slate-300">
+                              {r.playerCount}/{r.maxPlayers}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => onJoinRoom(r.code, joinPassword)}
+                              className="bg-[#39b54a] px-4 py-1 text-xs font-black tracking-wider uppercase text-white hover:brightness-110"
+                            >
+                              KATIL
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        </main>
+
+        {/* ================================================================
+            3. RIGHT-HAND AUTHENTIC CS2 PROFILE & PREMIER RATING SIDEBAR
+        ================================================================ */}
+        <aside className="cs2-glass hidden w-80 shrink-0 flex-col justify-between border-l border-white/12 p-5 lg:flex">
+          <div className="flex flex-col gap-4">
+            {/* Player Identity Card */}
+            <div className="border-b border-white/12 pb-4">
+              <div className="flex items-center gap-3">
+                <div
+                  className="flex h-14 w-14 shrink-0 items-center justify-center border-2 bg-black/50"
+                  style={{ borderColor: team === 'ct' ? '#6ea8e6' : '#e5a94c' }}
+                >
+                  <OperatorSilhouette
+                    team={team}
+                    className={`h-11 w-11 ${team === 'ct' ? 'text-[#8ec5ff]' : 'text-[#f5c774]'}`}
+                  />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <label className="block text-[10px] font-bold tracking-[0.18em] text-slate-400 uppercase">
+                    OPERATÖR PROFİLİ
+                  </label>
+                  <input
+                    type="text"
+                    value={playerName}
+                    maxLength={18}
+                    onChange={(e) => onChangePlayerName(e.target.value)}
+                    className="mt-0.5 w-full border-b border-white/20 bg-transparent pb-0.5 text-lg font-black tracking-wide text-white outline-none focus:border-[#4ade80]"
+                  />
+                </div>
+              </div>
+
+              {/* Authentic Slanted CS2 Premier Rating Ribbon */}
+              <div className="mt-4 flex items-center justify-between border border-white/10 bg-black/40 p-3">
+                <div>
+                  <div className="text-[10px] font-bold tracking-[0.18em] text-slate-400 uppercase">
+                    CS PREMIER DERECE
+                  </div>
+                  <div className="text-sm font-black tracking-wider uppercase" style={{ color: rank.color }}>
+                    {rank.name}
+                  </div>
+                </div>
+                <Cs2PremierRatingBadge elo={save.premierElo} />
               </div>
             </div>
-          )}
-        </div>
+
+            {/* Career Telemetry Strip */}
+            <div className="grid grid-cols-3 gap-2 text-center">
+              <div className="border border-white/10 bg-black/35 py-2">
+                <div className="text-[10px] font-bold tracking-wider text-slate-400 uppercase">K/D</div>
+                <div className="font-mono text-lg font-black text-white">{kdRatio}</div>
+              </div>
+              <div className="border border-white/10 bg-black/35 py-2">
+                <div className="text-[10px] font-bold tracking-wider text-slate-400 uppercase">KAFA %</div>
+                <div className="font-mono text-lg font-black text-rose-400">%{hsPct}</div>
+              </div>
+              <div className="border border-white/10 bg-black/35 py-2">
+                <div className="text-[10px] font-bold tracking-wider text-slate-400 uppercase">ZAFER</div>
+                <div className="font-mono text-lg font-black text-[#86efac]">{save.matchesWon}</div>
+              </div>
+            </div>
+
+            {/* Equipped Loadout Skin Preview (Click to open CS2 Inventory!) */}
+            <div>
+              <div className="mb-2 flex items-center justify-between">
+                <span className="text-[11px] font-extrabold tracking-[0.16em] text-slate-400 uppercase">
+                  KUŞANILAN YÜKLEME
+                </span>
+                <button
+                  type="button"
+                  onClick={onOpenArsenal}
+                  className="text-[11px] font-bold tracking-wider text-[#6ea8e6] uppercase hover:underline"
+                >
+                  DÜZENLE →
+                </button>
+              </div>
+              <div className="flex flex-col gap-1.5">
+                {(['ak47', 'm4a1s', 'knife'] as const).map((wid) => {
+                  const sid = save.equippedSkins[wid] ?? 'default';
+                  const sk = WEAPON_SKINS[sid] ?? WEAPON_SKINS.default;
+                  return (
+                    <button
+                      key={wid}
+                      type="button"
+                      onClick={onOpenArsenal}
+                      className="flex items-center justify-between border border-white/10 bg-black/45 px-3 py-2 text-left transition hover:border-white/30"
+                      style={{ borderLeft: `3px solid ${sk.rarityColor}` }}
+                    >
+                      <div className="flex items-center gap-2.5">
+                        <Cs2WeaponIcon id={wid} className="h-4 w-12 text-white/90" />
+                        <div>
+                          <div className="text-xs font-extrabold tracking-wider uppercase text-white">
+                            {wid === 'ak47' ? 'AK-47' : wid === 'm4a1s' ? 'M4A1-S' : 'KARAMBIT'}
+                          </div>
+                          <div className="text-[10px] font-semibold" style={{ color: sk.rarityColor }}>
+                            {sk.name}
+                          </div>
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          {/* Bottom Server Info */}
+          <div className="border-t border-white/12 pt-3 text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
+            <div className="flex items-center justify-between">
+              <span>SUNUCU BÖLGESİ</span>
+              <span className="text-[#86efac]">FRANKFURT • EU</span>
+            </div>
+          </div>
+        </aside>
       </div>
     </div>
   );

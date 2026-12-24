@@ -9,6 +9,7 @@ import { BuyMenuModal } from './components/BuyMenuModal';
 import { Strike3DViewport } from './components/Strike3DViewport';
 import { StrikeHud } from './components/StrikeHud';
 import { StrikeLobby } from './components/StrikeLobby';
+import { Cs2PremierRatingBadge, CtCrestIcon, TCrestIcon } from './components/Cs2Icons';
 import { StrikeMpClient } from './multiplayer';
 import { stepPlayerPhysics } from './physics';
 import { loadStrikeSave, saveStrikeSave, unlockWeaponSkin } from './save';
@@ -627,12 +628,25 @@ export const SunStrikeGame: React.FC<GameComponentProps> = ({ onExitToPortal }) 
           />
 
           {!assetsLoaded && (
-            <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-slate-950/90 text-white">
-              <div className="text-xl font-black tracking-widest text-amber-400">
-                DUST II & 3D MODELLER YÜKLENİYOR...
-              </div>
-              <div className="mt-2 text-xs text-slate-400">
-                CT SAS • T Phoenix • 10 Silah • Dust II PBR Mimari
+            <div className="cs2-font absolute inset-0 z-30 flex flex-col items-center justify-center bg-[#090d13] text-white">
+              <div
+                className="absolute inset-0 bg-cover bg-center opacity-30"
+                style={{ backgroundImage: "url('/covers/sun-strike-2.jpg')" }}
+              />
+              <div className="absolute inset-0 bg-gradient-to-t from-[#090d13] via-[#090d13]/70 to-[#090d13]/85" />
+              <div className="relative z-10 flex w-[480px] max-w-[90vw] flex-col items-center text-center">
+                <div className="border border-white/25 bg-black/60 px-3 py-0.5 text-xs font-bold tracking-[0.22em] uppercase text-slate-300">
+                  DE_DUST2 • İMHA GÖREVİ
+                </div>
+                <div className="mt-2 text-5xl font-black tracking-[0.14em] uppercase text-white">
+                  DUST II
+                </div>
+                <div className="mt-5 h-1.5 w-full overflow-hidden bg-white/15">
+                  <div className="h-full w-2/3 animate-pulse bg-[#4ade80]" />
+                </div>
+                <div className="mt-2.5 text-xs font-bold tracking-[0.18em] uppercase text-slate-300">
+                  POLY HAVEN PBR HARİTA &amp; SİLAHLAR YÜKLENİYOR...
+                </div>
               </div>
             </div>
           )}
@@ -667,10 +681,13 @@ export const SunStrikeGame: React.FC<GameComponentProps> = ({ onExitToPortal }) 
             />
           )}
 
-          {/* CS2 Buy Menu Modal */}
+          {/* CS2 5-Column Buy Menu Modal */}
           {showBuyMenu && uiState && localPlayer && (
             <BuyMenuModal
               player={localPlayer}
+              teammates={uiState.players.filter((p) => p.team === localPlayer.team && p.id !== localPlayer.id)}
+              buyTimeLeftSec={uiState.phase === 'freeze' ? Math.max(0, uiState.phaseEndsAt - uiState.simTime) : undefined}
+              lossStreak={localPlayer.team === 'ct' ? uiState.ctLossStreak : uiState.tLossStreak}
               canBuy={simRef.current ? simRef.current.canBuy(localPlayer) : uiState.phase === 'freeze' || uiState.mode === 'deathmatch'}
               isDeathmatch={uiState.mode === 'deathmatch'}
               onBuy={(kind, id) => {
@@ -684,58 +701,85 @@ export const SunStrikeGame: React.FC<GameComponentProps> = ({ onExitToPortal }) 
             />
           )}
 
-          {/* Match End Summary Overlay */}
+          {/* Authentic CS2 Match End & Premier Rating Summary Overlay */}
           {uiState && uiState.phase === 'match_end' && localPlayer && (
-            <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-              <div className="w-[540px] max-w-[94vw] rounded-2xl border border-amber-400/50 bg-slate-950/95 p-6 text-center text-white shadow-2xl">
-                <Award className="mx-auto mb-2 h-11 w-11 text-amber-400" />
-                <h2 className="text-2xl font-black tracking-wide">
-                  {uiState.matchWinner === localPlayer.team
-                    ? 'ZAFER! MAÇI KAZANDIN!'
-                    : uiState.matchWinner === 'draw'
-                      ? 'BERABERE!'
-                      : 'MAĞLUBİYET'}
-                </h2>
-                <div className="mt-1 font-mono text-lg font-black text-slate-300">
-                  CT {uiState.ctScore} — {uiState.tScore} T
+            <div className="cs2-font fixed inset-0 z-40 flex items-center justify-center bg-[#06090e]/82 p-4 backdrop-blur-md">
+              <div
+                className="cs2-glass-strong w-[620px] max-w-[95vw] border border-white/15 text-center text-white shadow-2xl"
+                style={{
+                  borderTop: `4px solid ${
+                    uiState.matchWinner === 'ct'
+                      ? '#6ea8e6'
+                      : uiState.matchWinner === 't'
+                        ? '#e5a94c'
+                        : '#ffffff'
+                  }`,
+                }}
+              >
+                <div className="bg-black/45 px-6 py-5">
+                  <div className="mx-auto mb-2 flex justify-center">
+                    {uiState.matchWinner === 'ct' ? (
+                      <CtCrestIcon className="h-12 w-12 text-[#6ea8e6]" />
+                    ) : uiState.matchWinner === 't' ? (
+                      <TCrestIcon className="h-12 w-12 text-[#e5a94c]" />
+                    ) : (
+                      <Award className="h-12 w-12 text-white" />
+                    )}
+                  </div>
+                  <h2 className="text-4xl font-black tracking-[0.14em] uppercase">
+                    {uiState.matchWinner === localPlayer.team
+                      ? 'ZAFER'
+                      : uiState.matchWinner === 'draw'
+                        ? 'BERABERE'
+                        : 'MAĞLUBİYET'}
+                  </h2>
+                  <div className="mt-1 flex items-center justify-center gap-4 text-3xl font-black tabular-nums">
+                    <span className="text-[#8ec5ff]">CT {uiState.ctScore}</span>
+                    <span className="text-slate-500">:</span>
+                    <span className="text-[#f5c774]">{uiState.tScore} T</span>
+                  </div>
                 </div>
-                <div className="mt-4 grid grid-cols-3 gap-2 rounded-xl bg-white/5 p-3 text-xs">
-                  <div>
-                    <div className="text-slate-400">K / D</div>
-                    <div className="font-mono text-base font-black">
-                      {localPlayer.kills} / {localPlayer.deaths}
+
+                <div className="p-6">
+                  <div className="grid grid-cols-3 gap-3 border border-white/10 bg-black/40 p-4">
+                    <div>
+                      <div className="text-[11px] font-bold tracking-widest text-slate-400 uppercase">K / D</div>
+                      <div className="font-mono text-2xl font-black">
+                        {localPlayer.kills} / {localPlayer.deaths}
+                      </div>
+                    </div>
+                    <div className="border-x border-white/10">
+                      <div className="text-[11px] font-bold tracking-widest text-slate-400 uppercase">TOPLAM HASAR</div>
+                      <div className="font-mono text-2xl font-black text-[#f5c774]">
+                        {localPlayer.damageDealt}
+                      </div>
+                    </div>
+                    <div className="flex flex-col items-center justify-center">
+                      <div className="mb-1 text-[10px] font-bold tracking-widest text-slate-400 uppercase">
+                        PREMIER DERECE
+                      </div>
+                      <Cs2PremierRatingBadge elo={save.premierElo} compact />
                     </div>
                   </div>
-                  <div>
-                    <div className="text-slate-400">HASAR</div>
-                    <div className="font-mono text-base font-black text-amber-300">
-                      {localPlayer.damageDealt}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-slate-400">GÜNCEL RÜTBE</div>
-                    <div className="text-xs font-black" style={{ color: getRankForElo(save.premierElo).color }}>
-                      {getRankForElo(save.premierElo).name}
-                    </div>
-                  </div>
-                </div>
-                <div className="mt-5 flex justify-center gap-3">
-                  {!isMpMatch && simRef.current && (
+
+                  <div className="mt-5 flex justify-center gap-3">
+                    {!isMpMatch && simRef.current && (
+                      <button
+                        type="button"
+                        onClick={() => startMatchWithConfig(simRef.current!.config)}
+                        className="inline-flex items-center gap-2 border border-[#86efac]/60 bg-gradient-to-b from-[#39b54a] to-[#268434] px-7 py-2.5 text-base font-black tracking-[0.14em] uppercase text-white hover:brightness-110"
+                      >
+                        <RotateCcw className="h-4 w-4" /> TEKRAR OYNA
+                      </button>
+                    )}
                     <button
                       type="button"
-                      onClick={() => startMatchWithConfig(simRef.current!.config)}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-5 py-2.5 text-sm font-black text-slate-950 hover:brightness-110"
+                      onClick={handleLeaveToLobby}
+                      className="border border-white/25 bg-white/10 px-7 py-2.5 text-base font-extrabold tracking-[0.14em] uppercase text-white hover:bg-white/20"
                     >
-                      <RotateCcw className="h-4 w-4" /> TEKRAR OYNA
+                      ANA MENÜYE DÖN
                     </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={handleLeaveToLobby}
-                    className="rounded-xl border border-white/20 bg-white/10 px-5 py-2.5 text-sm font-black text-white hover:bg-white/20"
-                  >
-                    LOBİYE DÖN
-                  </button>
+                  </div>
                 </div>
               </div>
             </div>
