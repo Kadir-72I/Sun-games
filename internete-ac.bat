@@ -1,11 +1,11 @@
 @echo off
 chcp 65001 >nul
-title SUN GAMES - Canli Internet Sunucusu (Cloudflare Tunnel)
+title SUN GAMES - sunstudio.com.tr Canli Sunucu
 cd /d "%~dp0"
 
 echo.
 echo ==============================================================
-echo   SUN GAMES — Kendi PC'nden Canli Internet Sunucusu Basliyor
+echo   SUN GAMES — sunstudio.com.tr Canli Sunucu Baslatiliyor
 echo ==============================================================
 echo.
 
@@ -39,18 +39,22 @@ set PORT=5173
 start "Sun Games Server (Port 5173)" /min cmd /c "set PORT=5173 && node dist-server\server.cjs"
 timeout /t 2 /nobreak >nul
 
-echo [2/2] Cloudflare HTTPS tuneli aciliyor...
-echo.
-echo  ==============================================================
-echo   Asagida cikacak  https://....trycloudflare.com  linkini
-echo   kopyalayip arkadaslarina atabilirsin! (TR ici ~15-35 ms!)
-echo.
-echo   NOT: Bu pencere acik kaldigi surece sunucun calisir.
-echo        Kapatmak icin Ctrl+C yapabilirsin.
-echo  ==============================================================
-echo.
-
-"%CF_BIN%" tunnel --url http://127.0.0.1:5173
+if exist "%USERPROFILE%\.cloudflared\config.yml" (
+  echo [2/2] Kalici Cloudflare Tuneli ^(sunstudio^) baslatiliyor...
+  echo.
+  echo  ==============================================================
+  echo   CANLI SITEN HAZIR:  https://sunstudio.com.tr
+  echo   Yedek Adres      :  https://www.sunstudio.com.tr
+  echo.
+  echo   NOT: Bu pencere acik kaldigi surece siten ve oyun sunucun
+  echo        7/24 calisir ^(TR ici ~15-35 ms^). Kapatmak: Ctrl+C
+  echo  ==============================================================
+  echo.
+  "%CF_BIN%" tunnel run sunstudio
+) else (
+  echo [2/2] Gecici Cloudflare HTTPS tuneli aciliyor...
+  "%CF_BIN%" tunnel --url http://127.0.0.1:5173
+)
 
 echo.
 echo Tunel kapandi.
