@@ -34,7 +34,7 @@ if errorlevel 1 (
 
 if exist "%USERPROFILE%\.cloudflared\config.yml" (
   echo [1/2] Kalici Cloudflare Tuneli ^(sunstudio - IPv4 QUIC^) arka planda baslatiliyor...
-  start "Cloudflare Tunnel (sunstudio.com.tr)" /min cmd /c "\"%CF_BIN%\" tunnel --edge-ip-version 4 --protocol quic run sunstudio"
+  start "Cloudflare Tunnel (sunstudio.com.tr)" /min "%CF_BIN%" tunnel --edge-ip-version 4 --protocol quic run sunstudio
   echo.
   echo  ==============================================================
   echo   ARKADASLARIN ICIN :  https://sunstudio.com.tr
@@ -46,7 +46,7 @@ if exist "%USERPROFILE%\.cloudflared\config.yml" (
   echo.
 ) else (
   echo [1/2] Gecici Cloudflare tuneli baslatiliyor...
-  start "Cloudflare Tunnel" /min cmd /c "\"%CF_BIN%\" tunnel --edge-ip-version 4 --protocol quic --url http://127.0.0.1:5173"
+  start "Cloudflare Tunnel" /min "%CF_BIN%" tunnel --edge-ip-version 4 --protocol quic --url http://127.0.0.1:5173
 )
 
 echo [2/2] Sun Games canli sunucu monitoru baslatiliyor...
