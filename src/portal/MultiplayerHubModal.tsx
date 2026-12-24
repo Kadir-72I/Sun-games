@@ -608,10 +608,10 @@ export function MultiplayerHubModal({
                     ☁ Render (7/24)
                   </a>
                   <a
-                    href="http://ev.sunstudio.com.tr"
+                    href="https://ev.sunstudio.com.tr"
                     className="rounded-md border border-sky-500/40 bg-sky-500/15 px-2.5 py-1 text-[11px] font-bold text-sky-300 hover:bg-sky-500/25"
                   >
-                    🖥 Ev PC (Direkt)
+                    🖥 Ev PC (HTTPS Direkt)
                   </a>
                   {serverPool.manualHost && (
                     <button

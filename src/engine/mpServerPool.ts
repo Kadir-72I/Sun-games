@@ -26,7 +26,7 @@ const MANUAL_HOST_KEY = 'sun_games_mp_manual_host_v1';
  */
 const DEFAULT_POOL_HOSTS: string[] = [
   'wss://sun-games.onrender.com',
-  'http://ev.sunstudio.com.tr',
+  'wss://ev.sunstudio.com.tr',
 ];
 
 function cleanHostUrl(raw: string): string {
