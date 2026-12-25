@@ -387,12 +387,23 @@ const server = http.createServer((req, res) => {
 
     // Health check endpoint for diagnostics, load-balanced multi-server probing & readiness check
     if (rawUrl === '/health') {
+      if (req.method === 'OPTIONS') {
+        res.writeHead(204, {
+          'Access-Control-Allow-Origin': '*',
+          'Access-Control-Allow-Methods': 'GET, OPTIONS',
+          'Access-Control-Allow-Headers': 'Content-Type',
+        });
+        res.end();
+        return;
+      }
       const allRooms = lanDiscovery.listAllRooms();
       const activePlayers = allRooms.reduce((sum, r) => sum + (Number(r.playerCount) || 0), 0);
       res.writeHead(200, {
         'Content-Type': 'application/json; charset=utf-8',
         'Cache-Control': 'no-store',
         'Access-Control-Allow-Origin': '*',
+        'Access-Control-Allow-Methods': 'GET, OPTIONS',
+        'Access-Control-Allow-Headers': 'Content-Type',
       });
       res.end(
         JSON.stringify({
