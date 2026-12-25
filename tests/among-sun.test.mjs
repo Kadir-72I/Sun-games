@@ -12,6 +12,9 @@ import {
   VENTS,
 } from '../src/games/among-sun/map.ts';
 import { computeVisibilityPolygon, hasLineOfSight } from '../src/games/among-sun/visibility.ts';
+import { AMONG_PETS, AMONG_SKINS } from '../src/games/among-sun/constants.ts';
+import { PetFollowerTracker } from '../src/games/among-sun/cosmeticsRenderer.ts';
+import { computeAmongCameraZoom, screenToWorldAmong } from '../src/games/among-sun/renderer.ts';
 import { AmongSunSimulation } from '../src/games/among-sun/simulation.ts';
 
 test('AMONG SUN map has 11 rooms, walkable spawns, valid vents, and waypoint navigation', () => {
@@ -842,4 +845,96 @@ test('Guest netEvents mask secret killer identity and detective bots resist Jest
   const dBrain = sim.getBrain(detectiveBot.id);
   assert.equal(dBrain?.jesterBaitIds.has(crew.id), true);
   assert.ok((dBrain?.suspicion[crew.id] ?? 0) < 0);
+});
+
+test('Responsive camera zoom scales fairly across screen sizes and converts screen->world accurately', () => {
+  const zSmall = computeAmongCameraZoom(800, 600);
+  const zLaptop = computeAmongCameraZoom(1366, 768);
+  const zFhd = computeAmongCameraZoom(1920, 1080);
+  const z4k = computeAmongCameraZoom(3840, 2160);
+
+  assert.equal(zSmall, 0.78);
+  assert.ok(zLaptop > 1.1 && zLaptop < 1.2, `Expected laptop zoom ~1.16, got ${zLaptop}`);
+  assert.equal(zFhd, 1.55);
+  assert.equal(z4k, 1.55);
+
+  // Center of viewport maps exactly to camera center under any zoom
+  const centerWorld = screenToWorldAmong(960, 540, 1920, 1080, 1330, 340, zFhd);
+  assert.equal(centerWorld.x, 1330);
+  assert.equal(centerWorld.y, 340);
+
+  // Offset pixel converts inversely by zoom factor
+  const offsetWorld = screenToWorldAmong(960 + 155, 540 - 310, 1920, 1080, 1330, 340, 1.55);
+  assert.ok(Math.abs(offsetWorld.x - 1430) < 0.01);
+  assert.ok(Math.abs(offsetWorld.y - 140) < 0.01);
+});
+
+test('8 Skins & 6 Pets serialize through Shapeshifter disguise, DeadBody, PetFollowerTracker, and Checkpoint', () => {
+  assert.equal(AMONG_SKINS.length, 8);
+  assert.equal(AMONG_PETS.length, 7); // none + 6 pets
+
+  const sim = new AmongSunSimulation({
+    humans: [
+      { id: 'h_shift', name: 'Kopyaci', colorId: 'red', hatId: 'ninja', skinId: 'suit', petId: 'robo_bot' },
+      { id: 'h_target', name: 'SiberDost', colorId: 'cyan', hatId: 'crown', skinId: 'cyber', petId: 'hover_drone' },
+    ],
+    settings: { maxPlayers: 6, impostorCount: 1, enableShapeshifter: true, enableJester: false },
+    forcedRoleForFirstHuman: 'shapeshifter',
+  });
+  advance(sim, 4);
+
+  const shifter = sim.getActor('h_shift');
+  const target = sim.getActor('h_target');
+  assert.ok(shifter && target);
+  assert.equal(shifter.skinId, 'suit');
+  assert.equal(shifter.petId, 'robo_bot');
+  assert.equal(target.skinId, 'cyber');
+  assert.equal(target.petId, 'hover_drone');
+
+  // Shapeshifter copies target's skinId and petId too!
+  shifter.shapeshiftCooldown = 0;
+  sim.applyAction(shifter.id, { type: 'shapeshift', targetId: target.id });
+  const viewWhileShifted = sim.buildViewForPlayer(target.id, false);
+  const shiftedViewActor = viewWhileShifted.actors.find((a) => a.id === shifter.id);
+  assert.equal(shiftedViewActor?.displaySkinId, 'cyber');
+  assert.equal(shiftedViewActor?.displayPetId, 'hover_drone');
+
+  // Checkpoint export + restore preserves skins, pets, and disguise cosmetics cleanly!
+  const cp = sim.exportCheckpoint();
+  const restored = AmongSunSimulation.fromCheckpoint(cp);
+  assert.equal(restored.getActor('h_shift')?.skinId, 'suit');
+  assert.equal(restored.getActor('h_shift')?.petId, 'robo_bot');
+  assert.equal(restored.getActor('h_shift')?.disguise?.skinId, 'cyber');
+  assert.equal(restored.getActor('h_shift')?.disguise?.petId, 'hover_drone');
+
+  // Murder target -> DeadBody keeps skinId & petId, and PetFollowerTracker seats pet sadly beside body!
+  const rShifter = restored.getActor('h_shift');
+  const rTarget = restored.getActor('h_target');
+  rShifter.killCooldown = 0;
+  rShifter.x = 1220;
+  rShifter.y = 200;
+  rTarget.x = 1245;
+  rTarget.y = 200;
+  restored.applyAction(rShifter.id, { type: 'kill', targetId: rTarget.id });
+
+  const body = restored.bodies.find((b) => b.victimId === rTarget.id);
+  assert.ok(body);
+  assert.equal(body.skinId, 'cyber');
+  assert.equal(body.petId, 'hover_drone');
+
+  const tracker = new PetFollowerTracker();
+  const postKillView = restored.buildViewForPlayer(rShifter.id, false);
+  const petVisuals = tracker.updateAndCollect(postKillView.actors, postKillView.bodies, 0.016);
+  const sadPet = petVisuals.find((p) => p.ownerId === rTarget.id);
+  assert.ok(sadPet, 'Dead player pet must sit beside corpse');
+  assert.equal(sadPet.sad, true);
+  assert.equal(sadPet.petId, 'hover_drone');
+
+  // Entering vent hides living player's pet so it never betrays vent users!
+  rShifter.x = VENTS[0].x;
+  rShifter.y = VENTS[0].y;
+  restored.applyAction(rShifter.id, { type: 'vent_toggle' });
+  const ventView = restored.buildViewForPlayer(rShifter.id, false);
+  const ventPets = tracker.updateAndCollect(ventView.actors, ventView.bodies, 0.016);
+  assert.equal(ventPets.some((p) => p.ownerId === rShifter.id), false);
 });

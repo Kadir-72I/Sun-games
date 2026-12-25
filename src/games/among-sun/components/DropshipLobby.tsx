@@ -14,7 +14,8 @@ import {
 import { MpChatBox, MpInviteCard, MpPingBadge } from '../../../components/MpRoomTools';
 import type { MpChatMessage } from '../../../engine/mpUtils';
 import { amongAudio } from '../audio';
-import { AMONG_COLORS, AMONG_HATS, BOT_NAMES } from '../constants';
+import { AMONG_COLORS, AMONG_HATS, AMONG_PETS, AMONG_SKINS, BOT_NAMES } from '../constants';
+import { drawPet } from '../cosmeticsRenderer';
 import { drawAstronaut } from '../renderer';
 import type {
   AmongMatchSettings,
@@ -34,7 +35,13 @@ interface DropshipLobbyProps {
   mpLocalHost: string;
   mpPingMs: number | null;
   mpChat: MpChatMessage[];
-  onUpdateProfile: (patch: { playerName?: string; colorId?: string; hatId?: string }) => void;
+  onUpdateProfile: (patch: {
+    playerName?: string;
+    colorId?: string;
+    hatId?: string;
+    skinId?: string;
+    petId?: string;
+  }) => void;
   onUpdateSettings: (patch: Partial<AmongMatchSettings>) => void;
   onLaunchMatch: () => void;
   onKickPlayer: (targetId: string) => void;
@@ -48,6 +55,12 @@ interface DropshipActor {
   name: string;
   colorId: string;
   hatId: string;
+  skinId: string;
+  petId: string;
+  petX: number;
+  petY: number;
+  petFacing: 1 | -1;
+  petPhase: number;
   isMe: boolean;
   isHuman: boolean;
   x: number;
@@ -122,6 +135,7 @@ export const DropshipLobby: React.FC<DropshipLobbyProps> = ({
   const [nearLaptop, setNearLaptop] = useState(false);
   const [showLaptop, setShowLaptop] = useState(false);
   const [laptopTab, setLaptopTab] = useState<'style' | 'rules' | 'room'>('style');
+  const [styleSubTab, setStyleSubTab] = useState<'color' | 'hat' | 'skin' | 'pet'>('color');
   const [showChatDrawer, setShowChatDrawer] = useState(false);
   const [countdown, setCountdown] = useState<number | null>(null);
 
@@ -132,7 +146,16 @@ export const DropshipLobby: React.FC<DropshipLobbyProps> = ({
   // Compute live dropship roster (humans + filler bots up to maxPlayers)
   const rosterSpec = useMemo(() => {
     const usedColors = new Set<string>();
-    const list: { id: string; name: string; colorId: string; hatId: string; isMe: boolean; isHuman: boolean }[] = [];
+    const list: {
+      id: string;
+      name: string;
+      colorId: string;
+      hatId: string;
+      skinId: string;
+      petId: string;
+      isMe: boolean;
+      isHuman: boolean;
+    }[] = [];
 
     if (mpRoom) {
       for (const p of mpRoom.players) {
@@ -142,6 +165,8 @@ export const DropshipLobby: React.FC<DropshipLobbyProps> = ({
           name: p.name,
           colorId: p.colorId,
           hatId: p.hatId,
+          skinId: p.skinId || 'none',
+          petId: p.petId || 'none',
           isMe: p.id === mpPlayerId,
           isHuman: true,
         });
@@ -153,6 +178,8 @@ export const DropshipLobby: React.FC<DropshipLobbyProps> = ({
         name: save.playerName.trim() || 'Astronot',
         colorId: save.colorId,
         hatId: save.hatId,
+        skinId: save.skinId || 'none',
+        petId: save.petId || 'none',
         isMe: true,
         isHuman: true,
       });
@@ -167,13 +194,24 @@ export const DropshipLobby: React.FC<DropshipLobbyProps> = ({
         name: BOT_NAMES[bIdx % BOT_NAMES.length],
         colorId: col.id,
         hatId: AMONG_HATS[(bIdx * 3 + 1) % AMONG_HATS.length].id,
+        skinId: bIdx % 2 === 0 ? AMONG_SKINS[(bIdx % (AMONG_SKINS.length - 1)) + 1].id : 'none',
+        petId: bIdx % 3 === 0 ? AMONG_PETS[(bIdx % (AMONG_PETS.length - 1)) + 1].id : 'none',
         isMe: false,
         isHuman: false,
       });
       bIdx++;
     }
     return list;
-  }, [mpRoom, mpPlayerId, save.playerName, save.colorId, save.hatId, activeSettings.maxPlayers]);
+  }, [
+    mpRoom,
+    mpPlayerId,
+    save.playerName,
+    save.colorId,
+    save.hatId,
+    save.skinId,
+    save.petId,
+    activeSettings.maxPlayers,
+  ]);
 
   // Sync roster smoothly into walkable dropship actors — new arrivals beam into bench seats with authentic Among Us spawn animation!
   useEffect(() => {
@@ -189,6 +227,8 @@ export const DropshipLobby: React.FC<DropshipLobbyProps> = ({
         existing.name = spec.name;
         existing.colorId = spec.colorId;
         existing.hatId = spec.hatId;
+        existing.skinId = spec.skinId;
+        existing.petId = spec.petId;
         return existing;
       }
       if (!isInitial && !spec.isMe) {
@@ -202,6 +242,10 @@ export const DropshipLobby: React.FC<DropshipLobbyProps> = ({
         ...spec,
         x: seat.x,
         y: seat.y,
+        petX: seat.x - 26,
+        petY: seat.y + 8,
+        petFacing: seat.x >= 460 ? -1 : 1,
+        petPhase: 0,
         vx: 0,
         vy: 0,
         facing: seat.x >= 460 ? -1 : 1,
@@ -292,12 +336,14 @@ export const DropshipLobby: React.FC<DropshipLobbyProps> = ({
       grad.addColorStop(1, '#050b14');
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, c.width, c.height);
+      const hasPet = Boolean(save.petId && save.petId !== 'none');
       ctx.save();
-      ctx.translate(c.width / 2, c.height * 0.62);
-      ctx.scale(2.35, 2.35);
+      ctx.translate(hasPet ? c.width * 0.42 : c.width / 2, c.height * 0.62);
+      ctx.scale(2.25, 2.25);
       drawAstronaut(ctx, 0, 0, {
         colorId: save.colorId,
         hatId: save.hatId,
+        skinId: save.skinId,
         name: save.playerName || 'Astronot',
         facing: 1,
         walkPhase: t * 6.5,
@@ -305,11 +351,22 @@ export const DropshipLobby: React.FC<DropshipLobbyProps> = ({
         alive: true,
         simTime: t,
       });
+      if (hasPet) {
+        drawPet(ctx, 21, 9, {
+          petId: save.petId,
+          ownerColorId: save.colorId,
+          facing: 1,
+          moving: true,
+          simTime: t,
+          walkPhase: t * 6.5,
+          scale: 0.9,
+        });
+      }
       ctx.restore();
     };
     rafId = window.requestAnimationFrame(draw);
     return () => window.cancelAnimationFrame(rafId);
-  }, [showLaptop, laptopTab, save.colorId, save.hatId, save.playerName]);
+  }, [showLaptop, laptopTab, save.colorId, save.hatId, save.skinId, save.petId, save.playerName]);
 
   // Main 60 FPS Walkable Dropship Cabin Simulation & Canvas Renderer
   useEffect(() => {
@@ -409,7 +466,28 @@ export const DropshipLobby: React.FC<DropshipLobbyProps> = ({
           }
           if (Math.abs(a.vx) > 0.1) a.facing = a.vx > 0 ? 1 : -1;
           a.walkPhase += dt * (a.isMe ? 13 : 9);
-          if (a.isMe) {
+          // Smoothly trail actor's pet inside Dropship cabin
+        if (a.petId && a.petId !== 'none') {
+          const ptx = a.x - a.facing * 28;
+          const pty = a.y + 8;
+          const pdx = ptx - a.petX;
+          const pdy = pty - a.petY;
+          const pd = Math.hypot(pdx, pdy);
+          if (pd > 160) {
+            a.petX = ptx;
+            a.petY = pty;
+          } else if (pd > 5) {
+            const pstep = Math.min(pd, Math.max(90, pd * 4.5) * dt);
+            a.petX += (pdx / pd) * pstep;
+            a.petY += (pdy / pd) * pstep;
+            if (Math.abs(pdx) > 1) a.petFacing = pdx > 0 ? 1 : -1;
+            a.petPhase += dt * 10;
+          } else {
+            a.petFacing = a.facing;
+          }
+        }
+
+        if (a.isMe) {
             stepAccumRef.current += dt;
             if (stepAccumRef.current >= 0.27) {
               stepAccumRef.current = 0;
@@ -418,6 +496,27 @@ export const DropshipLobby: React.FC<DropshipLobbyProps> = ({
           }
         } else if (a.isMe) {
           stepAccumRef.current = 0.2;
+        }
+
+        // Smoothly trail actor's pet inside Dropship cabin
+        if (a.petId && a.petId !== 'none') {
+          const ptx = a.x - a.facing * 28;
+          const pty = a.y + 8;
+          const pdx = ptx - a.petX;
+          const pdy = pty - a.petY;
+          const pd = Math.hypot(pdx, pdy);
+          if (pd > 160) {
+            a.petX = ptx;
+            a.petY = pty;
+          } else if (pd > 5) {
+            const pstep = Math.min(pd, Math.max(90, pd * 4.5) * dt);
+            a.petX += (pdx / pd) * pstep;
+            a.petY += (pdy / pd) * pstep;
+            if (Math.abs(pdx) > 1) a.petFacing = pdx > 0 ? 1 : -1;
+            a.petPhase += dt * 10;
+          } else {
+            a.petFacing = a.facing;
+          }
         }
 
         if (a.isMe) {
@@ -657,7 +756,7 @@ export const DropshipLobby: React.FC<DropshipLobbyProps> = ({
           ctx.restore();
         }
 
-        // Solidifying astronaut (glowing white silhouette -> fills in real suit color + hat -> hops off seat!)
+        // Solidifying astronaut (glowing white silhouette -> fills in real suit color + hat + skin + pet!)
         ctx.save();
         if (isBeaming) {
           ctx.globalAlpha = Math.min(1, spawnElapsed / 0.55);
@@ -665,6 +764,7 @@ export const DropshipLobby: React.FC<DropshipLobbyProps> = ({
         drawAstronaut(ctx, a.x, a.y + hopLift, {
           colorId: spawnElapsed < 0.42 ? 'white' : a.colorId,
           hatId: spawnElapsed < 0.52 ? 'none' : a.hatId,
+          skinId: spawnElapsed < 0.52 ? 'none' : a.skinId,
           name: a.isMe ? `${a.name} (Sen)` : a.name,
           facing: a.facing,
           walkPhase: a.walkPhase,
@@ -673,6 +773,16 @@ export const DropshipLobby: React.FC<DropshipLobbyProps> = ({
           nameColor: a.isMe ? '#34d399' : '#f8fafc',
           simTime,
         });
+        if (!isBeaming && a.petId && a.petId !== 'none') {
+          drawPet(ctx, a.petX, a.petY, {
+            petId: a.petId,
+            ownerColorId: a.colorId,
+            facing: a.petFacing,
+            moving: Math.hypot(a.x - a.facing * 28 - a.petX, a.y + 8 - a.petY) > 6,
+            simTime,
+            walkPhase: a.petPhase,
+          });
+        }
         ctx.restore();
       }
 
@@ -942,66 +1052,153 @@ export const DropshipLobby: React.FC<DropshipLobbyProps> = ({
                     </div>
                   </div>
 
-                  {/* 12 Colors + 12 Hats */}
-                  <div className="space-y-4 md:col-span-7">
-                    <div>
-                      <div className="mb-2 text-[11px] font-bold uppercase tracking-wider text-slate-300">
-                        Uzay Giysisi Rengi (12)
-                      </div>
-                      <div className="grid grid-cols-6 gap-2">
-                        {AMONG_COLORS.map((c) => {
-                          const taken = Boolean(
-                            mpRoom?.players.some((p) => p.id !== mpPlayerId && p.colorId === c.id),
-                          );
-                          const active = save.colorId === c.id;
-                          return (
-                            <button
-                              key={c.id}
-                              type="button"
-                              disabled={taken}
-                              title={taken ? `${c.name} (Dolu)` : c.name}
-                              onClick={() => {
-                                amongAudio.playClick();
-                                onUpdateProfile({ colorId: c.id });
-                              }}
-                              className={`h-10 rounded-xl border-2 transition cursor-pointer ${
-                                active
-                                  ? 'scale-105 border-white shadow-[0_0_16px_rgba(255,255,255,0.6)]'
-                                  : taken
-                                    ? 'opacity-25 border-transparent cursor-not-allowed'
-                                    : 'border-black/50 hover:border-white/75'
-                              }`}
-                              style={{ backgroundColor: c.body }}
-                            />
-                          );
-                        })}
-                      </div>
+                  {/* 4 Cosmetic Sub-Tabs: Color (12), Hat (12), Skin (8), Pet (7) */}
+                  <div className="space-y-3 md:col-span-7">
+                    <div className="grid grid-cols-4 gap-1.5 rounded-xl border border-slate-800 bg-slate-950 p-1 text-[11px] font-black">
+                      {(
+                        [
+                          { id: 'color', label: '🎨 Renk' },
+                          { id: 'hat', label: '🎩 Şapka' },
+                          { id: 'skin', label: '👕 Kostüm' },
+                          { id: 'pet', label: '🐾 Evcil' },
+                        ] as const
+                      ).map((tab) => (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          onClick={() => {
+                            amongAudio.playClick();
+                            setStyleSubTab(tab.id);
+                          }}
+                          className={`rounded-lg py-1.5 transition cursor-pointer ${
+                            styleSubTab === tab.id
+                              ? 'bg-sky-400 text-slate-950 shadow'
+                              : 'text-slate-300 hover:text-white'
+                          }`}
+                        >
+                          {tab.label}
+                        </button>
+                      ))}
                     </div>
 
-                    <div>
-                      <div className="mb-2 text-[11px] font-bold uppercase tracking-wider text-slate-300">
-                        Şapka &amp; Kozmetik (12)
+                    {styleSubTab === 'color' && (
+                      <div>
+                        <div className="mb-2 text-[11px] font-bold uppercase tracking-wider text-slate-300">
+                          Uzay Giysisi Rengi (12)
+                        </div>
+                        <div className="grid grid-cols-6 gap-2">
+                          {AMONG_COLORS.map((c) => {
+                            const taken = Boolean(
+                              mpRoom?.players.some((p) => p.id !== mpPlayerId && p.colorId === c.id),
+                            );
+                            const active = save.colorId === c.id;
+                            return (
+                              <button
+                                key={c.id}
+                                type="button"
+                                disabled={taken}
+                                title={taken ? `${c.name} (Dolu)` : c.name}
+                                onClick={() => {
+                                  amongAudio.playClick();
+                                  onUpdateProfile({ colorId: c.id });
+                                }}
+                                className={`h-11 rounded-xl border-2 transition cursor-pointer ${
+                                  active
+                                    ? 'scale-105 border-white shadow-[0_0_16px_rgba(255,255,255,0.6)]'
+                                    : taken
+                                      ? 'opacity-25 border-transparent cursor-not-allowed'
+                                      : 'border-black/50 hover:border-white/75'
+                                }`}
+                                style={{ backgroundColor: c.body }}
+                              />
+                            );
+                          })}
+                        </div>
                       </div>
-                      <div className="grid grid-cols-3 gap-1.5">
-                        {AMONG_HATS.map((h) => (
-                          <button
-                            key={h.id}
-                            type="button"
-                            onClick={() => {
-                              amongAudio.playClick();
-                              onUpdateProfile({ hatId: h.id });
-                            }}
-                            className={`rounded-lg px-2.5 py-2 text-[11px] font-bold transition cursor-pointer ${
-                              save.hatId === h.id
-                                ? 'bg-sky-400 text-slate-950 shadow-[0_0_14px_rgba(56,189,248,0.45)]'
-                                : 'border border-slate-800 bg-slate-950/75 text-slate-300 hover:border-sky-400/50 hover:text-white'
-                            }`}
-                          >
-                            {h.name}
-                          </button>
-                        ))}
+                    )}
+
+                    {styleSubTab === 'hat' && (
+                      <div>
+                        <div className="mb-2 text-[11px] font-bold uppercase tracking-wider text-slate-300">
+                          Şapka &amp; Aksesuar (12)
+                        </div>
+                        <div className="grid grid-cols-3 gap-1.5">
+                          {AMONG_HATS.map((h) => (
+                            <button
+                              key={h.id}
+                              type="button"
+                              onClick={() => {
+                                amongAudio.playClick();
+                                onUpdateProfile({ hatId: h.id });
+                              }}
+                              className={`rounded-lg px-2.5 py-2 text-[11px] font-bold transition cursor-pointer ${
+                                save.hatId === h.id
+                                  ? 'bg-sky-400 text-slate-950 shadow-[0_0_14px_rgba(56,189,248,0.45)]'
+                                  : 'border border-slate-800 bg-slate-950/75 text-slate-300 hover:border-sky-400/50 hover:text-white'
+                              }`}
+                            >
+                              {h.name}
+                            </button>
+                          ))}
+                        </div>
                       </div>
-                    </div>
+                    )}
+
+                    {styleSubTab === 'skin' && (
+                      <div>
+                        <div className="mb-2 text-[11px] font-bold uppercase tracking-wider text-slate-300">
+                          Tam Gövde Kostümü (8)
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
+                          {AMONG_SKINS.map((sk) => (
+                            <button
+                              key={sk.id}
+                              type="button"
+                              onClick={() => {
+                                amongAudio.playClick();
+                                onUpdateProfile({ skinId: sk.id });
+                              }}
+                              className={`rounded-xl px-3 py-2 text-left transition cursor-pointer ${
+                                (save.skinId || 'none') === sk.id
+                                  ? 'border-2 border-emerald-300 bg-emerald-500/20 text-white shadow-[0_0_14px_rgba(16,185,129,0.3)]'
+                                  : 'border border-slate-800 bg-slate-950/75 text-slate-300 hover:border-sky-400/50 hover:text-white'
+                              }`}
+                            >
+                              <div className="text-xs font-black">{sk.name}</div>
+                              <div className="text-[10px] opacity-75">{sk.desc}</div>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {styleSubTab === 'pet' && (
+                      <div>
+                        <div className="mb-2 text-[11px] font-bold uppercase tracking-wider text-slate-300">
+                          Takip Eden Evcil Hayvan (6 + Yok)
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
+                          {AMONG_PETS.map((pt) => (
+                            <button
+                              key={pt.id}
+                              type="button"
+                              onClick={() => {
+                                amongAudio.playClick();
+                                onUpdateProfile({ petId: pt.id });
+                              }}
+                              className={`rounded-xl px-3 py-2 text-left transition cursor-pointer ${
+                                (save.petId || 'none') === pt.id
+                                  ? 'border-2 border-amber-300 bg-amber-500/20 text-white shadow-[0_0_14px_rgba(250,204,21,0.3)]'
+                                  : 'border border-slate-800 bg-slate-950/75 text-slate-300 hover:border-sky-400/50 hover:text-white'
+                              }`}
+                            >
+                              <div className="text-xs font-black">{pt.name}</div>
+                              <div className="text-[10px] opacity-75">{pt.desc}</div>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </div>
               )}

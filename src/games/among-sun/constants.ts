@@ -1,4 +1,12 @@
-import type { AmongColorSpec, AmongHatSpec, AmongMatchSettings, AmongRole, BotPersonality } from './types';
+import type {
+  AmongColorSpec,
+  AmongHatSpec,
+  AmongMatchSettings,
+  AmongPetSpec,
+  AmongRole,
+  AmongSkinSpec,
+  BotPersonality,
+} from './types';
 
 export const AMONG_COLORS: AmongColorSpec[] = [
   { id: 'red', name: 'Kırmızı', body: '#dc2626', shade: '#991b1b', visor: '#bae6fd' },
@@ -32,6 +40,27 @@ export const AMONG_HATS: AmongHatSpec[] = [
   { id: 'astronaut_helmet', name: 'Uzay Kaskı' },
   { id: 'ninja', name: 'Ninja Bandı' },
   { id: 'mini_crew', name: 'Mini Yavru' },
+];
+
+export const AMONG_SKINS: AmongSkinSpec[] = [
+  { id: 'none', name: 'Klasik Tulum', desc: 'Standart uzay giysisi' },
+  { id: 'captain', name: 'Kaptan Üniforması', desc: 'Altın apoletli lacivert ceket' },
+  { id: 'doctor', name: 'Doktor Önlüğü', desc: 'Stetoskoplu steril önlük' },
+  { id: 'mechanic', name: 'Mühendis Tulumu', desc: 'Alet kemerli turuncu-kot tulum' },
+  { id: 'suit', name: 'Ajan Takımı', desc: 'Kırmızı kravatlı siyah takım' },
+  { id: 'astro', name: 'Ağır Uzay Zırhı', desc: 'NASA tarzı beyaz-turuncu zırh' },
+  { id: 'cyber', name: 'Siber Zırh', desc: 'Parlayan neon şeritli koyu zırh' },
+  { id: 'royal', name: 'Kraliyet Cübbesi', desc: 'Altın yakalı kırmızı pelerin' },
+];
+
+export const AMONG_PETS: AmongPetSpec[] = [
+  { id: 'none', name: 'Evcil Hayvan Yok', desc: 'Yalnız dolaş' },
+  { id: 'mini_crew', name: 'Mini Astronot', desc: 'Senin renginde minik arkadaş' },
+  { id: 'astro_dog', name: 'Uzay Köpeği', desc: 'Cam kasklı neşeli dost' },
+  { id: 'hover_drone', name: 'Güvenlik Dronu', desc: 'Süzülen camgöbeği gözlü bot' },
+  { id: 'space_cat', name: 'Uzay Kedisi', desc: 'Kasklı sevimli kedi' },
+  { id: 'slime', name: 'Uzaylı Jöle', desc: 'Zıplayan yarı şeffaf yaratık' },
+  { id: 'robo_bot', name: 'Tamir Robotu', desc: 'Tekerlekli minik sevimli bot' },
 ];
 
 export const BOT_PERSONALITIES: BotPersonality[] = [

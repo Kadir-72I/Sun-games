@@ -7,6 +7,8 @@ const DEFAULT_SAVE: AmongSaveData = {
   playerName: 'Astronot',
   colorId: 'green',
   hatId: 'captain',
+  skinId: 'none',
+  petId: 'none',
   playTimeSeconds: 0,
   matchesPlayed: 0,
   crewWins: 0,

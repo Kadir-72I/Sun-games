@@ -30,6 +30,7 @@ import {
   KillCutsceneOverlay,
   MeetingAlertOverlay,
   ShhhRoleRevealOverlay,
+  VictoryPodiumOverlay,
 } from './components/AmongCinematicOverlays';
 import { AmongSunMainMenu } from './components/AmongSunMainMenu';
 import { DropshipLobby } from './components/DropshipLobby';
@@ -44,11 +45,11 @@ import {
 } from './components/ShipUtilityModals';
 import { TaskModal } from './components/TaskModal';
 import {
-  AMONG_ACHIEVEMENTS,
   COLOR_BY_ID,
   DEFAULT_AMONG_SETTINGS,
   ROLE_INFO,
 } from './constants';
+import { PetFollowerTracker } from './cosmeticsRenderer';
 import {
   ADMIN_CONSOLE,
   CAFETERIA_TABLE,
@@ -64,7 +65,7 @@ import {
   VENTS,
 } from './map';
 import { AmongMpClient } from './multiplayer';
-import { drawAstronautPortrait, renderAmongWorld } from './renderer';
+import { renderAmongWorld } from './renderer';
 import { loadAmongSave, saveAmongData, unlockAmongAchievements } from './save';
 import { AmongSunSimulation } from './simulation';
 import type {
@@ -84,30 +85,6 @@ function getFloorSurface(x: number, y: number): FootstepSurface {
   const room = getRoomAt(x, y);
   return room && SOFT_FLOOR_ROOMS.has(room.id) ? 'soft' : 'metal';
 }
-
-/** Reusable Canvas Astronaut Portrait for Role Reveal Squad & Victory Cards */
-const SquadPortrait: React.FC<{
-  colorId: string;
-  hatId: string;
-  alive?: boolean;
-  size?: number;
-}> = React.memo(({ colorId, hatId, alive = true, size = 64 }) => {
-  const ref = useRef<HTMLCanvasElement>(null);
-  useEffect(() => {
-    const c = ref.current;
-    if (!c) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    c.width = size * dpr;
-    c.height = size * dpr;
-    const ctx = c.getContext('2d');
-    if (!ctx) return;
-    ctx.save();
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    drawAstronautPortrait(ctx, size, colorId, hatId, alive, 0);
-    ctx.restore();
-  }, [colorId, hatId, alive, size]);
-  return <canvas ref={ref} style={{ width: size, height: size }} className="block" />;
-});
 
 /** Tactical Action Button with Radial SVG Cooldown Sweep Ring */
 const TacticalActionButton: React.FC<{
@@ -213,6 +190,7 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
   const smoothCamRef = useRef<{ x: number; y: number } | null>(null);
   const shakeMagRef = useRef<number>(0);
   const prevDoneCountRef = useRef<number>(0);
+  const petTrackerRef = useRef(new PetFollowerTracker());
 
   // Multiplayer state
   const [mpConnected, setMpConnected] = useState(false);
@@ -407,17 +385,28 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
             name: save.playerName.trim() || 'Astronot',
             colorId: save.colorId,
             hatId: save.hatId,
+            skinId: save.skinId || 'none',
+            petId: save.petId || 'none',
           },
         ],
         settings,
         hooks: buildSimulationHooks('local_player'),
       });
+      petTrackerRef.current.reset();
       simRef.current = sim;
       setView(sim.buildViewForPlayer('local_player', false));
       setScreen('game');
       amongAudio.playShhh();
     },
-    [buildSimulationHooks, closeAllPanels, save.colorId, save.hatId, save.playerName],
+    [
+      buildSimulationHooks,
+      closeAllPanels,
+      save.colorId,
+      save.hatId,
+      save.skinId,
+      save.petId,
+      save.playerName,
+    ],
   );
 
   // Connect /ws/among multiplayer client once
@@ -554,16 +543,20 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
               name: p.name,
               colorId: p.colorId,
               hatId: p.hatId,
+              skinId: p.skinId || 'none',
+              petId: p.petId || 'none',
               isBot: false,
             })),
             settings: room.settings,
             hooks: buildSimulationHooks(myPid),
           });
+          petTrackerRef.current.reset();
           simRef.current = sim;
           setView(sim.buildViewForPlayer(myPid, false));
           setScreen('game');
           amongAudio.playShhh();
         } else {
+          petTrackerRef.current.reset();
           simRef.current = null;
           setScreen('game');
           amongAudio.playShhh();
@@ -588,6 +581,8 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
         name: s.playerName || 'Astronot',
         colorId: s.colorId,
         hatId: s.hatId,
+        skinId: s.skinId || 'none',
+        petId: s.petId || 'none',
       };
       if (invite.host) {
         client.joinRoomAtHost(
@@ -1085,8 +1080,9 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
         prevDoneCountRef.current = myDoneNow;
       }
 
+      // Pause redundant full-screen world drawing while the 4-cam CCTV modal covers the viewport!
       const canvas = canvasRef.current;
-      if (canvas && curView) {
+      if (canvas && curView && !showCameras) {
         const rect = canvas.getBoundingClientRect();
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
         const cw = Math.max(1, Math.floor(rect.width * dpr));
@@ -1116,6 +1112,11 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
               smoothCamRef.current.y += (targetY - smoothCamRef.current.y) * lerp;
             }
           }
+          const trackedPets = petTrackerRef.current.updateAndCollect(
+            viewToDraw.actors,
+            viewToDraw.bodies,
+            dt,
+          );
           shakeMagRef.current = Math.max(0, shakeMagRef.current - dt * 26);
           const shake =
             shakeMagRef.current > 0.2
@@ -1127,6 +1128,7 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
           renderAmongWorld(ctx, rect.width, rect.height, viewToDraw, undefined, {
             smoothCam: smoothCamRef.current ?? undefined,
             shake,
+            pets: trackedPets,
           });
           ctx.restore();
         }
@@ -1439,7 +1441,13 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
   };
 
   const handleProfilePatch = useCallback(
-    (patch: { playerName?: string; colorId?: string; hatId?: string }) => {
+    (patch: {
+      playerName?: string;
+      colorId?: string;
+      hatId?: string;
+      skinId?: string;
+      petId?: string;
+    }) => {
       setSave((prev) => {
         const next = { ...prev, ...patch };
         saveAmongData(next);
@@ -1450,6 +1458,8 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
           name: patch.playerName,
           colorId: patch.colorId,
           hatId: patch.hatId,
+          skinId: patch.skinId,
+          petId: patch.petId,
         });
       }
     },
@@ -1475,7 +1485,13 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
         onCreateRoom={(settings, password) => {
           setSoloSettings(settings);
           mpClientRef.current?.createRoom(
-            { name: save.playerName || 'Astronot', colorId: save.colorId, hatId: save.hatId },
+            {
+              name: save.playerName || 'Astronot',
+              colorId: save.colorId,
+              hatId: save.hatId,
+              skinId: save.skinId || 'none',
+              petId: save.petId || 'none',
+            },
             settings,
             password,
           );
@@ -1485,6 +1501,8 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
             name: save.playerName || 'Astronot',
             colorId: save.colorId,
             hatId: save.hatId,
+            skinId: save.skinId || 'none',
+            petId: save.petId || 'none',
           };
           if (host) {
             mpClientRef.current?.joinRoomAtHost(
@@ -2065,13 +2083,15 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
         </div>
       )}
 
-      {/* === DRAMATIC 2-STAGE ROLE REVEAL (ŞŞŞT! -> SQUAD LINEUP) === */}
+      {/* === DRAMATIC 2-STAGE FULL-SCREEN ROLE REVEAL (ŞŞŞT! -> SQUAD LINEUP WITH SKINS & PETS) === */}
       {view.phase === 'role_reveal' && (
         <ShhhRoleRevealOverlay
           isShhhStage={isShhhStage}
           myTeam={view.myTeam}
+          myRole={view.myRole}
           myColorId={me?.colorId ?? save.colorId}
           myHatId={me?.hatId ?? save.hatId}
+          mySkinId={me?.skinId ?? save.skinId}
           roleName={roleMeta.name}
           roleDesc={roleMeta.desc}
           roleColor={roleMeta.color}
@@ -2080,12 +2100,16 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
             ? view.actors.filter(
                 (a) => a.knownRole === 'impostor' || a.knownRole === 'shapeshifter',
               )
-            : view.actors.slice(0, 8)
+            : view.myTeam === 'neutral'
+              ? view.actors.filter((a) => a.id === view.myId)
+              : view.actors.slice(0, 8)
           ).map((m) => ({
             id: m.id,
             name: m.name,
             colorId: m.colorId,
             hatId: m.hatId,
+            skinId: m.skinId,
+            petId: m.petId,
             isMe: m.id === view.myId,
           }))}
           onSkip={() => simRef.current?.skipRoleReveal()}
@@ -2179,132 +2203,23 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
       {/* === SPACE EJECTION CINEMATIC === */}
       {view.phase === 'ejecting' && <EjectionOverlay view={view} />}
 
-      {/* === GAME OVER VICTORY / DEFEAT OVERLAY === */}
-      {view.phase === 'game_over' && view.gameOver && (() => {
-        const isNeutralWin = view.gameOver.winner === 'neutral';
-        const connectedPlayersCount = Math.max(
-          1,
-          mpRoom?.players.filter((p) => p.connected).length ?? 1,
-        );
-        const hasVotedRematch = Boolean(mpRoom?.rematchVotes.includes(mpPlayerId));
-        const jesterWinner = isNeutralWin
-          ? view.actors.find((a) => a.id === view.gameOver?.jesterWinnerId)
-          : null;
-        return (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#02050b]/90 p-4 backdrop-blur-md">
-          <div
-            className={`w-full max-w-xl rounded-2xl border-2 bg-[#07111c] p-6 text-center shadow-2xl ${
-              isNeutralWin
-                ? 'border-fuchsia-400 shadow-[0_0_55px_rgba(217,70,239,0.34)]'
-                : view.gameOver.winner === 'crew'
-                  ? 'border-sky-400 shadow-[0_0_55px_rgba(56,189,248,0.28)]'
-                  : 'border-rose-500 shadow-[0_0_55px_rgba(244,63,94,0.3)]'
-            }`}
-          >
-            <div className="font-mono text-xs font-bold uppercase tracking-[0.3em] text-slate-400">
-              MAÇ SONA ERDİ
-            </div>
-            <h2
-              className={`mt-2 font-display text-4xl sm:text-5xl font-black ${
-                isNeutralWin
-                  ? 'text-fuchsia-400'
-                  : view.gameOver.winner === 'crew'
-                    ? 'text-sky-400'
-                    : 'text-rose-500'
-              }`}
-            >
-              {isNeutralWin
-                ? '🤡 SOYTARI KAZANDI!'
-                : view.gameOver.winner === 'crew'
-                  ? 'MÜRETTEBAT KAZANDI!'
-                  : 'SAHTEKÂRLAR KAZANDI!'}
-            </h2>
-            <p className="mt-2 text-sm text-slate-200">{view.gameOver.reason}</p>
-
-            {jesterWinner && (
-              <div className="mt-4 flex items-center justify-center gap-3 rounded-xl border border-fuchsia-400/45 bg-fuchsia-950/40 p-3">
-                <SquadPortrait colorId={jesterWinner.colorId} hatId={jesterWinner.hatId} size={46} />
-                <div className="text-left">
-                  <div className="text-sm font-black text-fuchsia-200">{jesterWinner.name}</div>
-                  <div className="text-[11px] text-fuchsia-300/90">🤡 Soytarı — Tek Başına Zafer!</div>
-                </div>
-              </div>
-            )}
-
-            {/* Impostor Lineup with Real Portraits */}
-            <div className="mt-5 rounded-xl border border-rose-500/30 bg-[#0d060a]/80 p-3.5">
-              <div className="mb-2 text-[10px] font-black uppercase tracking-wider text-rose-300">
-                🔪 SAHTEKÂRLAR KİMLERDİ?
-              </div>
-              <div className="flex flex-wrap justify-center gap-3">
-                {view.actors
-                  .filter((a) => view.gameOver!.impostorIds.includes(a.id))
-                  .map((imp) => (
-                    <div
-                      key={imp.id}
-                      className="flex items-center gap-2 rounded-xl border border-rose-500/45 bg-rose-950/50 px-3 py-1.5"
-                    >
-                      <SquadPortrait colorId={imp.colorId} hatId={imp.hatId} size={40} />
-                      <div className="text-left">
-                        <div className="text-xs font-black text-rose-200">{imp.name}</div>
-                        <div className="text-[10px] text-rose-300/80">
-                          {ROLE_INFO[imp.knownRole ?? 'impostor'].name}
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-              </div>
-            </div>
-
-            {newlyUnlocked.length > 0 && (
-              <div className="mt-3 rounded-xl border border-emerald-500/40 bg-emerald-950/35 p-3 text-left text-xs">
-                <div className="mb-1 font-bold text-emerald-300">🏆 YENİ BAŞARIMLAR</div>
-                {newlyUnlocked.map((id) => {
-                  const ach = AMONG_ACHIEVEMENTS.find((a) => a.id === id);
-                  return ach ? (
-                    <div key={id} className="text-emerald-100">
-                      ★ <strong>{ach.name}</strong> — {ach.description}
-                    </div>
-                  ) : null;
-                })}
-              </div>
-            )}
-
-            <div className="mt-5 flex flex-wrap justify-center gap-2.5">
-              {!isMpMatch ? (
-                <button
-                  type="button"
-                  onClick={() => startSoloMatch(lastSoloSettingsRef.current ?? view.settings)}
-                  className="rounded-xl bg-emerald-500 px-5 py-2.5 text-xs font-black text-[#03120a] hover:bg-emerald-400 cursor-pointer"
-                >
-                  🔄 YENİDEN OYNA
-                </button>
-              ) : (
-                !view.isSpectator && (
-                  <button
-                    type="button"
-                    disabled={hasVotedRematch}
-                    onClick={() => mpClientRef.current?.voteRematch()}
-                    className="rounded-xl bg-emerald-500 px-5 py-2.5 text-xs font-black text-[#03120a] hover:bg-emerald-400 disabled:opacity-60 disabled:cursor-default cursor-pointer"
-                  >
-                    {hasVotedRematch
-                      ? `✓ RÖVANŞ OYLANDI (${mpRoom?.rematchVotes.length ?? 0}/${connectedPlayersCount})`
-                      : `🔄 RÖVANŞ OYLA (${mpRoom?.rematchVotes.length ?? 0}/${connectedPlayersCount})`}
-                  </button>
-                )
-              )}
-              <button
-                type="button"
-                onClick={handleExitMatch}
-                className="rounded-xl border border-sky-400/40 bg-slate-800 px-5 py-2.5 text-xs font-bold text-white hover:bg-slate-700 cursor-pointer"
-              >
-                🚀 DROPSHİP LOBİSİNE DÖN
-              </button>
-            </div>
-          </div>
-        </div>
-        );
-      })()}
+      {/* === FULL-SCREEN GAME OVER VICTORY / DEFEAT PODIUM === */}
+      {view.phase === 'game_over' && view.gameOver && (
+        <VictoryPodiumOverlay
+          view={view}
+          newlyUnlocked={newlyUnlocked}
+          isMpMatch={isMpMatch}
+          rematchVotesCount={mpRoom?.rematchVotes.length ?? 0}
+          connectedPlayersCount={Math.max(
+            1,
+            mpRoom?.players.filter((p) => p.connected).length ?? 1,
+          )}
+          hasVotedRematch={Boolean(mpRoom?.rematchVotes.includes(mpPlayerId))}
+          onPlayAgainSolo={() => startSoloMatch(lastSoloSettingsRef.current ?? view.settings)}
+          onVoteRematch={() => mpClientRef.current?.voteRematch()}
+          onReturnLobby={handleExitMatch}
+        />
+      )}
     </div>
   );
 };

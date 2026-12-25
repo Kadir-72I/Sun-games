@@ -44,6 +44,8 @@ interface AmongPlayer {
   name: string;
   colorId: string;
   hatId: string;
+  skinId: string;
+  petId: string;
   ready: boolean;
   connected: boolean;
   disconnectedAt?: number;
@@ -147,6 +149,8 @@ function serializeRoom(room: AmongRoom) {
       name: p.name,
       colorId: p.colorId,
       hatId: p.hatId,
+      skinId: p.skinId || 'none',
+      petId: p.petId || 'none',
       ready: p.ready,
       connected: p.connected,
     })),
@@ -529,6 +533,8 @@ export function attachAmongSunRoomServer(
             ? msg.colorId
             : 'red';
         const hatId = typeof msg.hatId === 'string' ? msg.hatId.slice(0, 24) : 'none';
+        const skinId = typeof msg.skinId === 'string' ? msg.skinId.slice(0, 24) : 'none';
+        const petId = typeof msg.petId === 'string' ? msg.petId.slice(0, 24) : 'none';
         const settings = sanitizeSettings(
           defaultSettings(),
           (msg.settings as Record<string, unknown>) || {},
@@ -546,6 +552,8 @@ export function attachAmongSunRoomServer(
               name,
               colorId,
               hatId,
+              skinId,
+              petId,
               ready: true,
               connected: true,
               reconnectToken: token,
@@ -701,12 +709,16 @@ export function attachAmongSunRoomServer(
           typeof msg.colorId === 'string' ? msg.colorId : undefined,
         );
         const hatId = typeof msg.hatId === 'string' ? msg.hatId.slice(0, 24) : 'none';
+        const skinId = typeof msg.skinId === 'string' ? msg.skinId.slice(0, 24) : 'none';
+        const petId = typeof msg.petId === 'string' ? msg.petId.slice(0, 24) : 'none';
         const joinToken = createReconnectToken();
         room.players.push({
           id: meta.id,
           name,
           colorId,
           hatId,
+          skinId,
+          petId,
           ready: false,
           connected: true,
           reconnectToken: joinToken,
@@ -781,6 +793,12 @@ export function attachAmongSunRoomServer(
         }
         if (typeof msg.hatId === 'string') {
           me.hatId = msg.hatId.slice(0, 24);
+        }
+        if (typeof msg.skinId === 'string') {
+          me.skinId = msg.skinId.slice(0, 24);
+        }
+        if (typeof msg.petId === 'string') {
+          me.petId = msg.petId.slice(0, 24);
         }
         if (typeof msg.ready === 'boolean') {
           me.ready = msg.ready;

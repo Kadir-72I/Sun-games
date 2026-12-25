@@ -64,6 +64,18 @@ export interface AmongHatSpec {
   name: string;
 }
 
+export interface AmongSkinSpec {
+  id: string;
+  name: string;
+  desc: string;
+}
+
+export interface AmongPetSpec {
+  id: string;
+  name: string;
+  desc: string;
+}
+
 export interface AmongMatchSettings {
   maxPlayers: number;
   impostorCount: 1 | 2;
@@ -101,6 +113,8 @@ export interface PlayerDisguise {
   name: string;
   colorId: string;
   hatId: string;
+  skinId: string;
+  petId: string;
   expiresAt: number;
 }
 
@@ -109,6 +123,8 @@ export interface AmongActor {
   name: string;
   colorId: string;
   hatId: string;
+  skinId: string;
+  petId: string;
   isBot: boolean;
   role: AmongRole;
   team: AmongTeam;
@@ -147,6 +163,8 @@ export interface DeadBody {
   victimName: string;
   colorId: string;
   hatId: string;
+  skinId?: string;
+  petId?: string;
   roomId: RoomId;
   x: number;
   y: number;
@@ -250,8 +268,11 @@ export interface MeetingState {
   callerId: string;
   callerName: string;
   callerColorId: string;
+  callerHatId?: string;
+  callerSkinId?: string;
   victimName?: string;
   victimColorId?: string;
+  victimSkinId?: string;
   bodyRoomName?: string;
   startedAt: number;
   discussionEndsAt: number;
@@ -270,6 +291,8 @@ export interface EjectionState {
   ejectedName: string | null;
   ejectedColorId: string | null;
   ejectedHatId: string | null;
+  ejectedSkinId?: string | null;
+  ejectedPetId?: string | null;
   wasImpostor: boolean;
   wasJester?: boolean;
   confirmEjects: boolean;
@@ -284,10 +307,12 @@ export interface KillBannerEvent {
   killerName: string;
   killerColorId: string;
   killerHatId: string;
+  killerSkinId?: string;
   victimId: string;
   victimName: string;
   victimColorId: string;
   victimHatId: string;
+  victimSkinId?: string;
   animation: KillAnimationKind;
   at: number;
 }
@@ -304,6 +329,8 @@ export interface PublicActorView {
   name: string;
   colorId: string;
   hatId: string;
+  skinId: string;
+  petId: string;
   isBot: boolean;
   alive: boolean;
   x: number;
@@ -327,6 +354,8 @@ export interface PublicActorView {
   displayName: string;
   displayColorId: string;
   displayHatId: string;
+  displaySkinId: string;
+  displayPetId: string;
   isDisguised?: boolean;
   diedAt?: number;
 }
@@ -431,6 +460,8 @@ export interface AmongRoomMember {
   name: string;
   colorId: string;
   hatId: string;
+  skinId?: string;
+  petId?: string;
   ready: boolean;
   connected: boolean;
 }
@@ -464,6 +495,8 @@ export interface AmongSaveData {
   playerName: string;
   colorId: string;
   hatId: string;
+  skinId: string;
+  petId: string;
   playTimeSeconds: number;
   matchesPlayed: number;
   crewWins: number;

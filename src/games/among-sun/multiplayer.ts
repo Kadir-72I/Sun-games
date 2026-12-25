@@ -57,10 +57,18 @@ export class AmongMpClient {
     name: string;
     colorId: string;
     hatId: string;
+    skinId?: string;
+    petId?: string;
     password?: string;
     spectator?: boolean;
   } | null = null;
-  private lastProfile = { name: 'Astronot', colorId: 'green', hatId: 'none' };
+  private lastProfile = {
+    name: 'Astronot',
+    colorId: 'green',
+    hatId: 'none',
+    skinId: 'none',
+    petId: 'none',
+  };
   public playerId = '';
   private hostId = '';
   private expectedPeers = 0;
@@ -119,7 +127,7 @@ export class AmongMpClient {
   joinRoomAtHost(
     host: string,
     code: string,
-    profile: { name: string; colorId: string; hatId: string },
+    profile: { name: string; colorId: string; hatId: string; skinId?: string; petId?: string },
     password = '',
     spectator = false,
   ): void {
@@ -130,7 +138,13 @@ export class AmongMpClient {
       (!norm && !this.customHost) ||
       (norm === localHost && !this.customHost);
     const upperCode = code.trim().toUpperCase();
-    this.lastProfile = profile;
+    this.lastProfile = {
+      name: profile.name,
+      colorId: profile.colorId,
+      hatId: profile.hatId,
+      skinId: profile.skinId ?? 'none',
+      petId: profile.petId ?? 'none',
+    };
     this.pendingJoin = { code: upperCode, ...profile, password, spectator };
     if (same && this.ws?.readyState === WebSocket.OPEN) {
       this.pendingJoin = null;
@@ -220,6 +234,8 @@ export class AmongMpClient {
             name: pj.name,
             colorId: pj.colorId,
             hatId: pj.hatId,
+            skinId: pj.skinId ?? 'none',
+            petId: pj.petId ?? 'none',
             password: pj.password ?? '',
           });
         }
@@ -259,7 +275,13 @@ export class AmongMpClient {
           msg.host,
           msg.code,
           pj
-            ? { name: pj.name, colorId: pj.colorId, hatId: pj.hatId }
+            ? {
+                name: pj.name,
+                colorId: pj.colorId,
+                hatId: pj.hatId,
+                skinId: pj.skinId,
+                petId: pj.petId,
+              }
             : this.lastProfile,
           pj?.password ?? '',
           Boolean(msg.spectator ?? pj?.spectator),
@@ -344,32 +366,51 @@ export class AmongMpClient {
   }
 
   createRoom(
-    profile: { name: string; colorId: string; hatId: string },
+    profile: { name: string; colorId: string; hatId: string; skinId?: string; petId?: string },
     settings: Partial<AmongMatchSettings>,
     password = '',
   ): void {
-    this.lastProfile = profile;
-    this.send({ type: 'create_room', ...profile, settings, password });
+    this.lastProfile = {
+      name: profile.name,
+      colorId: profile.colorId,
+      hatId: profile.hatId,
+      skinId: profile.skinId ?? 'none',
+      petId: profile.petId ?? 'none',
+    };
+    this.send({ type: 'create_room', ...this.lastProfile, settings, password });
   }
 
   joinRoom(
     code: string,
-    profile: { name: string; colorId: string; hatId: string },
+    profile: { name: string; colorId: string; hatId: string; skinId?: string; petId?: string },
     password = '',
     spectator = false,
   ): void {
     const upper = code.trim().toUpperCase();
-    this.lastProfile = profile;
-    this.pendingJoin = { code: upper, ...profile, password, spectator };
+    this.lastProfile = {
+      name: profile.name,
+      colorId: profile.colorId,
+      hatId: profile.hatId,
+      skinId: profile.skinId ?? 'none',
+      petId: profile.petId ?? 'none',
+    };
+    this.pendingJoin = { code: upper, ...this.lastProfile, password, spectator };
     this.send({
       type: spectator ? 'join_spectator' : 'join_room',
       code: upper,
-      ...profile,
+      ...this.lastProfile,
       password,
     });
   }
 
-  updateMember(patch: { name?: string; colorId?: string; hatId?: string; ready?: boolean }): void {
+  updateMember(patch: {
+    name?: string;
+    colorId?: string;
+    hatId?: string;
+    skinId?: string;
+    petId?: string;
+    ready?: boolean;
+  }): void {
     this.send({ type: 'update_member', ...patch });
   }
 

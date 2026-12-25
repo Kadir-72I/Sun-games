@@ -192,14 +192,14 @@ export const AmongSunMainMenu: React.FC<AmongSunMainMenuProps> = ({
     return () => window.cancelAnimationFrame(rafId);
   }, []);
 
-  // Mini player portrait in bottom bar
+  // Mini player portrait in top bar (with skin!)
   useEffect(() => {
     const c = avatarCanvasRef.current;
     if (!c) return;
     const ctx = c.getContext('2d');
     if (!ctx) return;
-    drawAstronautPortrait(ctx, c.width, save.colorId, save.hatId, true, 0);
-  }, [save.colorId, save.hatId]);
+    drawAstronautPortrait(ctx, c.width, save.colorId, save.hatId, true, 0, save.skinId);
+  }, [save.colorId, save.hatId, save.skinId]);
 
   const toggleMute = () => {
     coreAudio.toggleMute();

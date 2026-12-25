@@ -28,9 +28,10 @@ import type { PublicAmongView, RoomId, SabotageKind } from '../types';
 const MiniAstronautCanvas: React.FC<{
   colorId: string;
   hatId: string;
+  skinId?: string;
   alive: boolean;
   size?: number;
-}> = React.memo(({ colorId, hatId, alive, size = 36 }) => {
+}> = React.memo(({ colorId, hatId, skinId, alive, size = 36 }) => {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const c = ref.current;
@@ -42,13 +43,50 @@ const MiniAstronautCanvas: React.FC<{
     if (!ctx) return;
     ctx.save();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    drawAstronautPortrait(ctx, size, colorId, hatId, alive, 0);
+    drawAstronautPortrait(ctx, size, colorId, hatId, alive, 0, skinId);
     ctx.restore();
-  }, [colorId, hatId, alive, size]);
+  }, [colorId, hatId, skinId, alive, size]);
   return <canvas ref={ref} style={{ width: size, height: size }} className="block shrink-0" />;
 });
 
-/** 1. LIVE 4-CAMERA SECURITY CCTV MODAL (CRT Scanlines + Single-Cam Focus) */
+/** Animated CRT Static Noise Canvas shown on CCTV during Comms Sabotage */
+const CommsStaticCanvas: React.FC = () => {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    let timer = 0;
+    const drawNoise = () => {
+      const c = ref.current;
+      if (!c) return;
+      const ctx = c.getContext('2d');
+      if (!ctx) return;
+      const w = c.width;
+      const h = c.height;
+      const img = ctx.createImageData(w, h);
+      const buf = img.data;
+      for (let i = 0; i < buf.length; i += 4) {
+        const v = Math.floor(Math.random() * 145);
+        buf[i] = v;
+        buf[i + 1] = Math.floor(v * 0.92);
+        buf[i + 2] = Math.min(255, v + 12);
+        buf[i + 3] = 220;
+      }
+      ctx.putImageData(img, 0, 0);
+    };
+    drawNoise();
+    timer = window.setInterval(drawNoise, 55);
+    return () => window.clearInterval(timer);
+  }, []);
+  return (
+    <canvas
+      ref={ref}
+      width={240}
+      height={135}
+      className="h-full w-full object-cover opacity-55 [image-rendering:pixelated]"
+    />
+  );
+};
+
+/** 1. LIVE 4-CAMERA SECURITY CCTV MODAL (22 FPS Throttled Offscreen Blit + CRT Scanlines + Comms Static) */
 export const SecurityModal: React.FC<{ view: PublicAmongView; onClose: () => void }> = ({
   view,
   onClose,
@@ -61,11 +99,16 @@ export const SecurityModal: React.FC<{ view: PublicAmongView; onClose: () => voi
   const focusedRef = useRef<number | null>(null);
   focusedRef.current = focusedIdx;
 
+  // Authentic security-camera 22 FPS (~45 ms) throttled draw loop using cropped offscreen ship cache!
   useEffect(() => {
     let rafId = 0;
-    const draw = () => {
+    let lastDraw = 0;
+    const draw = (now: number) => {
       rafId = window.requestAnimationFrame(draw);
+      if (now - lastDraw < 45) return;
+      lastDraw = now;
       const v = viewRef.current;
+      if (v.commsSabotaged) return;
       const focus = focusedRef.current;
       if (focus !== null) {
         const c = singleCanvasRef.current;
@@ -73,7 +116,7 @@ export const SecurityModal: React.FC<{ view: PublicAmongView; onClose: () => voi
         if (c && cam) {
           const ctx = c.getContext('2d');
           if (ctx) {
-            renderAmongWorld(ctx, c.width, c.height, v, { x: cam.x, y: cam.y, zoom: 0.92 });
+            renderAmongWorld(ctx, c.width, c.height, v, { x: cam.x, y: cam.y, zoom: 1.05 });
           }
         }
       } else {
@@ -82,7 +125,8 @@ export const SecurityModal: React.FC<{ view: PublicAmongView; onClose: () => voi
           if (!c) return;
           const ctx = c.getContext('2d');
           if (!ctx) return;
-          renderAmongWorld(ctx, c.width, c.height, v, { x: cam.x, y: cam.y, zoom: 0.62 });
+          // Small 420x260 world window per camera!
+          renderAmongWorld(ctx, c.width, c.height, v, { x: cam.x, y: cam.y, zoom: 0.88 });
         });
       }
     };
@@ -127,14 +171,19 @@ export const SecurityModal: React.FC<{ view: PublicAmongView; onClose: () => voi
         </div>
 
         {view.commsSabotaged ? (
-          <div className="flex h-[320px] flex-col items-center justify-center rounded-xl border-2 border-rose-500/60 bg-[#0c0408] text-center font-mono">
-            <div className="text-4xl animate-pulse">📡</div>
-            <div className="mt-2 text-lg font-black tracking-widest text-rose-400">
-              İLETİŞİM KESİLDİ — SİNYAL YOK
+          <div className="relative flex h-[340px] flex-col items-center justify-center overflow-hidden rounded-xl border-2 border-rose-500/60 bg-[#0c0408] text-center font-mono">
+            <div className="absolute inset-0">
+              <CommsStaticCanvas />
             </div>
-            <p className="mt-1.5 max-w-sm text-xs text-rose-200/75">
-              Kamera yayını parazit altında! Yönetim odasındaki İletişim Radyo Konsolu tamir edilene kadar kameralar çevrimdışı.
-            </p>
+            <div className="relative z-10 rounded-xl border border-rose-500/70 bg-black/80 px-6 py-4 backdrop-blur-xs">
+              <div className="text-3xl animate-pulse">📡</div>
+              <div className="mt-1.5 text-lg font-black tracking-widest text-rose-400">
+                SİNYAL KESİLDİ — İLETİŞİM ARIZASI
+              </div>
+              <p className="mt-1.5 max-w-sm text-xs text-rose-200/85">
+                Kamera yayını parazit altında! Yönetim odasındaki İletişim Radyo Konsolu tamir edilene kadar kameralar çevrimdışı.
+              </p>
+            </div>
           </div>
         ) : focusedIdx !== null ? (
           <div className="relative overflow-hidden rounded-xl border-2 border-sky-400/50 bg-black">
@@ -202,7 +251,10 @@ export const SecurityModal: React.FC<{ view: PublicAmongView; onClose: () => voi
                   }}
                 />
                 <div className="pointer-events-none absolute left-2 top-2 rounded bg-black/80 px-2 py-0.5 font-mono text-[10px] font-bold text-sky-300">
-                  CAM-0{idx + 1} • {cam.label}
+                  CAM 0{idx + 1} • {cam.label}
+                </div>
+                <div className="pointer-events-none absolute right-2 top-2 flex items-center gap-1 rounded bg-black/80 px-1.5 py-0.5 font-mono text-[9px] font-black text-rose-400">
+                  <span className="h-1.5 w-1.5 rounded-full bg-rose-500 animate-pulse" /> REC • {mins}:{secs}
                 </div>
                 <div className="pointer-events-none absolute right-2 bottom-2 rounded bg-black/75 p-1 text-sky-300 opacity-0 transition group-hover:opacity-100">
                   <Maximize2 className="h-3.5 w-3.5" />
@@ -455,6 +507,7 @@ export const VitalsModal: React.FC<{ view: PublicAmongView; onClose: () => void 
                   <MiniAstronautCanvas
                     colorId={a.colorId}
                     hatId={a.hatId}
+                    skinId={a.skinId}
                     alive={a.alive}
                     size={34}
                   />
@@ -762,6 +815,7 @@ export const ShapeshiftModal: React.FC<{
                   <MiniAstronautCanvas
                     colorId={a.colorId}
                     hatId={a.hatId}
+                    skinId={a.skinId}
                     alive={true}
                     size={38}
                   />
@@ -793,7 +847,7 @@ export const ShapeshiftModal: React.FC<{
   );
 };
 
-/** 6. SPACE EJECTION CINEMATIC OVERLAY (Multi-layer Starfield + Typewriter Reveal) */
+/** 6. FULL-SCREEN SPACE EJECTION CINEMATIC (True fixed inset-0 Parallax Starfield + Skinned Astronaut + Frost Particles) */
 export const EjectionOverlay: React.FC<{ view: PublicAmongView }> = ({ view }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const ej = view.ejection;
@@ -813,7 +867,7 @@ export const EjectionOverlay: React.FC<{ view: PublicAmongView }> = ({ view }) =
         if (ch && ch !== ' ') amongAudio.playTypewriterTick();
         return n + 1;
       });
-    }, 42);
+    }, 38);
     return () => window.clearInterval(iv);
   }, [ej?.reasonText]);
 
@@ -821,41 +875,89 @@ export const EjectionOverlay: React.FC<{ view: PublicAmongView }> = ({ view }) =
     if (!ej) return;
     let rafId = 0;
     const start = performance.now();
+    const stars = Array.from({ length: 240 }, (_, i) => ({
+      x: ((i * 811) % 2000) / 2000,
+      y: ((i * 499) % 1200) / 1200,
+      speed: 0.025 + (i % 5) * 0.028,
+      r: i % 7 === 0 ? 2.4 : 1.1 + (i % 3) * 0.4,
+      tint: i % 9 === 0 ? '#bae6fd' : i % 13 === 0 ? '#fde68a' : '#ffffff',
+    }));
+
     const draw = () => {
       rafId = window.requestAnimationFrame(draw);
       const c = canvasRef.current;
       if (!c) return;
+      const rect = c.getBoundingClientRect();
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const cw = Math.max(1, Math.floor(rect.width * dpr));
+      const ch = Math.max(1, Math.floor(rect.height * dpr));
+      if (c.width !== cw || c.height !== ch) {
+        c.width = cw;
+        c.height = ch;
+      }
       const ctx = c.getContext('2d');
       if (!ctx) return;
+
+      const w = rect.width;
+      const h = rect.height;
       const t = (performance.now() - start) / 1000;
 
-      const bg = ctx.createRadialGradient(c.width * 0.5, c.height * 0.5, 40, c.width * 0.5, c.height * 0.5, c.width * 0.7);
-      bg.addColorStop(0, '#07111f');
-      bg.addColorStop(1, '#010307');
-      ctx.fillStyle = bg;
-      ctx.fillRect(0, 0, c.width, c.height);
+      ctx.save();
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-      for (let i = 0; i < 110; i++) {
-        const speed = 14 + (i % 5) * 14;
-        const sx = ((i * 197 - t * speed) % c.width + c.width) % c.width;
-        const sy = (i * 89) % c.height;
-        const r = i % 7 === 0 ? 2.4 : 1.3;
-        ctx.fillStyle = i % 9 === 0 ? 'rgba(186,230,253,0.9)' : 'rgba(255,255,255,0.72)';
+      // Deep space full-screen cosmic backdrop
+      const bg = ctx.createRadialGradient(w * 0.5, h * 0.45, 40, w * 0.5, h * 0.5, Math.max(w, h) * 0.8);
+      bg.addColorStop(0, ej.wasJester ? '#1e0b2b' : '#081526');
+      bg.addColorStop(0.55, '#030812');
+      bg.addColorStop(1, '#010205');
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, w, h);
+
+      // Soft nebula ribbon
+      const neb = ctx.createRadialGradient(w * 0.3, h * 0.35, 20, w * 0.3, h * 0.35, w * 0.45);
+      neb.addColorStop(0, ej.wasJester ? 'rgba(217, 70, 239, 0.14)' : 'rgba(56, 189, 248, 0.11)');
+      neb.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = neb;
+      ctx.fillRect(0, 0, w, h);
+
+      // Multi-layer parallax stars drifting right -> left
+      for (const s of stars) {
+        const sx = (((s.x - t * s.speed) % 1) + 1) % 1;
+        ctx.fillStyle = s.tint;
+        ctx.globalAlpha = 0.38 + 0.52 * (0.5 + 0.5 * Math.sin(t * 2.5 + s.y * 20));
         ctx.beginPath();
-        ctx.arc(sx, sy, r, 0, Math.PI * 2);
+        ctx.arc(sx * w, s.y * h, s.r, 0, Math.PI * 2);
         ctx.fill();
       }
+      ctx.globalAlpha = 1;
 
+      // Ejected player tumbling gracefully left -> right across the full screen with frost trail!
       if (ej.ejectedColorId && ej.ejectedName) {
-        const px = -50 + Math.min(1.22, t / 4.2) * (c.width + 110);
-        const py = c.height * 0.48 + Math.sin(t * 2.5) * 20;
+        const progress = Math.min(1.18, t / 4.2);
+        const px = -70 + progress * (w + 150);
+        const py = h * 0.45 + Math.sin(t * 2.3) * 26;
+
+        // Airlock frost crystals & vapor particles trailing behind!
+        for (let i = 0; i < 16; i++) {
+          const lag = i * 0.045;
+          const pt = Math.max(0, progress - lag);
+          const fx = -70 + pt * (w + 150) - i * 4;
+          const fy = h * 0.45 + Math.sin((t - lag * 4) * 2.3) * 26 + Math.sin(i * 2.1 + t * 5) * 18;
+          ctx.fillStyle = i % 2 === 0 ? 'rgba(186, 230, 253, 0.55)' : 'rgba(255, 255, 255, 0.4)';
+          ctx.beginPath();
+          ctx.arc(fx, fy, Math.max(1, 3.8 - i * 0.2), 0, Math.PI * 2);
+          ctx.fill();
+        }
+
         ctx.save();
         ctx.translate(px, py);
-        ctx.rotate(t * 2.4);
-        ctx.scale(1.35, 1.35);
+        ctx.rotate(t * 2.35);
+        const sc = Math.max(1.5, Math.min(2.3, Math.min(w, h) / 360));
+        ctx.scale(sc, sc);
         drawAstronaut(ctx, 0, 0, {
           colorId: ej.ejectedColorId,
           hatId: ej.ejectedHatId ?? 'none',
+          skinId: ej.ejectedSkinId ?? 'none',
           name: '',
           facing: 1,
           walkPhase: 0,
@@ -866,22 +968,47 @@ export const EjectionOverlay: React.FC<{ view: PublicAmongView }> = ({ view }) =
         });
         ctx.restore();
       }
+
+      // Subtle cinematic vignette
+      const vig = ctx.createRadialGradient(w * 0.5, h * 0.5, Math.min(w, h) * 0.28, w * 0.5, h * 0.5, Math.max(w, h) * 0.72);
+      vig.addColorStop(0, 'rgba(0,0,0,0)');
+      vig.addColorStop(1, 'rgba(0,0,0,0.68)');
+      ctx.fillStyle = vig;
+      ctx.fillRect(0, 0, w, h);
+
+      ctx.restore();
     };
     rafId = window.requestAnimationFrame(draw);
     return () => window.cancelAnimationFrame(rafId);
-  }, [ej?.ejectedId, ej?.ejectedColorId, ej?.ejectedHatId, ej?.ejectedName, ej?.reasonText]);
+  }, [ej?.ejectedId, ej?.ejectedColorId, ej?.ejectedHatId, ej?.ejectedSkinId, ej?.ejectedName, ej?.wasJester]);
 
   if (!ej) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#010307] p-4">
-      <div className="relative w-full max-w-3xl overflow-hidden rounded-2xl border-2 border-sky-500/30 shadow-[0_0_60px_rgba(14,165,233,0.18)]">
-        <canvas ref={canvasRef} width={820} height={370} className="block w-full" />
-        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_center,transparent_58%,rgba(0,0,0,0.72)_100%)]" />
-      </div>
-      <div className="mt-6 min-h-[2.5rem] text-center font-mono text-lg sm:text-2xl font-black tracking-wide text-white">
-        {ej.reasonText.slice(0, typedCount)}
-        <span className="ml-0.5 inline-block h-5 w-2 bg-sky-400 align-middle animate-pulse" />
+    <div className="fixed inset-0 z-50 overflow-hidden bg-[#010205]">
+      <canvas ref={canvasRef} className="block h-full w-full" />
+      <div className="pointer-events-none fixed inset-x-0 bottom-[16%] flex flex-col items-center px-6 text-center">
+        <div
+          className={`min-h-[2.6rem] font-mono text-xl sm:text-3xl font-black tracking-wide drop-shadow-[0_4px_24px_rgba(0,0,0,0.95)] ${
+            ej.wasJester
+              ? 'text-fuchsia-300'
+              : ej.confirmEjects && ej.ejectedId
+                ? ej.wasImpostor
+                  ? 'text-emerald-300'
+                  : 'text-rose-200'
+                : 'text-white'
+          }`}
+        >
+          {ej.reasonText.slice(0, typedCount)}
+          <span className="ml-1 inline-block h-6 w-2.5 bg-sky-400 align-middle animate-pulse" />
+        </div>
+        {ej.ejectedId && ej.confirmEjects && !ej.wasJester && (
+          <div className="mt-2 font-mono text-xs sm:text-sm font-bold uppercase tracking-[0.28em] text-slate-400">
+            {ej.remainingImpostors > 0
+              ? `GEMİDE ${ej.remainingImpostors} SAHTEKÂR KALDI`
+              : 'TÜM SAHTEKÂRLAR TEMİZLENDİ'}
+          </div>
+        )}
       </div>
     </div>
   );

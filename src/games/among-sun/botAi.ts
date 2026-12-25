@@ -1270,18 +1270,10 @@ function pickBotDestination(
     }
   }
 
-  // 1.5. Living Jester Bot: loiters near vents, shadows people suspiciously, or briefly fakes tasks!
+  // 1.5. Living Jester Bot: fans out briskly at match start, then loiters near vents or trails players!
   if (bot.role === 'jester' && bot.alive) {
     const roll = Math.random();
-    if (roll < 0.35) {
-      const v = VENTS[Math.floor(Math.random() * VENTS.length)];
-      brain.habitMode = 'jester_loiter';
-      brain.goalX = v.x + (Math.random() - 0.5) * 40;
-      brain.goalY = v.y + (Math.random() - 0.5) * 40;
-      brain.path = findWaypointPath(bot.x, bot.y, brain.goalX, brain.goalY);
-      return;
-    }
-    if (roll < 0.7) {
+    if (simTime > 6.5 && roll < 0.35) {
       const target = actors.find((a) => a.alive && a.id !== bot.id && !a.inVentId);
       if (target) {
         brain.habitMode = 'buddy';
@@ -1293,7 +1285,20 @@ function pickBotDestination(
         return;
       }
     }
-    const st = TASK_STATIONS[Math.floor(Math.random() * TASK_STATIONS.length)];
+    const curRoom = getRoomAt(bot.x, bot.y)?.id;
+    if (roll < 0.65) {
+      const farVents = VENTS.filter((v) => v.roomId !== curRoom);
+      const pool = farVents.length > 0 ? farVents : VENTS;
+      const v = pool[Math.floor(Math.random() * pool.length)];
+      brain.habitMode = 'jester_loiter';
+      brain.goalX = v.x + (Math.random() - 0.5) * 32;
+      brain.goalY = v.y + (Math.random() - 0.5) * 32;
+      brain.path = findWaypointPath(bot.x, bot.y, brain.goalX, brain.goalY);
+      return;
+    }
+    const farStations = TASK_STATIONS.filter((s) => s.roomId !== curRoom);
+    const stPool = farStations.length > 0 ? farStations : TASK_STATIONS;
+    const st = stPool[Math.floor(Math.random() * stPool.length)];
     brain.habitMode = 'fake_task';
     brain.goalTaskId = st.id;
     brain.goalX = st.x;

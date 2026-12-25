@@ -1,7 +1,14 @@
 import React, { useEffect, useRef } from 'react';
-import { COLOR_BY_ID } from '../constants';
+import { AMONG_ACHIEVEMENTS, COLOR_BY_ID, ROLE_INFO } from '../constants';
+import { drawDeadBodySkin, drawPet } from '../cosmeticsRenderer';
 import { drawAstronaut } from '../renderer';
-import type { AmongTeam, KillBannerEvent, MeetingState } from '../types';
+import type {
+  AmongRole,
+  AmongTeam,
+  KillBannerEvent,
+  MeetingState,
+  PublicAmongView,
+} from '../types';
 
 /**
  * 1. AUTHENTIC AMONG US KILL / DEATH CINEMATIC OVERLAY
@@ -122,6 +129,7 @@ export const KillCutsceneOverlay: React.FC<{
         drawAstronaut(ctx, 0, 0, {
           colorId: killEvent.victimColorId,
           hatId: killEvent.victimHatId,
+          skinId: killEvent.victimSkinId,
           name: '',
           facing: anim === 'neck_snap' ? 1 : -1,
           walkPhase: 0,
@@ -160,6 +168,12 @@ export const KillCutsceneOverlay: React.FC<{
         ctx.beginPath();
         ctx.roundRect(-36, -10, 72, 46, 16);
         ctx.fill();
+        ctx.save();
+        ctx.scale(2.8, 2.8);
+        drawDeadBodySkin(ctx, killEvent.victimSkinId);
+        ctx.restore();
+        ctx.beginPath();
+        ctx.roundRect(-36, -10, 72, 46, 16);
         ctx.stroke();
         // Exposed dark meat cross-section
         ctx.fillStyle = '#991b1b';
@@ -190,6 +204,7 @@ export const KillCutsceneOverlay: React.FC<{
       drawAstronaut(ctx, 0, 0, {
         colorId: killEvent.killerColorId,
         hatId: killEvent.killerHatId,
+        skinId: killEvent.killerSkinId,
         name: '',
         facing: 1,
         walkPhase: t < 0.4 ? t * 18 : 0,
@@ -396,7 +411,7 @@ export const MeetingAlertOverlay: React.FC<{
   const isBody = meeting.reason === 'body';
 
   useEffect(() => {
-    const timer = window.setTimeout(() => onFinishRef.current(), 2150);
+    const timer = window.setTimeout(() => onFinishRef.current(), 1850);
     return () => window.clearTimeout(timer);
   }, [meeting.startedAt]);
 
@@ -408,16 +423,44 @@ export const MeetingAlertOverlay: React.FC<{
       rafId = window.requestAnimationFrame(draw);
       const c = canvasRef.current;
       if (!c) return;
+      const rect = c.getBoundingClientRect();
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const cw = Math.max(1, Math.floor(rect.width * dpr));
+      const ch = Math.max(1, Math.floor(rect.height * dpr));
+      if (c.width !== cw || c.height !== ch) {
+        c.width = cw;
+        c.height = ch;
+      }
       const ctx = c.getContext('2d');
       if (!ctx) return;
 
-      const t = Math.min(2.2, (now - t0) / 1000);
-      const W = c.width;
-      const H = c.height;
+      const t = Math.min(2.0, (now - t0) / 1000);
+      const W = rect.width;
+      const H = rect.height;
 
-      // Iconic pitch-black pattern-interrupt background
+      ctx.save();
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      // Iconic pitch-black pattern-interrupt full-screen background
       ctx.fillStyle = '#030407';
       ctx.fillRect(0, 0, W, H);
+
+      // Horizontal high-speed comic speedlines across full viewport!
+      ctx.save();
+      for (let i = 0; i < 28; i++) {
+        const ly = (i / 28) * H;
+        const offset = ((t * (700 + (i % 5) * 180) + i * 91) % (W + 320)) - 160;
+        const len = 110 + (i % 4) * 55;
+        ctx.fillStyle = isBody
+          ? i % 2 === 0
+            ? 'rgba(244, 63, 94, 0.22)'
+            : 'rgba(251, 191, 36, 0.14)'
+          : i % 2 === 0
+            ? 'rgba(56, 189, 248, 0.22)'
+            : 'rgba(250, 204, 21, 0.14)';
+        ctx.fillRect(W - offset, ly, len, 2.5);
+      }
+      ctx.restore();
 
       // Squash-and-stretch slam curve (0..0.28s)
       const slamT = Math.min(1, t / 0.28);
@@ -585,13 +628,14 @@ export const MeetingAlertOverlay: React.FC<{
         ctx.fill();
         ctx.restore();
 
-        // Right: Caller astronaut popping dramatically!
+        // Right: Caller astronaut popping dramatically with real hat & skin!
         ctx.save();
         ctx.translate(215, 22);
         ctx.scale(2.35, 2.35);
         drawAstronaut(ctx, 0, 0, {
           colorId: meeting.callerColorId,
-          hatId: 'none',
+          hatId: meeting.callerHatId ?? 'none',
+          skinId: meeting.callerSkinId ?? 'none',
           name: '',
           facing: -1,
           walkPhase: 0,
@@ -625,11 +669,21 @@ export const MeetingAlertOverlay: React.FC<{
       ctx.fillText(subtitle, 0, 42);
 
       ctx.restore();
+      ctx.restore();
     };
 
     rafId = window.requestAnimationFrame(draw);
     return () => window.cancelAnimationFrame(rafId);
-  }, [isBody, meeting.bodyRoomName, meeting.callerColorId, meeting.callerName, meeting.victimColorId, meeting.victimName]);
+  }, [
+    isBody,
+    meeting.bodyRoomName,
+    meeting.callerColorId,
+    meeting.callerHatId,
+    meeting.callerSkinId,
+    meeting.callerName,
+    meeting.victimColorId,
+    meeting.victimName,
+  ]);
 
   return (
     <div
@@ -639,18 +693,10 @@ export const MeetingAlertOverlay: React.FC<{
       onKeyDown={(e) => {
         if (e.key === 'Escape' || e.key === ' ' || e.key === 'Enter') onFinish();
       }}
-      className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/95 p-4 cursor-pointer"
+      className="fixed inset-0 z-50 overflow-hidden bg-black cursor-pointer"
     >
-      <div
-        className={`relative w-full max-w-4xl overflow-hidden rounded-2xl border-2 shadow-2xl ${
-          isBody
-            ? 'border-rose-500/85 shadow-[0_0_85px_rgba(225,29,72,0.55)]'
-            : 'border-sky-400/85 shadow-[0_0_85px_rgba(14,165,233,0.55)]'
-        }`}
-      >
-        <canvas ref={canvasRef} width={920} height={420} className="block w-full" />
-      </div>
-      <div className="mt-3 font-mono text-[11px] uppercase tracking-[0.28em] text-slate-400">
+      <canvas ref={canvasRef} className="block h-full w-full" />
+      <div className="pointer-events-none fixed inset-x-0 bottom-7 text-center font-mono text-xs uppercase tracking-[0.3em] text-slate-300/80">
         Toplantı masasına geçiliyor... (Geçmek için tıkla)
       </div>
     </div>
@@ -658,24 +704,36 @@ export const MeetingAlertOverlay: React.FC<{
 };
 
 /**
- * 3. AUTHENTIC AMONG US "ŞŞŞT!" + SQUAD LINEUP ROLE REVEAL OVERLAY
+ * 3. AUTHENTIC FULL-SCREEN "ŞŞŞT!" + SQUAD LINEUP ROLE REVEAL OVERLAY (With Skins, Hats & Pets!)
  */
 export const ShhhRoleRevealOverlay: React.FC<{
   isShhhStage: boolean;
   myTeam: AmongTeam;
+  myRole?: AmongRole;
   myColorId: string;
   myHatId: string;
+  mySkinId?: string;
   roleName: string;
   roleDesc: string;
   roleColor: string;
   impostorCount: number;
-  squad: { id: string; name: string; colorId: string; hatId: string; isMe: boolean }[];
+  squad: {
+    id: string;
+    name: string;
+    colorId: string;
+    hatId: string;
+    skinId?: string;
+    petId?: string;
+    isMe: boolean;
+  }[];
   onSkip: () => void;
 }> = ({
   isShhhStage,
   myTeam,
+  myRole,
   myColorId,
   myHatId,
+  mySkinId,
   roleName,
   roleDesc,
   roleColor,
@@ -724,6 +782,7 @@ export const ShhhRoleRevealOverlay: React.FC<{
       drawAstronaut(ctx, 0, 0, {
         colorId: myColorId,
         hatId: myHatId,
+        skinId: mySkinId,
         name: '',
         facing: 1,
         walkPhase: 0,
@@ -750,7 +809,17 @@ export const ShhhRoleRevealOverlay: React.FC<{
     };
     rafId = window.requestAnimationFrame(draw);
     return () => window.cancelAnimationFrame(rafId);
-  }, [isShhhStage, myColorId, myHatId]);
+  }, [isShhhStage, myColorId, myHatId, mySkinId]);
+
+  const spotlightBg = isShhhStage
+    ? 'radial-gradient(circle at center, rgba(244,63,94,0.58) 0%, transparent 65%)'
+    : myTeam === 'impostor'
+      ? 'radial-gradient(circle at center, rgba(225,29,72,0.58) 0%, transparent 65%)'
+      : myTeam === 'neutral'
+        ? 'radial-gradient(circle at center, rgba(217,70,239,0.56) 0%, transparent 65%)'
+        : myRole === 'sheriff'
+          ? 'radial-gradient(circle at center, rgba(250,204,21,0.44) 0%, rgba(56,189,248,0.32) 40%, transparent 70%)'
+          : 'radial-gradient(circle at center, rgba(56,189,248,0.52) 0%, transparent 65%)';
 
   return (
     <div
@@ -763,16 +832,8 @@ export const ShhhRoleRevealOverlay: React.FC<{
       className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#02050b]/96 p-6 text-center cursor-pointer overflow-hidden"
     >
       <div
-        className="pointer-events-none absolute inset-0 opacity-40"
-        style={{
-          background: isShhhStage
-            ? 'radial-gradient(circle at center, rgba(244,63,94,0.58) 0%, transparent 65%)'
-            : myTeam === 'impostor'
-              ? 'radial-gradient(circle at center, rgba(225,29,72,0.55) 0%, transparent 65%)'
-              : myTeam === 'neutral'
-                ? 'radial-gradient(circle at center, rgba(217,70,239,0.52) 0%, transparent 65%)'
-                : 'radial-gradient(circle at center, rgba(56,189,248,0.5) 0%, transparent 65%)',
-        }}
+        className="pointer-events-none absolute inset-0 opacity-45"
+        style={{ background: spotlightBg }}
       />
 
       {isShhhStage ? (
@@ -815,11 +876,17 @@ export const ShhhRoleRevealOverlay: React.FC<{
                 <SquadPortraitMini
                   colorId={member.colorId}
                   hatId={member.hatId}
-                  size={member.isMe ? 76 : 58}
+                  skinId={member.skinId}
+                  petId={member.petId}
+                  size={member.isMe ? 88 : 66}
                 />
                 <span
                   className={`mt-1 text-xs font-black ${
-                    myTeam === 'impostor' ? 'text-rose-300' : 'text-sky-100'
+                    myTeam === 'impostor'
+                      ? 'text-rose-300'
+                      : myTeam === 'neutral'
+                        ? 'text-fuchsia-300'
+                        : 'text-sky-100'
                   }`}
                 >
                   {member.name}
@@ -840,8 +907,10 @@ export const ShhhRoleRevealOverlay: React.FC<{
 const SquadPortraitMini: React.FC<{
   colorId: string;
   hatId: string;
+  skinId?: string;
+  petId?: string;
   size: number;
-}> = React.memo(({ colorId, hatId, size }) => {
+}> = React.memo(({ colorId, hatId, skinId, petId, size }) => {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const c = ref.current;
@@ -854,12 +923,14 @@ const SquadPortraitMini: React.FC<{
     ctx.save();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, size, size);
-    ctx.translate(size / 2, size * 0.62);
-    const sc = size / 54;
+    const hasPet = Boolean(petId && petId !== 'none');
+    ctx.translate(hasPet ? size * 0.42 : size / 2, size * 0.63);
+    const sc = size / 56;
     ctx.scale(sc, sc);
     drawAstronaut(ctx, 0, 0, {
       colorId,
       hatId,
+      skinId,
       name: '',
       facing: 1,
       walkPhase: 0,
@@ -868,7 +939,231 @@ const SquadPortraitMini: React.FC<{
       simTime: 0,
       hideName: true,
     });
+    if (hasPet) {
+      drawPet(ctx, 19, 8, {
+        petId,
+        ownerColorId: colorId,
+        facing: 1,
+        moving: false,
+        simTime: 0,
+        scale: 0.86,
+      });
+    }
     ctx.restore();
-  }, [colorId, hatId, size]);
+  }, [colorId, hatId, skinId, petId, size]);
   return <canvas ref={ref} style={{ width: size, height: size }} className="block" />;
 });
+
+/**
+ * 4. FULL-SCREEN HIGH-PRODUCTION VICTORY / DEFEAT PODIUM OVERLAY
+ * Supports Crew, Impostor, and purple-gold Jester Solo Victory with skins, hats, pets & full role badges!
+ */
+export const VictoryPodiumOverlay: React.FC<{
+  view: PublicAmongView;
+  newlyUnlocked: string[];
+  isMpMatch: boolean;
+  rematchVotesCount: number;
+  connectedPlayersCount: number;
+  hasVotedRematch: boolean;
+  onPlayAgainSolo: () => void;
+  onVoteRematch: () => void;
+  onReturnLobby: () => void;
+}> = ({
+  view,
+  newlyUnlocked,
+  isMpMatch,
+  rematchVotesCount,
+  connectedPlayersCount,
+  hasVotedRematch,
+  onPlayAgainSolo,
+  onVoteRematch,
+  onReturnLobby,
+}) => {
+  const go = view.gameOver;
+  if (!go) return null;
+
+  const isNeutralWin = go.winner === 'neutral';
+  const isCrewWin = go.winner === 'crew';
+  const winners = isNeutralWin
+    ? view.actors.filter((a) => a.id === go.jesterWinnerId)
+    : isCrewWin
+      ? view.actors.filter(
+          (a) =>
+            !go.impostorIds.includes(a.id) &&
+            a.knownRole !== 'jester',
+        )
+      : view.actors.filter((a) => go.impostorIds.includes(a.id));
+
+  const stageGlow = isNeutralWin
+    ? 'radial-gradient(ellipse at 50% 35%, rgba(217,70,239,0.42) 0%, rgba(250,204,21,0.16) 42%, rgba(2,5,11,0.98) 76%)'
+    : isCrewWin
+      ? 'radial-gradient(ellipse at 50% 35%, rgba(56,189,248,0.42) 0%, rgba(16,185,129,0.16) 42%, rgba(2,5,11,0.98) 76%)'
+      : 'radial-gradient(ellipse at 50% 35%, rgba(225,29,72,0.48) 0%, rgba(159,18,57,0.18) 42%, rgba(2,5,11,0.98) 76%)';
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex flex-col items-center justify-between overflow-y-auto px-4 py-7 text-center text-white"
+      style={{ background: stageGlow, backgroundColor: '#02050b' }}
+    >
+      {/* Top Headline */}
+      <div className="mt-2 flex flex-col items-center">
+        <div className="font-mono text-xs font-bold uppercase tracking-[0.38em] text-slate-300/80">
+          MAÇ SONA ERDİ
+        </div>
+        <h2
+          className={`mt-1.5 font-display text-4xl sm:text-6xl font-black tracking-wider drop-shadow-[0_6px_30px_rgba(0,0,0,0.75)] ${
+            isNeutralWin
+              ? 'bg-gradient-to-r from-fuchsia-300 via-amber-300 to-pink-300 bg-clip-text text-transparent'
+              : isCrewWin
+                ? 'text-sky-300'
+                : 'text-rose-400'
+          }`}
+        >
+          {isNeutralWin
+            ? '🤡 SOYTARI ZAFERİ!'
+            : isCrewWin
+              ? 'MÜRETTEBAT KAZANDI!'
+              : 'SAHTEKÂRLAR KAZANDI!'}
+        </h2>
+        <p className="mt-2 max-w-xl text-sm sm:text-base font-medium text-slate-200">
+          {go.reason}
+        </p>
+      </div>
+
+      {/* Center Illuminated Victory Podium with Winning Squad (Skins + Hats + Pets!) */}
+      <div className="relative my-5 flex w-full max-w-4xl flex-col items-center">
+        <div className="relative z-10 flex flex-wrap items-end justify-center gap-3 sm:gap-5 px-2">
+          {winners.slice(0, 8).map((actor, idx) => {
+            const isCenter = idx === Math.floor(Math.min(winners.length, 8) / 2);
+            const roleInfo = ROLE_INFO[actor.knownRole ?? 'crewmate'];
+            return (
+              <div
+                key={actor.id}
+                className={`flex flex-col items-center transition-transform ${
+                  isCenter ? 'scale-110 -translate-y-2' : ''
+                }`}
+              >
+                <SquadPortraitMini
+                  colorId={actor.colorId}
+                  hatId={actor.hatId}
+                  skinId={actor.skinId}
+                  petId={actor.petId}
+                  size={isCenter ? 104 : 84}
+                />
+                <span className="mt-1 rounded-full bg-black/70 px-2.5 py-0.5 text-xs font-black text-white border border-white/15">
+                  {actor.name}
+                </span>
+                <span
+                  className="mt-0.5 font-mono text-[10px] font-bold"
+                  style={{ color: roleInfo.color }}
+                >
+                  {roleInfo.name}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+        {/* Glowing Stage Floor Ellipse */}
+        <div
+          className="pointer-events-none -mt-3 h-7 w-full max-w-2xl rounded-full blur-md opacity-60"
+          style={{
+            background: isNeutralWin
+              ? 'radial-gradient(ellipse at center, rgba(232,121,249,0.85), transparent 70%)'
+              : isCrewWin
+                ? 'radial-gradient(ellipse at center, rgba(56,189,248,0.85), transparent 70%)'
+                : 'radial-gradient(ellipse at center, rgba(244,63,94,0.85), transparent 70%)',
+          }}
+        />
+      </div>
+
+      {/* Bottom Full Role Breakdown + New Achievements + Action Buttons */}
+      <div className="w-full max-w-4xl space-y-4">
+        <div className="rounded-2xl border border-white/12 bg-slate-950/75 p-4 backdrop-blur-md">
+          <div className="mb-2.5 text-[10px] font-mono font-black uppercase tracking-[0.26em] text-slate-400">
+            TÜM OYUNCULAR VE GİZLİ ROLLERİ
+          </div>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            {view.actors.map((a) => {
+              const rMeta = ROLE_INFO[a.knownRole ?? 'crewmate'];
+              const col = COLOR_BY_ID[a.colorId] ?? COLOR_BY_ID.red;
+              return (
+                <div
+                  key={a.id}
+                  className="flex items-center gap-2 rounded-xl border border-white/10 bg-black/45 px-2.5 py-1.5 text-left"
+                >
+                  <span
+                    className="h-3.5 w-3.5 shrink-0 rounded-full border border-white/40"
+                    style={{ backgroundColor: col.body }}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-xs font-extrabold text-white">
+                      {a.name}
+                      {!a.alive ? ' ☠️' : ''}
+                    </div>
+                    <div
+                      className="truncate font-mono text-[10px] font-black"
+                      style={{ color: rMeta.color }}
+                    >
+                      {rMeta.name}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {newlyUnlocked.length > 0 && (
+          <div className="rounded-xl border border-emerald-400/45 bg-emerald-950/45 p-3 text-left text-xs backdrop-blur-md">
+            <div className="mb-1 font-bold text-emerald-300">🏆 YENİ BAŞARIMLAR AÇILDI</div>
+            <div className="flex flex-wrap gap-2">
+              {newlyUnlocked.map((id) => {
+                const ach = AMONG_ACHIEVEMENTS.find((a) => a.id === id);
+                return ach ? (
+                  <span
+                    key={id}
+                    className="rounded-lg border border-emerald-400/35 bg-black/45 px-2.5 py-1 text-emerald-100"
+                  >
+                    ★ <strong>{ach.name}</strong> — {ach.description}
+                  </span>
+                ) : null;
+              })}
+            </div>
+          </div>
+        )}
+
+        <div className="flex flex-wrap justify-center gap-3 pb-2">
+          {!isMpMatch ? (
+            <button
+              type="button"
+              onClick={onPlayAgainSolo}
+              className="rounded-xl bg-emerald-500 px-6 py-3 text-xs sm:text-sm font-black text-[#03120a] shadow-[0_0_25px_rgba(16,185,129,0.4)] hover:bg-emerald-400 cursor-pointer"
+            >
+              🔄 YENİDEN OYNA
+            </button>
+          ) : (
+            !view.isSpectator && (
+              <button
+                type="button"
+                disabled={hasVotedRematch}
+                onClick={onVoteRematch}
+                className="rounded-xl bg-emerald-500 px-6 py-3 text-xs sm:text-sm font-black text-[#03120a] shadow-[0_0_25px_rgba(16,185,129,0.4)] hover:bg-emerald-400 disabled:opacity-60 disabled:cursor-default cursor-pointer"
+              >
+                {hasVotedRematch
+                  ? `✓ RÖVANŞ OYLANDI (${rematchVotesCount}/${connectedPlayersCount})`
+                  : `🔄 RÖVANŞ OYLA (${rematchVotesCount}/${connectedPlayersCount})`}
+              </button>
+            )
+          )}
+          <button
+            type="button"
+            onClick={onReturnLobby}
+            className="rounded-xl border border-sky-400/45 bg-slate-900/85 px-6 py-3 text-xs sm:text-sm font-bold text-white hover:bg-slate-800 cursor-pointer"
+          >
+            🚀 DROPSHİP LOBİSİNE DÖN
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

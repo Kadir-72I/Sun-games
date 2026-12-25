@@ -13,6 +13,8 @@ import {
 import {
   AMONG_COLORS,
   AMONG_HATS,
+  AMONG_PETS,
+  AMONG_SKINS,
   BOT_NAMES,
   COLOR_BY_ID,
   DEFAULT_AMONG_SETTINGS,
@@ -72,6 +74,8 @@ export interface AmongMatchPlayerSeed {
   name: string;
   colorId: string;
   hatId: string;
+  skinId?: string;
+  petId?: string;
   isBot?: boolean;
 }
 
@@ -203,6 +207,8 @@ export class AmongSunSimulation {
 
     const botNamePool = shuffle(BOT_NAMES.filter((n) => !usedNames.has(n)));
     const hatPool = AMONG_HATS.map((h) => h.id);
+    const skinPool = AMONG_SKINS.map((s) => s.id);
+    const petPool = AMONG_PETS.map((p) => p.id);
     let botIdx = 1;
     while (seeds.length < total) {
       const color =
@@ -215,6 +221,8 @@ export class AmongSunSimulation {
         name,
         colorId: color,
         hatId: hatPool[Math.floor(Math.random() * hatPool.length)],
+        skinId: Math.random() < 0.62 ? skinPool[1 + Math.floor(Math.random() * (skinPool.length - 1))] : 'none',
+        petId: Math.random() < 0.48 ? petPool[1 + Math.floor(Math.random() * (petPool.length - 1))] : 'none',
         isBot: true,
       });
     }
@@ -287,6 +295,8 @@ export class AmongSunSimulation {
         name: seed.name,
         colorId: seed.colorId,
         hatId: seed.hatId,
+        skinId: seed.skinId || 'none',
+        petId: seed.petId || 'none',
         isBot: Boolean(seed.isBot),
         role,
         team,
@@ -387,7 +397,15 @@ export class AmongSunSimulation {
     sim.settings = { ...DEFAULT_AMONG_SETTINGS, ...cp.settings };
     sim.actors = cp.actors.map((a) => ({
       ...a,
-      disguise: a.disguise ? { ...a.disguise } : null,
+      skinId: a.skinId || 'none',
+      petId: a.petId || 'none',
+      disguise: a.disguise
+        ? {
+            ...a.disguise,
+            skinId: a.disguise.skinId || 'none',
+            petId: a.disguise.petId || 'none',
+          }
+        : null,
       tasks: a.tasks.map((t) => ({ ...t })),
     }));
     sim.bodies = cp.bodies.map((b) => ({ ...b }));
@@ -828,8 +846,11 @@ export class AmongSunSimulation {
       callerId: caller.id,
       callerName: caller.name,
       callerColorId: caller.colorId,
+      callerHatId: caller.hatId,
+      callerSkinId: caller.skinId,
       victimName: body?.victimName,
       victimColorId: body?.colorId,
+      victimSkinId: body?.skinId,
       bodyRoomName: body ? ROOM_BY_ID[body.roomId]?.name : undefined,
       startedAt: this.simTime,
       discussionEndsAt,
@@ -937,6 +958,8 @@ export class AmongSunSimulation {
       ejectedName: ejectedActor?.name ?? null,
       ejectedColorId: ejectedActor?.colorId ?? null,
       ejectedHatId: ejectedActor?.hatId ?? null,
+      ejectedSkinId: ejectedActor?.skinId ?? null,
+      ejectedPetId: ejectedActor?.petId ?? null,
       wasImpostor: ejectedActor?.team === 'impostor',
       wasJester,
       confirmEjects: this.settings.confirmEjects,
@@ -1131,6 +1154,8 @@ export class AmongSunSimulation {
           victimName: target.name,
           colorId: target.colorId,
           hatId: target.hatId,
+          skinId: target.skinId,
+          petId: target.petId,
           roomId,
           x: target.x,
           y: target.y,
@@ -1142,10 +1167,12 @@ export class AmongSunSimulation {
           killerName: actor.name,
           killerColorId: actor.colorId,
           killerHatId: actor.hatId,
+          killerSkinId: actor.skinId,
           victimId: target.id,
           victimName: target.name,
           victimColorId: target.colorId,
           victimHatId: target.hatId,
+          victimSkinId: target.skinId,
           animation: 'gun',
           at: this.simTime,
         };
@@ -1179,6 +1206,8 @@ export class AmongSunSimulation {
           victimName: actor.name,
           colorId: actor.colorId,
           hatId: actor.hatId,
+          skinId: actor.skinId,
+          petId: actor.petId,
           roomId,
           x: actor.x,
           y: actor.y,
@@ -1271,6 +1300,8 @@ export class AmongSunSimulation {
         victimName: target.name,
         colorId: target.colorId,
         hatId: target.hatId,
+        skinId: target.skinId,
+        petId: target.petId,
         roomId,
         x: target.x,
         y: target.y,
@@ -1285,10 +1316,12 @@ export class AmongSunSimulation {
         killerName: actor.disguise ? actor.disguise.name : actor.name,
         killerColorId: actor.disguise ? actor.disguise.colorId : actor.colorId,
         killerHatId: actor.disguise ? actor.disguise.hatId : actor.hatId,
+        killerSkinId: actor.disguise ? actor.disguise.skinId : actor.skinId,
         victimId: target.id,
         victimName: target.name,
         victimColorId: target.colorId,
         victimHatId: target.hatId,
+        victimSkinId: target.skinId,
         animation: chosenAnim,
         at: this.simTime,
       };
@@ -1420,6 +1453,8 @@ export class AmongSunSimulation {
         name: target.name,
         colorId: target.colorId,
         hatId: target.hatId,
+        skinId: target.skinId,
+        petId: target.petId,
         expiresAt: this.simTime + 30,
       };
       this.evidences.push({
@@ -1720,6 +1755,8 @@ export class AmongSunSimulation {
         name: a.name,
         colorId: a.colorId,
         hatId: a.hatId,
+        skinId: a.skinId,
+        petId: a.petId,
         isBot: a.isBot,
         alive: a.alive,
         x: a.x,
@@ -1740,6 +1777,8 @@ export class AmongSunSimulation {
         displayName: a.disguise ? a.disguise.name : a.name,
         displayColorId: a.disguise ? a.disguise.colorId : a.colorId,
         displayHatId: a.disguise ? a.disguise.hatId : a.hatId,
+        displaySkinId: a.disguise ? a.disguise.skinId : a.skinId,
+        displayPetId: a.disguise ? a.disguise.petId : a.petId,
         isDisguised: viewerIsImpostor || revealAllRoles ? disguised : undefined,
         diedAt: a.diedAt,
       };

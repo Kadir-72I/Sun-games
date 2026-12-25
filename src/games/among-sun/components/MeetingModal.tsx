@@ -29,9 +29,10 @@ interface MeetingModalProps {
 const AstronautPortraitCanvas: React.FC<{
   colorId: string;
   hatId: string;
+  skinId?: string;
   alive: boolean;
   size?: number;
-}> = React.memo(({ colorId, hatId, alive, size = 44 }) => {
+}> = React.memo(({ colorId, hatId, skinId, alive, size = 44 }) => {
   const ref = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
@@ -44,9 +45,9 @@ const AstronautPortraitCanvas: React.FC<{
     if (!ctx) return;
     ctx.save();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    drawAstronautPortrait(ctx, size, colorId, hatId, alive, 0);
+    drawAstronautPortrait(ctx, size, colorId, hatId, alive, 0, skinId);
     ctx.restore();
-  }, [colorId, hatId, alive, size]);
+  }, [colorId, hatId, skinId, alive, size]);
 
   return (
     <canvas
@@ -344,6 +345,7 @@ export const MeetingModal: React.FC<MeetingModalProps> = ({
                           <AstronautPortraitCanvas
                             colorId={a.colorId}
                             hatId={a.hatId}
+                            skinId={a.skinId}
                             alive={a.alive}
                             size={44}
                           />
@@ -461,6 +463,7 @@ export const MeetingModal: React.FC<MeetingModalProps> = ({
                                 <AstronautPortraitCanvas
                                   colorId={voter.colorId}
                                   hatId={voter.hatId}
+                                  skinId={voter.skinId}
                                   alive={true}
                                   size={18}
                                 />
