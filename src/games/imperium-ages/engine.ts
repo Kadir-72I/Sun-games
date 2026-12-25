@@ -4416,8 +4416,54 @@ export function advanceTurn(state: ImperiumGameState): {
   state.armyRoutes = remainingRoutes;
 
   // 1. Pre-index provinces once & run Grand Strategy AI v4.0 Decisions
+  const preWarIds = new Set(state.wars.map((w) => w.id));
+  const preWarMap = new Map(state.wars.map((w) => [w.id, w]));
   const preIndex = buildNationProvinceIndex(state);
   runAiDecisions(state, preIndex);
+
+  // Emit diplomatic visual pulses for AI wars declared or peace treaties signed this turn!
+  const postAiWarIds = new Set(state.wars.map((w) => w.id));
+  for (const w of state.wars) {
+    if (!preWarIds.has(w.id)) {
+      const aNat = state.nations[w.attackerId];
+      const dNat = state.nations[w.defenderId];
+      const aCap = aNat ? byId[aNat.capitalId] : null;
+      const dCap = dNat ? byId[dNat.capitalId] : null;
+      if (aCap && dCap && Math.abs(aCap.center[0] - dCap.center[0]) < 2400) {
+        visualEvents.push({
+          kind: 'war_declare',
+          fromX: aCap.center[0],
+          fromY: aCap.center[1],
+          toX: dCap.center[0],
+          toY: dCap.center[1],
+          color: '#ef4444',
+          defenderColor: dNat?.color ?? '#f43f5e',
+          troops: 0,
+          provinceName: `${aNat?.name ?? w.attackerId} ⚔ ${dNat?.name ?? w.defenderId}`,
+        });
+      }
+    }
+  }
+  for (const [wid, oldW] of preWarMap.entries()) {
+    if (!postAiWarIds.has(wid)) {
+      const aNat = state.nations[oldW.attackerId];
+      const dNat = state.nations[oldW.defenderId];
+      const aCap = aNat ? byId[aNat.capitalId] : null;
+      const dCap = dNat ? byId[dNat.capitalId] : null;
+      if (aCap && dCap) {
+        visualEvents.push({
+          kind: 'peace_sign',
+          fromX: aCap.center[0],
+          fromY: aCap.center[1],
+          toX: dCap.center[0],
+          toY: dCap.center[1],
+          color: '#fbbf24',
+          troops: 0,
+          provinceName: `${aNat?.name ?? oldW.attackerId} — ${dNat?.name ?? oldW.defenderId}`,
+        });
+      }
+    }
+  }
 
   // 2. Simultaneous March & Battle Resolution (with Doctrines, Naval Superiority, Transit & Liberation!)
   const orders = [...state.pendingOrders];
@@ -4768,8 +4814,10 @@ export function advanceTurn(state: ImperiumGameState): {
       attackerWon,
       attackerLosses: attLosses,
       defenderLosses: defLosses,
+      provinceId: target.id,
       provinceName: toGeo.nameTr,
       isSea,
+      isCapital: target.isCapital,
     });
 
     if (isHumanNation(state, ord.nationId) || isHumanNation(state, defenderId)) {

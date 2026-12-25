@@ -236,11 +236,85 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
   });
   const keysRef = useRef<Set<string>>(new Set());
 
-  const animRef = useRef<{ events: TurnVisualEvent[]; startMs: number; durationMs: number }>({
+  const [animSpeed, setAnimSpeed] = useState<1 | 2>(1);
+  const animSpeedRef = useRef<1 | 2>(1);
+  animSpeedRef.current = animSpeed;
+
+  const animRef = useRef<{
+    events: TurnVisualEvent[];
+    startMs: number;
+    durationMs: number;
+    stage2SfxPlayed: boolean;
+    stage2Sound: 'none' | 'clash' | 'capture' | 'nuke';
+    shakeIntensity: number;
+  }>({
     events: [],
     startMs: 0,
-    durationMs: 860,
+    durationMs: 1350,
+    stage2SfxPlayed: true,
+    stage2Sound: 'none',
+    shakeIntensity: 0,
   });
+
+  const startTurnPlayback = useCallback(
+    (
+      events: TurnVisualEvent[],
+      battles: { attackerId: string; attackerWon: boolean; attackerLosses: number; defenderLosses: number }[],
+      myNationId: string,
+    ) => {
+      const hasNuke = events.some((ev) => ev.kind === 'nuke');
+      const hasMarch = events.some((ev) => ev.kind === 'march');
+      const hasCapitalBattle = events.some(
+        (ev) => (ev.kind === 'capture' || ev.kind === 'battle') && ev.isCapital,
+      );
+      const hasHeavyBattle = battles.some((b) => b.attackerLosses + b.defenderLosses >= 1200);
+      const playerCaptured = battles.some((b) => b.attackerId === myNationId && b.attackerWon);
+      const hasAnyBattle =
+        battles.length > 0 ||
+        events.some((ev) => ev.kind === 'battle' || ev.kind === 'capture' || ev.kind === 'mid_battle');
+
+      const durationMs = animSpeedRef.current === 2 ? 680 : 1350;
+      const stage2Sound: 'none' | 'clash' | 'capture' | 'nuke' = hasNuke
+        ? 'nuke'
+        : playerCaptured
+          ? 'capture'
+          : hasAnyBattle
+            ? 'clash'
+            : 'none';
+      const shakeIntensity = hasNuke ? 3.5 : hasCapitalBattle || hasHeavyBattle ? 2.2 : 0;
+
+      animRef.current = {
+        events,
+        startMs: performance.now(),
+        durationMs,
+        stage2SfxPlayed: stage2Sound === 'none',
+        stage2Sound,
+        shakeIntensity,
+      };
+      dirtyRef.current = true;
+
+      // Stage 1 immediate sound: march cadence if armies are moving, else turn drum
+      if (hasMarch) imperiumAudio.playMarch();
+      else imperiumAudio.playTurnDrum();
+    },
+    [],
+  );
+
+  const isAnimPlaying = useCallback(() => {
+    const a = animRef.current;
+    return a.events.length > 0 && performance.now() - a.startMs < a.durationMs;
+  }, []);
+
+  const skipActiveAnimation = useCallback(() => {
+    const a = animRef.current;
+    if (a.events.length > 0 && performance.now() - a.startMs < a.durationMs) {
+      a.startMs = 0;
+      a.stage2SfxPlayed = true;
+      dirtyRef.current = true;
+      return true;
+    }
+    return false;
+  }, []);
 
   const syncGlobalStats = useCallback(
     (delta?: { turns?: number; warsWon?: number; annexed?: number; formed?: boolean; allied?: boolean }) => {
@@ -377,20 +451,7 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
     }
 
     const { visualEvents, battles } = advanceTurn(st);
-    animRef.current = {
-      events: visualEvents,
-      startMs: performance.now(),
-      durationMs: 860,
-    };
-
-    const hasNuke = visualEvents.some((ev) => ev.kind === 'nuke');
-    const playerCaptured = battles.some(
-      (b) => b.attackerId === st.playerNationId && b.attackerWon,
-    );
-    if (hasNuke) imperiumAudio.playNuke();
-    else if (playerCaptured) imperiumAudio.playCapture();
-    else if (battles.length > 0) imperiumAudio.playBattleClash();
-    else imperiumAudio.playTurnDrum();
+    startTurnPlayback(visualEvents, battles, st.playerNationId);
     syncWarMusic(st);
 
     setMoveFromProvId(null);
@@ -411,7 +472,7 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
     }
 
     bump();
-  }, [bump, syncGlobalStats, syncWarMusic]);
+  }, [bump, startTurnPlayback, syncGlobalStats, syncWarMusic]);
 
   // Connect to /ws/imperium when opening Multiplayer tab
   const ensureMpConnected = useCallback(() => {
@@ -509,17 +570,7 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
         });
 
         if (turnResolved) {
-          animRef.current = {
-            events: visualEvents,
-            startMs: performance.now(),
-            durationMs: 860,
-          };
-          const hasNuke = visualEvents.some((ev) => ev.kind === 'nuke');
-          const myCapture = battles.some((b) => b.attackerId === myNationId && b.attackerWon);
-          if (hasNuke) imperiumAudio.playNuke();
-          else if (myCapture) imperiumAudio.playCapture();
-          else if (battles.length > 0) imperiumAudio.playBattleClash();
-          else imperiumAudio.playTurnDrum();
+          startTurnPlayback(visualEvents, battles, myNationId);
           setMoveFromProvId(null);
           const rem = mpClientRef.current?.getRemainingTurnSeconds(room) ?? (room.turnTimerSec > 0 ? room.turnTimerSec : null);
           mpTurnSecRef.current = rem;
@@ -682,7 +733,61 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
       if (res.ok) {
         playSound(res.sound);
         syncWarMusic(st);
-        if (action.kind === 'peace') setPeaceWarId(null);
+        // Immediate diplomatic map visual pulses on war declaration or peace treaty!
+        if (action.kind === 'declare_war') {
+          const { byId: mapById } = getWorldMap();
+          const pCap = mapById[st.nations[st.playerNationId]?.capitalId ?? ''];
+          const tNat = st.nations[action.targetId];
+          const tCap = tNat ? mapById[tNat.capitalId] : null;
+          if (pCap && tCap) {
+            animRef.current = {
+              events: [
+                {
+                  kind: 'war_declare',
+                  fromX: pCap.center[0],
+                  fromY: pCap.center[1],
+                  toX: tCap.center[0],
+                  toY: tCap.center[1],
+                  color: '#ef4444',
+                  defenderColor: tNat?.color ?? '#f43f5e',
+                  troops: 0,
+                  provinceName: `${st.nations[st.playerNationId]?.name ?? ''} ⚔ ${tNat?.name ?? ''}`,
+                },
+              ],
+              startMs: performance.now(),
+              durationMs: animSpeedRef.current === 2 ? 550 : 950,
+              stage2SfxPlayed: true,
+              stage2Sound: 'none',
+              shakeIntensity: 1.6,
+            };
+          }
+        } else if (action.kind === 'peace') {
+          setPeaceWarId(null);
+          const { byId: mapById } = getWorldMap();
+          const pCap = mapById[st.nations[st.playerNationId]?.capitalId ?? ''];
+          const tNat = st.nations[action.proposal.targetNationId];
+          const tCap = tNat ? mapById[tNat.capitalId] : null;
+          if (pCap && tCap) {
+            animRef.current = {
+              events: [
+                {
+                  kind: 'peace_sign',
+                  fromX: pCap.center[0],
+                  fromY: pCap.center[1],
+                  toX: tCap.center[0],
+                  toY: tCap.center[1],
+                  color: '#fbbf24',
+                  troops: 0,
+                },
+              ],
+              startMs: performance.now(),
+              durationMs: animSpeedRef.current === 2 ? 550 : 950,
+              stage2SfxPlayed: true,
+              stage2Sound: 'none',
+              shakeIntensity: 0,
+            };
+          }
+        }
         if (
           (action.kind === 'disband' || action.kind === 'march') &&
           moveFromRef.current &&
@@ -890,6 +995,20 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
         setHotkeysOpen((v) => !v);
         return;
       }
+      // Undo last pending march order (Z or Ctrl+Z)
+      if (key === 'z' && !empireModalOpen && !armyModalOpen && !peaceWarId) {
+        const st = stateRef.current;
+        if (st) {
+          const myOrders = st.pendingOrders.filter((o) => o.nationId === st.playerNationId);
+          const lastOrd = myOrders[myOrders.length - 1];
+          if (lastOrd) {
+            e.preventDefault();
+            dispatchAction({ kind: 'cancel_march', orderId: lastOrd.id });
+            showToast('Son yürüyüş emri geri alındı.', 'ok');
+          }
+        }
+        return;
+      }
       if (key === 'r' && !empireModalOpen && !armyModalOpen && !peaceWarId) {
         const st = stateRef.current;
         const sel = selectedProvRef.current;
@@ -971,6 +1090,10 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
           e.preventDefault();
           return;
         }
+        if (skipActiveAnimation()) {
+          e.preventDefault();
+          return;
+        }
         if (!empireModalOpen && !armyModalOpen && !peaceWarId && !pendingMoveDraftRef.current) {
           e.preventDefault();
           if (mpRoomRef.current) handleToggleTurnReady();
@@ -996,7 +1119,7 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [mode, empireModalOpen, armyModalOpen, peaceWarId, resolveTurnAuthoritative, handleToggleTurnReady]);
+  }, [mode, empireModalOpen, armyModalOpen, peaceWarId, resolveTurnAuthoritative, handleToggleTurnReady, dispatchAction, showToast, skipActiveAnimation]);
 
   // On-Demand / Dirty-Flag 60 FPS Canvas Loop
   useEffect(() => {
@@ -1033,6 +1156,18 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
           animRef.current.events.length > 0 && elapsed < animRef.current.durationMs;
         const pulseTick = moveFromRef.current !== null && ts - lastPulseDrawMs >= 55;
 
+        // Trigger Stage 2 combat/capture/nuke SFX right when clashes ignite (~40% progress)!
+        if (animActive && !animRef.current.stage2SfxPlayed) {
+          const p = clamp(elapsed / animRef.current.durationMs, 0, 1);
+          if (p >= 0.4) {
+            animRef.current.stage2SfxPlayed = true;
+            const s2 = animRef.current.stage2Sound;
+            if (s2 === 'nuke') imperiumAudio.playNuke();
+            else if (s2 === 'capture') imperiumAudio.playCapture();
+            else if (s2 === 'clash') imperiumAudio.playBattleClash();
+          }
+        }
+
         const needsDraw = dirtyRef.current || animActive || pulseTick;
         if (needsDraw) {
           dirtyRef.current = false;
@@ -1053,6 +1188,15 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
               const animProgress = animActive
                 ? clamp(elapsed / animRef.current.durationMs, 0, 1)
                 : 0;
+              // Subtle micro camera shake during Stage 2 on nukes / capital falls / heavy battles
+              let shakeX = 0;
+              let shakeY = 0;
+              if (animActive && animRef.current.shakeIntensity > 0 && animProgress >= 0.38 && animProgress <= 0.78) {
+                const decay = 1 - (animProgress - 0.38) / 0.4;
+                const amp = animRef.current.shakeIntensity * decay;
+                shakeX = Math.sin(ts * 0.085) * amp;
+                shakeY = Math.cos(ts * 0.11) * amp * 0.85;
+              }
               ctx.save();
               ctx.scale(dpr, dpr);
               renderWorldMap(ctx, rect.width, rect.height, {
@@ -1067,6 +1211,8 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
                 animProgress,
                 timeSec: ts * 0.001,
                 peacePreviewAllocations: peaceWarIdRef.current ? peaceAllocationsRef.current : undefined,
+                cameraShakeX: shakeX,
+                cameraShakeY: shakeY,
               });
               ctx.restore();
             }
@@ -1153,6 +1299,12 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
     dragRef.current.active = false;
     if (wasMoved || e.button !== 0) return;
 
+    // Instant click-to-skip when a turn animation is playing (without losing click responsiveness)
+    if (isAnimPlaying()) {
+      skipActiveAnimation();
+      return;
+    }
+
     const canvas = canvasRef.current;
     const st = stateRef.current;
     if (!canvas || !st) return;
@@ -1211,6 +1363,9 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
     }
   };
 
+  // Fast Right-Click Controls:
+  // - Right-Click: instant march/attack/sea-landing to target (auto BFS multi-turn route!)
+  // - Shift + Right-Click: instant 50% army split to target!
   const handleContextMenu = (e: React.MouseEvent<HTMLCanvasElement>) => {
     e.preventDefault();
     const canvas = canvasRef.current;
@@ -1233,18 +1388,43 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
       rect.width,
       rect.height,
     );
-    const targetId = hitTestProvince(wx, wy)?.id ?? null;
+    const hitRaw = hitTestProvince(wx, wy)?.id ?? null;
+    // Allow right-clicking open ocean to automatically embark onto the nearest sea zone!
+    const targetId = hitRaw ?? (findNearestSeaZone(wx, wy)?.id ?? null);
     if (targetId && targetId !== sourceId) {
-      const defaultAmt = Math.max(1, Math.round((sourceProv.armies * marchPercent) / 100));
-      setPendingMoveDraft({
-        fromId: sourceId,
-        toId: targetId,
-        amount: defaultAmt,
-        maxTroops: sourceProv.armies,
-      });
+      const pct = e.shiftKey ? 50 : marchPercent;
+      const sendTroops = Math.max(1, Math.floor((sourceProv.armies * pct) / 100));
+      setPendingMoveDraft(null);
       setMoveFromProvId(null);
+      dispatchAction({ kind: 'march', fromId: sourceId, toId: targetId, troops: sendTroops });
     } else {
       setMoveFromProvId(null);
+    }
+  };
+
+  // Double-Click own city -> instant quick Recruit draft bar!
+  const handleDoubleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    const canvas = canvasRef.current;
+    const st = stateRef.current;
+    if (!canvas || !st) return;
+    const rect = canvas.getBoundingClientRect();
+    const [wx, wy] = screenToWorld(
+      e.clientX - rect.left,
+      e.clientY - rect.top,
+      cameraRef.current,
+      rect.width,
+      rect.height,
+    );
+    const hitId = hitTestProvince(wx, wy)?.id ?? null;
+    if (!hitId) return;
+    const ps = st.provinces[hitId];
+    const pl = st.nations[st.playerNationId];
+    if (ps && pl && ps.ownerId === st.playerNationId && ps.controllerId === st.playerNationId) {
+      setSelectedProvId(hitId);
+      const maxAmt = Math.max(50, Math.min(20000, Math.floor(pl.manpower), Math.floor(pl.treasury / 4.5)));
+      setPendingInvestDraft(null);
+      setPendingMoveDraft(null);
+      setPendingRecruitDraft({ provId: hitId, amount: Math.min(500, maxAmt), maxAmount: maxAmt });
     }
   };
 
@@ -1389,6 +1569,7 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
             }
           }}
           onContextMenu={handleContextMenu}
+          onDoubleClick={handleDoubleClick}
           onWheel={handleWheel}
           className={`h-full w-full ${
             moveFromProvId ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'
@@ -1846,7 +2027,10 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
                 animRef.current = {
                   events: [{ kind: 'nuke', fromX: g.center[0], fromY: g.center[1], toX: g.center[0], toY: g.center[1], color: '#facc15', troops: 0, provinceName: g.nameTr }],
                   startMs: performance.now(),
-                  durationMs: 1400,
+                  durationMs: animSpeedRef.current === 2 ? 750 : 1450,
+                  stage2SfxPlayed: true,
+                  stage2Sound: 'none',
+                  shakeIntensity: 3.8,
                 };
               }
             }}
@@ -1862,6 +2046,24 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
           />
         )}
 
+        {/* Subtle One-Line Friend-Friendly Shortcut Hint Strip (Bottom-Center when clear) */}
+        {!selectedProvId &&
+          !pendingMoveDraft &&
+          !pendingRecruitDraft &&
+          !pendingInvestDraft &&
+          !moveFromProvId &&
+          !peaceWarId && (
+            <div className="pointer-events-none absolute bottom-3 left-1/2 z-10 hidden -translate-x-1/2 items-center gap-2 rounded-full border border-white/10 bg-[#070d1d]/82 px-3.5 py-1 text-[10px] font-medium text-slate-300 shadow-lg backdrop-blur-sm md:flex">
+              <span><strong className="text-amber-300">Sağ Tık:</strong> Yürü / Saldır</span>
+              <span className="text-slate-600">•</span>
+              <span><strong className="text-amber-300">Shift+Sağ Tık:</strong> %50 Böl</span>
+              <span className="text-slate-600">•</span>
+              <span><strong className="text-amber-300">Çift Tık:</strong> Asker Bas</span>
+              <span className="text-slate-600">•</span>
+              <span><strong className="text-amber-300">Z:</strong> Geri Al</span>
+            </div>
+          )}
+
         {/* Camera Controls + Multiplayer Chat + News Feed (Bottom-Right) */}
         <div className="pointer-events-auto absolute bottom-4 right-4 z-20 flex flex-col items-end gap-2">
           {mpRoom && chatOpen && (
@@ -1873,8 +2075,21 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
             />
           )}
 
-          {/* Quick Camera Controls */}
+          {/* Quick Camera & Animation Speed Controls */}
           <div className="flex items-center gap-1 rounded-xl border border-amber-400/25 bg-[#080f22]/95 p-1 shadow-lg">
+            <button
+              type="button"
+              onClick={() => setAnimSpeed((v) => (v === 1 ? 2 : 1))}
+              title="Tur Animasyon Hızı (1x Sinematik / 2x Hızlı)"
+              className={`rounded-lg px-2 py-1 font-mono text-[10px] font-extrabold transition ${
+                animSpeed === 2
+                  ? 'bg-amber-400 text-slate-950'
+                  : 'text-amber-200 hover:bg-slate-800'
+              }`}
+            >
+              {animSpeed}x
+            </button>
+            <span className="mx-0.5 h-4 w-px bg-slate-700/80" />
             <button
               type="button"
               onClick={() => {

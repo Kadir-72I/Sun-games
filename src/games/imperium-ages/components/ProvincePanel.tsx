@@ -334,7 +334,7 @@ export const ProvincePanel: React.FC<ProvincePanelProps> = ({
                 ))}
               </div>
             </div>
-            {isMoveSource && (
+            {isMoveSource ? (
               <div className="mt-1.5 text-[10px] text-amber-300">
                 Gönderilecek:{' '}
                 <strong>
@@ -342,7 +342,13 @@ export const ProvincePanel: React.FC<ProvincePanelProps> = ({
                 </strong>{' '}
                 — Haritada komşu veya <strong>uzak herhangi bir şehre</strong> tıkla (çok turlu otomatik rota!).
               </div>
-            )}
+            ) : prov.armies > 0 ? (
+              <div className="mt-1.5 text-[10px] text-slate-400">
+                Hızlı: <strong className="text-slate-200">Sağ Tık</strong> (Yürü/Saldır) •{' '}
+                <strong className="text-slate-200">Shift+Sağ Tık</strong> (%50 Böl) •{' '}
+                <strong className="text-slate-200">Z</strong> (Geri Al)
+              </div>
+            ) : null}
 
             {/* AoH2-style Sea Landing Quick Links for Coastal Cities */}
             {prov.armies > 0 && seaTargets.length > 0 && onSeaMarch && (

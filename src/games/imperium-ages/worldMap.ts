@@ -332,16 +332,6 @@ function clipRingToHalfPlane(
   return out;
 }
 
-function addNeighborLink(a: ProvinceGeometry, b: ProvinceGeometry, isSea = false): void {
-  if (a.id === b.id) return;
-  if (!a.neighbors.includes(b.id)) a.neighbors.push(b.id);
-  if (!b.neighbors.includes(a.id)) b.neighbors.push(a.id);
-  if (isSea) {
-    if (!a.seaNeighbors.includes(b.id)) a.seaNeighbors.push(b.id);
-    if (!b.seaNeighbors.includes(a.id)) b.seaNeighbors.push(a.id);
-  }
-}
-
 export interface WorldMapData {
   provinces: ProvinceGeometry[];
   byId: Record<string, ProvinceGeometry>;
@@ -655,43 +645,87 @@ export function getWorldMap(): WorldMapData {
   });
 
   // === ULTRA-FAST O(V) SPATIAL-VERTEX ADJACENCY DETECTION ===
-  // Every shared Voronoi cut edge AND shared TopoJSON border shares exact vertices!
-  const vBuckets = new Map<number, string[]>();
-  const registerVertex = (x: number, y: number, pid: string) => {
-    const gx = Math.round(x / 3);
-    const gy = Math.round(y / 3);
-    const key = gx * 4096 + gy;
-    let list = vBuckets.get(key);
-    if (!list) {
-      list = [pid];
-      vBuckets.set(key, list);
-    } else if (list[list.length - 1] !== pid && !list.includes(pid)) {
-      list.push(pid);
+  // Uses Set-backed neighbor maps during build to eliminate O(N) Array.includes() overhead!
+  const neighborSets = new Map<string, Set<string>>();
+  const seaNeighborSets = new Map<string, Set<string>>();
+  const linkFast = (a: ProvinceGeometry, b: ProvinceGeometry, isSea = false) => {
+    if (a.id === b.id) return;
+    let sa = neighborSets.get(a.id);
+    if (!sa) {
+      sa = new Set<string>();
+      neighborSets.set(a.id, sa);
+    }
+    if (!sa.has(b.id)) {
+      sa.add(b.id);
+      a.neighbors.push(b.id);
+    }
+    let sb = neighborSets.get(b.id);
+    if (!sb) {
+      sb = new Set<string>();
+      neighborSets.set(b.id, sb);
+    }
+    if (!sb.has(a.id)) {
+      sb.add(a.id);
+      b.neighbors.push(a.id);
+    }
+    if (isSea) {
+      let ssa = seaNeighborSets.get(a.id);
+      if (!ssa) {
+        ssa = new Set<string>();
+        seaNeighborSets.set(a.id, ssa);
+      }
+      if (!ssa.has(b.id)) {
+        ssa.add(b.id);
+        a.seaNeighbors.push(b.id);
+      }
+      let ssb = seaNeighborSets.get(b.id);
+      if (!ssb) {
+        ssb = new Set<string>();
+        seaNeighborSets.set(b.id, ssb);
+      }
+      if (!ssb.has(a.id)) {
+        ssb.add(a.id);
+        b.seaNeighbors.push(a.id);
+      }
     }
   };
 
-  for (const p of provinces) {
-    for (const ring of p.rings) {
-      for (let i = 0; i < ring.length; i++) {
+  const vBuckets = new Map<number, ProvinceGeometry[]>();
+  const registerVertex = (x: number, y: number, prov: ProvinceGeometry) => {
+    const gx = Math.round(x * 0.3333333);
+    const gy = Math.round(y * 0.3333333);
+    const key = (gx << 12) ^ gy;
+    let list = vBuckets.get(key);
+    if (!list) {
+      vBuckets.set(key, [prov]);
+    } else if (list[list.length - 1] !== prov && !list.includes(prov)) {
+      list.push(prov);
+    }
+  };
+
+  for (let pi = 0; pi < provinces.length; pi++) {
+    const p = provinces[pi];
+    for (let ri = 0; ri < p.rings.length; ri++) {
+      const ring = p.rings[ri];
+      const len = ring.length;
+      for (let i = 0; i < len; i++) {
         const [x0, y0] = ring[i];
-        const [x1, y1] = ring[(i + 1) % ring.length];
-        registerVertex(x0, y0, p.id);
-        // Also register midpoint of longer Voronoi/border segments so T-junctions connect!
+        const [x1, y1] = ring[(i + 1) % len];
+        registerVertex(x0, y0, p);
         if (Math.abs(x1 - x0) + Math.abs(y1 - y0) > 6) {
-          registerVertex((x0 + x1) * 0.5, (y0 + y1) * 0.5, p.id);
+          registerVertex((x0 + x1) * 0.5, (y0 + y1) * 0.5, p);
         }
       }
     }
   }
 
-  // Link all cities sharing a quantized vertex/midpoint!
   for (const list of vBuckets.values()) {
-    if (list.length < 2 || list.length > 10) continue;
-    for (let i = 0; i < list.length; i++) {
-      const pa = byId[list[i]];
-      for (let j = i + 1; j < list.length; j++) {
-        const pb = byId[list[j]];
-        addNeighborLink(pa, pb, false);
+    const len = list.length;
+    if (len < 2 || len > 10) continue;
+    for (let i = 0; i < len; i++) {
+      const pa = list[i];
+      for (let j = i + 1; j < len; j++) {
+        linkFast(pa, list[j], false);
       }
     }
   }
@@ -704,10 +738,10 @@ export function getWorldMap(): WorldMapData {
     if (seenSeaLane.has(key)) return;
     seenSeaLane.add(key);
     validSeaLanes.push([a.id, b.id]);
-    addNeighborLink(a, b, true);
+    linkFast(a, b, true);
   };
 
-  // Guarantee every multi-city country is a single connected component (bridges islands like Sicily/Hokkaido/Alaska)
+  // Guarantee every multi-city country is a single connected component (O(1) head-pointer BFS)
   for (const cityIds of Object.values(citiesByCountry)) {
     if (cityIds.length <= 1) continue;
     const citySet = new Set(cityIds);
@@ -718,11 +752,14 @@ export function getWorldMap(): WorldMapData {
       if (visited.has(cid)) continue;
       const comp: string[] = [];
       const queue = [cid];
+      let head = 0;
       visited.add(cid);
-      while (queue.length > 0) {
-        const cur = queue.shift()!;
+      while (head < queue.length) {
+        const cur = queue[head++];
         comp.push(cur);
-        for (const nid of byId[cur].neighbors) {
+        const nbrs = byId[cur].neighbors;
+        for (let ni = 0; ni < nbrs.length; ni++) {
+          const nid = nbrs[ni];
           if (citySet.has(nid) && !visited.has(nid)) {
             visited.add(nid);
             queue.push(nid);
@@ -777,7 +814,7 @@ export function getWorldMap(): WorldMapData {
         }
       }
     }
-    if (bestA && bestB) addNeighborLink(bestA, bestB, false);
+    if (bestA && bestB) linkFast(bestA, bestB, false);
   }
 
   // Curated international sea lanes
@@ -883,7 +920,7 @@ export function getWorldMap(): WorldMapData {
     if (!seaProv) continue;
     for (const linkedSea of sz.seaLinks) {
       const otherSea = byId[linkedSea];
-      if (otherSea) addNeighborLink(seaProv, otherSea, true);
+      if (otherSea) linkFast(seaProv, otherSea, true);
     }
     for (const cId of sz.coastCountries) {
       const cids = citiesByCountry[cId];
@@ -901,7 +938,7 @@ export function getWorldMap(): WorldMapData {
         })
         .slice(0, 2);
       for (const coastCity of sorted) {
-        addNeighborLink(seaProv, coastCity, true);
+        linkFast(seaProv, coastCity, true);
       }
     }
   }

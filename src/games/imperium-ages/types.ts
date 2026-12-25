@@ -216,7 +216,7 @@ export interface BattleReport {
 }
 
 export interface TurnVisualEvent {
-  kind: 'march' | 'battle' | 'capture' | 'mid_battle' | 'nuke';
+  kind: 'march' | 'battle' | 'capture' | 'mid_battle' | 'nuke' | 'war_declare' | 'peace_sign';
   fromX: number;
   fromY: number;
   toX: number;
@@ -227,8 +227,10 @@ export interface TurnVisualEvent {
   attackerWon?: boolean;
   attackerLosses?: number;
   defenderLosses?: number;
+  provinceId?: string;
   provinceName?: string;
   isSea?: boolean;
+  isCapital?: boolean;
 }
 
 export interface HistoricalEventChoice {
