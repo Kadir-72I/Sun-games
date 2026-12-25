@@ -94,7 +94,7 @@ export type ImperiumClientAction =
   | { kind: 'sliders'; taxRate: number; researchRate: number; investRate: number; antiInflationRate: number }
   | { kind: 'take_loan' }
   | { kind: 'repay_loan' }
-  | { kind: 'tech'; branch: keyof TechAllocation }
+  | { kind: 'tech'; branch: keyof TechAllocation; amount?: number }
   | { kind: 'tech_bulk'; mode: keyof TechAllocation | 'balanced'; count?: number }
   | { kind: 'law'; lawId: LawId }
   | { kind: 'advisor'; role: AdvisorRole }

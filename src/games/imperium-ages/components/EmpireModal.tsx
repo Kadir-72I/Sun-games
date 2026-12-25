@@ -100,7 +100,7 @@ interface EmpireModalProps {
   onHostFestival: () => void;
   onUnlockLegacy: (perkId: LegacyPerkId) => void;
   onStartGoldenAge: () => void;
-  onAllocateTech: (branch: keyof TechAllocation) => void;
+  onAllocateTech: (branch: keyof TechAllocation, amount?: number) => void;
   onAllocateTechBulk?: (mode: keyof TechAllocation | 'balanced', count?: number) => void;
   onEnactLaw: (lawId: LawId) => void;
   onUpgradeAdvisor: (role: AdvisorRole) => void;
@@ -798,16 +798,17 @@ export const EmpireModal: React.FC<EmpireModalProps> = ({
                       </div>
                     </div>
                     <div className="flex items-center gap-1.5">
-                      <span className="rounded-md bg-[#D4A351]/15 px-2 py-1 font-mono text-xs font-bold text-[#D4A351]">
+                      <span className="rounded-md bg-[#D4A351]/15 px-2 py-1 font-mono text-xs font-bold tabular-nums text-[#D4A351]">
                         {player.techPoints} Puan
                       </span>
-                      {onAllocateTechBulk && player.techPoints >= 2 && (
+                      {onAllocateTechBulk && player.techPoints >= 1 && (
                         <button
                           type="button"
                           onClick={() => onAllocateTechBulk('balanced')}
-                          className="rounded-md border border-white/[0.08] bg-[#182235] px-2 py-1 text-[10.5px] font-semibold text-slate-200 hover:bg-white/[0.08]"
+                          title="Mevcut tüm teknoloji puanlarını 5 dala tek seferde dengeli dağıt"
+                          className="rounded-md border border-[#D4A351]/35 bg-[#D4A351]/12 px-2.5 py-1 text-[10.5px] font-semibold text-[#D4A351] transition hover:bg-[#D4A351]/22"
                         >
-                          Dengeli Dağıt
+                          Otomatik Dağıt
                         </button>
                       )}
                     </div>
@@ -822,20 +823,32 @@ export const EmpireModal: React.FC<EmpireModalProps> = ({
                         <div className="min-w-0">
                           <div className="flex items-center gap-2">
                             <span className="text-xs font-semibold text-slate-100">{b.label}</span>
-                            <span className="font-mono text-[10.5px] font-bold text-[#D4A351]">
+                            <span className="font-mono text-[10.5px] font-bold tabular-nums text-[#D4A351]">
                               Sv.{player.tech[b.key]}
                             </span>
                           </div>
                           <div className="text-[10px] text-slate-400">{b.desc}</div>
                         </div>
-                        <button
-                          type="button"
-                          disabled={player.techPoints <= 0}
-                          onClick={() => onAllocateTech(b.key)}
-                          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-[#D4A351] text-[#0B1120] transition hover:bg-[#E0B468] disabled:cursor-not-allowed disabled:opacity-35"
-                        >
-                          <Plus className="h-3.5 w-3.5" />
-                        </button>
+                        <div className="flex shrink-0 items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={player.techPoints <= 0}
+                            onClick={(e) => onAllocateTech(b.key, e.shiftKey ? 10 : 1)}
+                            title="+1 Puan ekle (Shift+Tık: +10)"
+                            className="flex h-7 w-7 items-center justify-center rounded-md bg-[#D4A351] text-[#0B1120] transition hover:bg-[#E0B468] disabled:cursor-not-allowed disabled:opacity-35"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={player.techPoints < 2}
+                            onClick={(e) => onAllocateTech(b.key, e.shiftKey ? 25 : 5)}
+                            title="+5 Puan ekle (Shift+Tık: +25)"
+                            className="flex h-7 items-center justify-center rounded-md border border-[#D4A351]/35 bg-[#D4A351]/12 px-1.5 font-mono text-[10.5px] font-bold text-[#D4A351] transition hover:bg-[#D4A351]/25 disabled:cursor-not-allowed disabled:opacity-30"
+                          >
+                            +5
+                          </button>
+                        </div>
                       </div>
                     ))}
                   </div>

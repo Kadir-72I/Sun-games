@@ -204,10 +204,10 @@ export const TopBar: React.FC<TopBarProps> = ({
             <NationFlag nationId={player.id} color={player.color} name={player.name} size="sm" />
             <div className="flex flex-col leading-tight">
               <div className="flex items-center gap-1.5">
-                <span className="max-w-[130px] truncate font-serif text-[13px] font-bold tracking-wide text-slate-100">
+                <span className="max-w-[160px] truncate font-serif text-[13px] font-bold tracking-wide text-slate-100 sm:max-w-[220px] lg:max-w-[280px] xl:max-w-[360px]">
                   {player.name.toLocaleUpperCase('tr-TR')}
                 </span>
-                <span className="rounded-md border border-white/[0.08] bg-[#182235] px-1.5 py-0.5 text-[9.5px] font-medium text-slate-300">
+                <span className="shrink-0 rounded-md border border-white/[0.08] bg-[#182235] px-1.5 py-0.5 text-[9.5px] font-medium text-slate-300">
                   {ideo.name}
                 </span>
               </div>

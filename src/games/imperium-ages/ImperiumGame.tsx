@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  ChevronDown,
+  ChevronUp,
   Compass,
   Crosshair,
   Map as MapIcon,
@@ -199,6 +201,7 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
   const [timelapseOpen, setTimelapseOpen] = useState(false);
   const [mapModesMenuOpen, setMapModesMenuOpen] = useState(false);
   const [minimapOpen, setMinimapOpen] = useState(false);
+  const [pendingOrdersCollapsed, setPendingOrdersCollapsed] = useState(false);
   const [victoryDismissed, setVictoryDismissed] = useState(false);
   const [defeatDismissed, setDefeatDismissed] = useState(false);
   const [dismissedBattleId, setDismissedBattleId] = useState<string | null>(null);
@@ -1601,43 +1604,70 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
           </div>
         )}
 
-        {/* Pending March Orders Queue (Top-Left) */}
+        {/* Pending March Orders Queue (Top-Left, shifts cleanly when Country Menu is open & collapsible) */}
         {playerPendingOrders.length > 0 && (
-          <div className="pointer-events-auto absolute left-4 top-3 z-20 w-72 rounded-xl border border-white/[0.08] bg-[#131B2E]/95 p-2.5 text-xs shadow-xl backdrop-blur-md">
-            <div className="mb-1.5 flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-[#D4A351]">
-              <span className="flex items-center gap-1.5">
-                <Navigation className="h-3 w-3" /> Bekleyen Emirler ({playerPendingOrders.length})
-              </span>
-            </div>
-            <div className="max-h-36 space-y-1 overflow-y-auto">
-              {playerPendingOrders.map((ord) => (
-                <div
-                  key={ord.id}
-                  className="flex items-center justify-between gap-2 rounded-lg border border-white/[0.05] bg-[#182235] px-2.5 py-1.5"
+          pendingOrdersCollapsed ? (
+            <button
+              type="button"
+              onClick={() => setPendingOrdersCollapsed(false)}
+              title="Bekleyen Emirleri Genişlet"
+              className={`pointer-events-auto absolute top-3 z-20 flex items-center gap-2 rounded-full border border-white/[0.08] bg-[#131B2E]/95 px-3 py-1.5 text-[11px] font-semibold text-slate-100 shadow-lg backdrop-blur-md transition hover:border-[#D4A351]/40 ${
+                countryInfoNationId ? 'left-[328px]' : 'left-4'
+              }`}
+            >
+              <Navigation className="h-3.5 w-3.5 text-[#D4A351]" />
+              <span>Bekleyen Emirler ({playerPendingOrders.length})</span>
+              <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+            </button>
+          ) : (
+            <div
+              className={`pointer-events-auto absolute top-3 z-20 w-72 max-w-[calc(100vw-2rem)] rounded-xl border border-white/[0.08] bg-[#131B2E]/95 p-2.5 text-xs shadow-xl backdrop-blur-md transition-all ${
+                countryInfoNationId ? 'left-[328px]' : 'left-4'
+              }`}
+            >
+              <div className="mb-1.5 flex items-center justify-between gap-2 text-[10px] font-bold uppercase tracking-wider text-[#D4A351]">
+                <span className="flex items-center gap-1.5">
+                  <Navigation className="h-3 w-3" /> Bekleyen Emirler ({playerPendingOrders.length})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setPendingOrdersCollapsed(true)}
+                  title="Daralt"
+                  className="rounded p-0.5 text-slate-400 transition hover:bg-white/[0.08] hover:text-white"
                 >
-                  <span className="truncate text-[11px] text-slate-200">
-                    {byId[ord.fromId]?.nameTr} → <strong className="text-white">{byId[ord.toId]?.nameTr}</strong>{' '}
-                    <span className="font-mono text-[#D4A351] tabular-nums">({ord.troops.toLocaleString('tr-TR')})</span>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => dispatchAction({ kind: 'cancel_march', orderId: ord.id })}
-                    title="Emri İptal Et"
-                    className="rounded p-0.5 text-slate-400 transition hover:bg-[#EF4444]/15 hover:text-[#EF4444]"
+                  <ChevronUp className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              <div className="max-h-36 space-y-1 overflow-y-auto">
+                {playerPendingOrders.map((ord) => (
+                  <div
+                    key={ord.id}
+                    className="flex items-center justify-between gap-2 rounded-lg border border-white/[0.05] bg-[#182235] px-2.5 py-1.5"
                   >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              ))}
+                    <span className="truncate text-[11px] text-slate-200">
+                      {byId[ord.fromId]?.nameTr} → <strong className="text-white">{byId[ord.toId]?.nameTr}</strong>{' '}
+                      <span className="font-mono text-[#D4A351] tabular-nums">({ord.troops.toLocaleString('tr-TR')})</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => dispatchAction({ kind: 'cancel_march', orderId: ord.id })}
+                      title="Emri İptal Et"
+                      className="rounded p-0.5 text-slate-400 transition hover:bg-[#EF4444]/15 hover:text-[#EF4444]"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
             </div>
-          </div>
+          )
         )}
 
-        {/* Zero-Re-Render Hover Mini Tag (Top-Right) */}
+        {/* Zero-Re-Render Hover Mini Tag (offset cleanly below Top-Right dock) */}
         <div
           ref={hoverWrapRef}
           style={{ display: 'none' }}
-          className="pointer-events-none absolute right-4 top-3 z-20 items-center gap-2 rounded-xl border border-white/[0.08] bg-[#131B2E]/95 px-3 py-1.5 text-xs shadow-lg backdrop-blur-md"
+          className="pointer-events-none absolute right-4 top-14 z-10 items-center gap-2 rounded-xl border border-white/[0.08] bg-[#131B2E]/92 px-3 py-1.5 text-xs shadow-lg backdrop-blur-md"
         >
           <span ref={hoverDotRef} className="h-2.5 w-2.5 rounded-full border border-white/40" />
           <span ref={hoverNameRef} className="font-semibold text-white" />
@@ -2375,7 +2405,9 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
           onHostFestival={() => dispatchAction({ kind: 'festival' })}
           onUnlockLegacy={(perkId) => dispatchAction({ kind: 'unlock_legacy', perkId })}
           onStartGoldenAge={() => dispatchAction({ kind: 'golden_age' })}
-          onAllocateTech={(branch: keyof TechAllocation) => dispatchAction({ kind: 'tech', branch })}
+          onAllocateTech={(branch: keyof TechAllocation, amount?: number) =>
+            dispatchAction({ kind: 'tech', branch, amount })
+          }
           onAllocateTechBulk={(mode, count) => dispatchAction({ kind: 'tech_bulk', mode, count })}
           onEnactLaw={(lawId: LawId) => dispatchAction({ kind: 'law', lawId })}
           onUpgradeAdvisor={(role: AdvisorRole) => dispatchAction({ kind: 'advisor', role })}

@@ -3416,11 +3416,13 @@ export function allocateTechPoint(
   state: ImperiumGameState,
   nationId: string,
   branch: keyof TechAllocation,
+  amount = 1,
 ): boolean {
   const n = state.nations[nationId];
   if (!n || n.techPoints <= 0) return false;
-  n.techPoints--;
-  n.tech[branch]++;
+  const spend = Math.min(n.techPoints, Math.max(1, Math.floor(amount)));
+  n.techPoints -= spend;
+  n.tech[branch] += spend;
   return true;
 }
 

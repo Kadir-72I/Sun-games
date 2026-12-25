@@ -135,12 +135,14 @@ export const ProvincePanel: React.FC<ProvincePanelProps> = ({
 
   return (
     <div
-      className={`pointer-events-auto absolute bottom-4 z-20 w-[320px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-white/[0.08] bg-[#131B2E]/96 text-xs text-slate-100 shadow-2xl backdrop-blur-md transition-all ${
-        offsetRight ? 'left-[296px]' : 'left-4'
+      className={`pointer-events-auto absolute bottom-4 z-20 flex max-h-[calc(100%-24px)] w-[320px] flex-col overflow-hidden rounded-xl border border-white/[0.08] bg-[#131B2E]/96 text-xs text-slate-100 shadow-2xl backdrop-blur-md transition-all ${
+        offsetRight
+          ? 'left-[328px] max-w-[calc(100vw-344px)]'
+          : 'left-4 max-w-[calc(100vw-2rem)]'
       }`}
     >
       {/* Top Row: Flag + City • Country + Status/Close */}
-      <div className="flex items-center justify-between gap-2 border-b border-white/[0.07] bg-[#0F172A]/80 px-3.5 py-2.5">
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/[0.07] bg-[#0F172A]/80 px-3.5 py-2.5">
         <div className="flex min-w-0 items-center gap-2">
           {!geo.isSea && (
             <NationFlag
@@ -184,7 +186,7 @@ export const ProvincePanel: React.FC<ProvincePanelProps> = ({
       </div>
 
       {/* Body */}
-      <div className="space-y-2.5 p-3">
+      <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto p-3">
         {/* Occupation / Devastation compact notice if applicable */}
         {(isOccupied || (prov.devastation ?? 0) >= 10) && (
           <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-lg border border-white/[0.07] bg-[#182235] px-2.5 py-1.5 text-[10.5px]">

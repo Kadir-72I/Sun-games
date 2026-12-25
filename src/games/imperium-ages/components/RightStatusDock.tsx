@@ -24,8 +24,32 @@ export const RightStatusDock: React.FC<RightStatusDockProps> = ({
   const myRoutes = (state.armyRoutes ?? []).filter((r) => r.nationId === playerId);
   const news = state.newsFeed.slice(0, 12);
 
+  if (collapsed) {
+    return (
+      <button
+        type="button"
+        onClick={() => setCollapsed(false)}
+        title="Aktif Savaşlar, Rotalar ve Haberleri Genişlet"
+        className="pointer-events-auto absolute right-4 top-3 z-20 flex items-center gap-2 rounded-full border border-white/[0.08] bg-[#131B2E]/95 px-3 py-1.5 text-[11px] font-semibold text-slate-200 shadow-lg backdrop-blur-md transition hover:border-[#D4A351]/40 hover:text-white"
+      >
+        <Swords className={`h-3.5 w-3.5 ${myWars.length > 0 ? 'text-[#EF4444]' : 'text-slate-400'}`} />
+        <span>
+          {myWars.length > 0
+            ? `Aktif Savaşlar (${myWars.length})`
+            : myRoutes.length > 0
+              ? `Aktif Rotalar (${myRoutes.length})`
+              : 'Savaş & Haberler'}
+        </span>
+        {myWars.length > 0 && myRoutes.length > 0 && (
+          <span className="font-mono text-[10px] text-[#D4A351]">• {myRoutes.length} Rota</span>
+        )}
+        <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+      </button>
+    );
+  }
+
   return (
-    <div className="pointer-events-auto absolute right-4 top-3 z-20 w-[264px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-white/[0.08] bg-[#131B2E]/95 text-xs text-slate-100 shadow-xl backdrop-blur-md">
+    <div className="pointer-events-auto absolute right-4 top-3 z-20 w-[268px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-white/[0.08] bg-[#131B2E]/95 text-xs text-slate-100 shadow-xl backdrop-blur-md">
       {/* Header Tabs */}
       <div className="flex items-center justify-between border-b border-white/[0.06] bg-[#0F172A]/80 px-2 py-1.5">
         <div className="flex items-center gap-1">

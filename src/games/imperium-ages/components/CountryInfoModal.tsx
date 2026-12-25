@@ -154,7 +154,7 @@ export const CountryInfoModal: React.FC<CountryInfoModalProps> = ({
   const hasSpy = (player?.spyTargetIds ?? []).includes(nationId);
 
   return (
-    <aside className="pointer-events-auto absolute bottom-4 left-4 top-16 z-30 flex w-[296px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-xl border border-white/[0.08] bg-[#131B2E]/96 text-slate-100 shadow-2xl backdrop-blur-md">
+    <aside className="pointer-events-auto absolute bottom-4 left-4 top-[64px] z-30 flex max-h-[calc(100%-80px)] w-[296px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-xl border border-white/[0.08] bg-[#131B2E]/96 text-slate-100 shadow-2xl backdrop-blur-md">
       {/* Top Banner */}
       <div
         className="flex items-center justify-between gap-2 border-b border-white/[0.08] px-3.5 py-2.5"

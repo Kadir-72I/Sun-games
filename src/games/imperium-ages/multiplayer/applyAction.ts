@@ -236,7 +236,7 @@ export function applyHumanAction(
       return { ok: r.ok, message: r.message, tone: r.ok ? 'ok' : 'err', sound: r.ok ? 'coin' : undefined };
     }
     case 'tech': {
-      const ok = allocateTechPoint(state, nationId, action.branch);
+      const ok = allocateTechPoint(state, nationId, action.branch, action.amount ?? 1);
       return { ok, tone: ok ? 'ok' : 'err', sound: ok ? 'coin' : undefined };
     }
     case 'tech_bulk': {
