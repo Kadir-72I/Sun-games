@@ -1,3 +1,4 @@
+import { loadGameSave, saveGameSave } from '../../engine/storage';
 import {
   BRAWLER_LIST,
   createInitialQuests,
@@ -12,7 +13,8 @@ import {
 import type { BrawlerId, BrawlSaveData, MatchResultSummary, StarrDropRarity } from './types';
 
 export const SUN_BRAWL_GAME_ID = 'sun-brawl';
-const SAVE_KEY = 'sun_games_sun_brawl_v1';
+const LEGACY_SAVE_KEY = 'sun_games_sun_brawl_v1';
+const CENTRAL_SAVE_KEY = `sun-games:v1:game:${SUN_BRAWL_GAME_ID}`;
 
 export function createDefaultBrawlSave(): BrawlSaveData {
   const levels = {} as Record<BrawlerId, number>;
@@ -48,37 +50,50 @@ export function createDefaultBrawlSave(): BrawlSaveData {
   };
 }
 
+function normalizeBrawlSave(parsed: Partial<BrawlSaveData>, def: BrawlSaveData): BrawlSaveData {
+  return {
+    ...def,
+    ...parsed,
+    gems: typeof parsed.gems === 'number' ? parsed.gems : def.gems,
+    passXp: typeof parsed.passXp === 'number' ? parsed.passXp : def.passXp,
+    passTier: typeof parsed.passTier === 'number' && parsed.passTier >= 1 ? parsed.passTier : def.passTier,
+    claimedPassTiers: Array.isArray(parsed.claimedPassTiers) ? parsed.claimedPassTiers : [],
+    quests:
+      Array.isArray(parsed.quests) && parsed.quests.length > 0
+        ? parsed.quests
+        : def.quests,
+    brawlerLevels: { ...def.brawlerLevels, ...(parsed.brawlerLevels ?? {}) },
+    brawlerTrophies: { ...def.brawlerTrophies, ...(parsed.brawlerTrophies ?? {}) },
+    unlockedBrawlers:
+      Array.isArray(parsed.unlockedBrawlers) && parsed.unlockedBrawlers.length > 0
+        ? parsed.unlockedBrawlers
+        : def.unlockedBrawlers,
+    unlockedStarPowers: Array.isArray(parsed.unlockedStarPowers)
+      ? parsed.unlockedStarPowers
+      : [],
+    claimedMilestones: Array.isArray(parsed.claimedMilestones) ? parsed.claimedMilestones : [],
+    unlockedAchievements: Array.isArray(parsed.unlockedAchievements)
+      ? parsed.unlockedAchievements
+      : [],
+  };
+}
+
 export function loadBrawlSave(): BrawlSaveData {
   const def = createDefaultBrawlSave();
   try {
-    const raw = localStorage.getItem(SAVE_KEY);
-    if (!raw) return def;
-    const parsed = JSON.parse(raw) as Partial<BrawlSaveData>;
-    return {
-      ...def,
-      ...parsed,
-      gems: typeof parsed.gems === 'number' ? parsed.gems : def.gems,
-      passXp: typeof parsed.passXp === 'number' ? parsed.passXp : def.passXp,
-      passTier: typeof parsed.passTier === 'number' && parsed.passTier >= 1 ? parsed.passTier : def.passTier,
-      claimedPassTiers: Array.isArray(parsed.claimedPassTiers) ? parsed.claimedPassTiers : [],
-      quests:
-        Array.isArray(parsed.quests) && parsed.quests.length > 0
-          ? parsed.quests
-          : def.quests,
-      brawlerLevels: { ...def.brawlerLevels, ...(parsed.brawlerLevels ?? {}) },
-      brawlerTrophies: { ...def.brawlerTrophies, ...(parsed.brawlerTrophies ?? {}) },
-      unlockedBrawlers:
-        Array.isArray(parsed.unlockedBrawlers) && parsed.unlockedBrawlers.length > 0
-          ? parsed.unlockedBrawlers
-          : def.unlockedBrawlers,
-      unlockedStarPowers: Array.isArray(parsed.unlockedStarPowers)
-        ? parsed.unlockedStarPowers
-        : [],
-      claimedMilestones: Array.isArray(parsed.claimedMilestones) ? parsed.claimedMilestones : [],
-      unlockedAchievements: Array.isArray(parsed.unlockedAchievements)
-        ? parsed.unlockedAchievements
-        : [],
-    };
+    const hasCentral = typeof localStorage !== 'undefined' && Boolean(localStorage.getItem(CENTRAL_SAVE_KEY));
+    if (hasCentral) {
+      const parsed = loadGameSave<BrawlSaveData>(SUN_BRAWL_GAME_ID, def);
+      return normalizeBrawlSave(parsed, def);
+    }
+    // Auto-migrate legacy 'sun_games_sun_brawl_v1' save into central storage + Supabase cloud sync!
+    const legacyRaw = typeof localStorage !== 'undefined' ? localStorage.getItem(LEGACY_SAVE_KEY) : null;
+    if (legacyRaw) {
+      const migrated = normalizeBrawlSave(JSON.parse(legacyRaw) as Partial<BrawlSaveData>, def);
+      saveGameSave(SUN_BRAWL_GAME_ID, migrated);
+      return migrated;
+    }
+    return def;
   } catch {
     return def;
   }
@@ -88,7 +103,7 @@ export function saveBrawlData(data: BrawlSaveData): void {
   try {
     data.highestTrophies = Math.max(data.highestTrophies, data.trophies);
     data.lastPlayedAt = Date.now();
-    localStorage.setItem(SAVE_KEY, JSON.stringify(data));
+    saveGameSave(SUN_BRAWL_GAME_ID, data);
   } catch {
     // ignore storage quota errors
   }
@@ -137,6 +152,7 @@ export function applyMatchProgression(save: BrawlSaveData, res: MatchResultSumma
       matchesPlayed: save.matchesPlayed + 1,
       matchesWon: save.matchesWon + (res.won ? 1 : 0),
       totalKills: save.totalKills + res.kills,
+      totalGoals: (save.totalGoals ?? 0) + (res.goalsScored ?? 0),
       unlockedAchievements: [...save.unlockedAchievements],
     },
     xpGain,
@@ -147,6 +163,7 @@ export function applyMatchProgression(save: BrawlSaveData, res: MatchResultSumma
   };
   if (res.won) unlock('first_win');
   if (res.mode === 'showdown' && res.rank === 1) unlock('showdown_king');
+  if (next.totalGoals >= 5) unlock('hat_trick');
   if (res.mode === 'knockout' && res.won) unlock('knockout_ace');
   if (res.mode === 'heist' && res.won) unlock('heist_crusher');
   if (res.hyperUsed) unlock('hyper_master');
@@ -228,7 +245,7 @@ export function claimSunPassTier(
   save: BrawlSaveData,
   tier: number,
 ): { ok: boolean; save: BrawlSaveData; msg: string } {
-  if (tier >= save.passTier || save.claimedPassTiers.includes(tier)) {
+  if (tier < 1 || tier > save.passTier || save.claimedPassTiers.includes(tier)) {
     return { ok: false, save, msg: 'Bu kademe henüz açılmadı.' };
   }
   const reward = getSunPassTierReward(tier);

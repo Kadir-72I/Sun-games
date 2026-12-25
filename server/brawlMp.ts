@@ -460,6 +460,10 @@ export function attachBrawlRoomServer(httpServer: HttpServer | null | undefined)
             room.players.find((p) => !p.connected);
           if (disc) {
             leaveRoom(ws, true);
+            if (disc.botTakeoverTimer) {
+              clearTimeout(disc.botTakeoverTimer);
+              disc.botTakeoverTimer = undefined;
+            }
             disc.ws = ws;
             disc.connected = true;
             disc.disconnectedAt = undefined;
@@ -468,6 +472,15 @@ export function attachBrawlRoomServer(httpServer: HttpServer | null | undefined)
             meta.roomCode = code;
             meta.isSpectator = false;
             sendJson(ws, { type: 'welcome', playerId: disc.id, localHost: lanDiscovery.getLocalHostAddress() });
+            const host = room.players.find((p) => p.id === room.hostId && p.connected);
+            if (host && host.id !== disc.id) {
+              sendJson(host.ws, {
+                type: 'player_bot_takeover',
+                playerId: disc.id,
+                playerName: disc.name,
+                active: false,
+              });
+            }
             sendJson(ws, { type: 'match_start', room: serializeRoom(room), reconnected: true });
             broadcastRoom(room);
             return;

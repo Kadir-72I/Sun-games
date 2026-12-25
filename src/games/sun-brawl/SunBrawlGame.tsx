@@ -5,7 +5,6 @@ import {
   Flame,
   LogOut,
   MessageSquare,
-  RotateCcw,
   Skull,
   Zap,
 } from 'lucide-react';
@@ -18,12 +17,13 @@ import { consumePendingInvite, type MpChatMessage } from '../../engine/mpUtils';
 import type { GameComponentProps } from '../../engine/types';
 import { useParty } from '../../portal/PartyContext';
 import { preloadBrawlAssets } from './assets';
+import { brawlAudio } from './audio';
 import { BrawlLobby } from './components/BrawlLobby';
 import { PostMatchScreen } from './components/PostMatchScreen';
 import { StarrDropModal } from './components/StarrDropModal';
 import { BRAWLERS, MODE_META } from './data';
 import { BrawlMpClient } from './multiplayer';
-import { renderBrawlArena, type ActiveAimPreview } from './renderer';
+import { computeBrawlCameraZoom, renderBrawlArena, type ActiveAimPreview } from './renderer';
 import { applyMatchProgression, hasStarPowerUnlocked, loadBrawlSave } from './save';
 import { SunBrawlSimulation, type MatchStartConfig } from './simulation';
 import type {
@@ -48,6 +48,7 @@ interface LiveHudState {
   countdownSec: number;
   blueGoals: number;
   redGoals: number;
+  overtimeActive: boolean;
   knockoutRoundsBlue: number;
   knockoutRoundsRed: number;
   knockoutRoundNum: number;
@@ -106,6 +107,9 @@ export const SunBrawlGame: React.FC<GameComponentProps> = () => {
   const rewardedRef = useRef(false);
   const queuedPinRef = useRef<BrawlPinKind | null>(null);
   const queuedHyperRef = useRef(false);
+  const queuedAutoFireRef = useRef(false);
+  const queuedAutoGadgetRef = useRef(false);
+  const queuedAutoSuperRef = useRef(false);
 
   // === LAN MULTIPLAYER ===
   const mpClientRef = useRef<BrawlMpClient | null>(null);
@@ -131,9 +135,40 @@ export const SunBrawlGame: React.FC<GameComponentProps> = () => {
   useEffect(() => {
     preloadBrawlAssets();
     return () => {
+      brawlAudio.stopMusic();
       mpClientRef.current?.disconnect();
     };
   }, []);
+
+  // Dynamic Brawl Stars Style Music Mode Switcher (Lobby / Match / Final-Stretch Intense)
+  useEffect(() => {
+    if (!activeMatch) {
+      brawlAudio.setMusicMode('lobby');
+      return;
+    }
+    if (result) {
+      brawlAudio.setMusicMode('none');
+      return;
+    }
+    const isIntense = Boolean(
+      hud &&
+        (hud.overtimeActive ||
+          hud.countdownTeam !== null ||
+          (hud.mode === 'showdown' && hud.aliveCount <= 3) ||
+          ((hud.mode === 'brawl_ball' || hud.mode === 'heist') && hud.matchTimerSec <= 20) ||
+          (hud.mode === 'knockout' && hud.knockoutGasInSec <= 10)),
+    );
+    brawlAudio.setMusicMode(isIntense ? 'match_intense' : 'match');
+  }, [
+    activeMatch,
+    result,
+    hud?.overtimeActive,
+    hud?.countdownTeam,
+    hud?.mode,
+    hud?.aliveCount,
+    hud?.matchTimerSec,
+    hud?.knockoutGasInSec,
+  ]);
 
   const applyMatchRewards = useCallback((res: MatchResultSummary) => {
     if (rewardedRef.current) return;
@@ -177,6 +212,7 @@ export const SunBrawlGame: React.FC<GameComponentProps> = () => {
         window.setTimeout(() => setMpHostMigratedName(null), 4000);
       },
       onBotTakeover: (pid, playerName, active) => {
+        simRef.current?.setPlayerBotTakeover(pid, active);
         setMpBotTakeovers((prev) => {
           const next = { ...prev };
           if (active) next[pid] = playerName;
@@ -339,8 +375,9 @@ export const SunBrawlGame: React.FC<GameComponentProps> = () => {
 
       const local = sim.getLocalFighter();
       const mv = input.getMoveVector();
-      const worldMouseX = input.mouseX - rect.width * 0.5 + camX;
-      const worldMouseY = input.mouseY - rect.height * 0.5 + camY;
+      const camZoom = computeBrawlCameraZoom(rect.width, rect.height);
+      const worldMouseX = (input.mouseX - rect.width * 0.5) / camZoom + camX;
+      const worldMouseY = (input.mouseY - rect.height * 0.5) / camZoom + camY;
       const aimAngle = local ? Math.atan2(worldMouseY - local.y, worldMouseX - local.x) : 0;
       const aimDist = local ? Math.hypot(worldMouseX - local.x, worldMouseY - local.y) : 200;
 
@@ -368,11 +405,14 @@ export const SunBrawlGame: React.FC<GameComponentProps> = () => {
       }
 
       let fire = false;
-      let autoFire = false;
+      let autoFire = queuedAutoFireRef.current;
       let superFire = false;
-      let autoSuper = false;
+      let autoSuper = queuedAutoSuperRef.current;
       let gadget = false;
-      let autoGadget = false;
+      let autoGadget = queuedAutoGadgetRef.current;
+      queuedAutoFireRef.current = false;
+      queuedAutoSuperRef.current = false;
+      queuedAutoGadgetRef.current = false;
 
       if (primaryDown && !prevPrimaryDown) {
         holdKind = 'primary';
@@ -490,6 +530,7 @@ export const SunBrawlGame: React.FC<GameComponentProps> = () => {
           countdownSec: Math.ceil(sim.countdownSec),
           blueGoals: sim.blueGoals,
           redGoals: sim.redGoals,
+          overtimeActive: sim.overtimeActive,
           knockoutRoundsBlue: sim.knockoutRoundsBlue,
           knockoutRoundsRed: sim.knockoutRoundsRed,
           knockoutRoundNum: sim.knockoutRoundNum,
@@ -679,6 +720,11 @@ export const SunBrawlGame: React.FC<GameComponentProps> = () => {
                     <span className="text-sky-400">{hud.blueGoals}</span>
                     <span className="text-slate-400">-</span>
                     <span className="text-rose-400">{hud.redGoals}</span>
+                    {hud.overtimeActive && (
+                      <span className="animate-pulse rounded border border-black bg-amber-400 px-1.5 py-0.5 text-[10px] text-slate-950">
+                        ⚡ UZATMA
+                      </span>
+                    )}
                     <span className="text-xs text-slate-300">
                       ({Math.floor(hud.matchTimerSec / 60)}:
                       {String(hud.matchTimerSec % 60).padStart(2, '0')})
@@ -883,26 +929,42 @@ export const SunBrawlGame: React.FC<GameComponentProps> = () => {
               </div>
             </div>
 
-            {/* Bottom-Right: Attack + Gadget + SUPER Circles with Explicit Keyboard Key Badges! */}
+            {/* Bottom-Right: Clickable Attack + Gadget + Hypercharge + SUPER Circles with Key Badges! */}
             <div className="flex items-end gap-3">
-              {/* Primary Attack Keybind Indicator */}
+              {/* Primary Attack Circular Button (Clickable Auto-Aim + Keybind Indicator) */}
               <div className="flex flex-col items-center">
-                <div className="flex h-15 w-15 flex-col items-center justify-center rounded-full border-4 border-black bg-gradient-to-b from-rose-400 to-red-600 text-white shadow-[0_4px_0_#000]">
+                <button
+                  type="button"
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    queuedAutoFireRef.current = true;
+                  }}
+                  title="Ana Saldırı — Tıkla: Oto-Nişan (Sol Tık / Space)"
+                  className="pointer-events-auto flex h-15 w-15 flex-col items-center justify-center rounded-full border-4 border-black bg-gradient-to-b from-rose-400 to-red-600 text-white shadow-[0_4px_0_#000] transition hover:scale-105 active:translate-y-0.5"
+                >
                   <Crosshair className="h-5 w-5" />
                   <div className="font-mono text-[10px] font-black">{Math.floor(hud.ammo)}/3</div>
-                </div>
+                </button>
                 <span className="mt-1 rounded-md border-2 border-black bg-slate-950/92 px-1.5 py-0.5 font-mono text-[9px] font-black text-rose-300 shadow">
                   SOL / SPACE
                 </span>
               </div>
 
-              {/* Emerald Gadget Circular Button with Explicit [Q / F] Badge */}
+              {/* Emerald Gadget Circular Button (Clickable Auto-Aim + [Q / F] Badge) */}
               <div className="flex flex-col items-center">
-                <div
-                  className={`flex h-16 w-16 flex-col items-center justify-center rounded-full border-4 border-black text-center shadow-[0_4px_0_#000] ${
+                <button
+                  type="button"
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    if (hud.gadgetsLeft > 0 && hud.gadgetCooldown <= 0) {
+                      queuedAutoGadgetRef.current = true;
+                    }
+                  }}
+                  title={`${spec.gadgetName}: ${spec.gadgetDesc}`}
+                  className={`pointer-events-auto flex h-16 w-16 flex-col items-center justify-center rounded-full border-4 border-black text-center shadow-[0_4px_0_#000] transition ${
                     hud.gadgetsLeft > 0 && hud.gadgetCooldown <= 0
-                      ? 'bg-gradient-to-b from-emerald-300 to-emerald-500 text-slate-950'
-                      : 'bg-slate-800/90 text-slate-400'
+                      ? 'bg-gradient-to-b from-emerald-300 to-emerald-500 text-slate-950 hover:scale-105 active:translate-y-0.5'
+                      : 'cursor-not-allowed bg-slate-800/90 text-slate-400'
                   }`}
                 >
                   <Zap className="h-4 w-4" />
@@ -910,7 +972,7 @@ export const SunBrawlGame: React.FC<GameComponentProps> = () => {
                   <div className="font-mono text-[11px] font-black">
                     {hud.gadgetCooldown > 0 ? `${hud.gadgetCooldown}s` : `${hud.gadgetsLeft}/3`}
                   </div>
-                </div>
+                </button>
                 <span className="mt-1 rounded-md border-2 border-black bg-slate-950/92 px-2 py-0.5 font-mono text-[9px] font-black text-emerald-300 shadow">
                   Q / F
                 </span>
@@ -920,7 +982,8 @@ export const SunBrawlGame: React.FC<GameComponentProps> = () => {
               <div className="flex flex-col items-center">
                 <button
                   type="button"
-                  onClick={() => {
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
                     if (hud.hyperCharge >= 100 && hud.hyperTimer <= 0) {
                       queuedHyperRef.current = true;
                     }
@@ -956,13 +1019,21 @@ export const SunBrawlGame: React.FC<GameComponentProps> = () => {
                 </span>
               </div>
 
-              {/* Golden SUPER Circular Charge Gauge with Explicit [SAĞ / E] Badge */}
+              {/* Golden SUPER Circular Charge Gauge (Clickable Auto-Super + [SAĞ / E] Badge) */}
               <div className="flex flex-col items-center">
-                <div
-                  className={`relative flex h-22 w-22 flex-col items-center justify-center rounded-full border-4 border-black text-center shadow-[0_5px_0_#000] transition ${
+                <button
+                  type="button"
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    if (hud.superCharge >= 100) {
+                      queuedAutoSuperRef.current = true;
+                    }
+                  }}
+                  title={`${spec.superName}: ${spec.superDesc}`}
+                  className={`pointer-events-auto relative flex h-22 w-22 flex-col items-center justify-center rounded-full border-4 border-black text-center shadow-[0_5px_0_#000] transition ${
                     hud.superCharge >= 100
-                      ? 'animate-pulse bg-gradient-to-b from-yellow-300 via-amber-400 to-orange-500 text-slate-950 shadow-[0_0_28px_rgba(250,204,21,0.9)]'
-                      : 'bg-[#0e1f52]/95 text-amber-200'
+                      ? 'animate-pulse bg-gradient-to-b from-yellow-300 via-amber-400 to-orange-500 text-slate-950 shadow-[0_0_28px_rgba(250,204,21,0.9)] hover:scale-105 active:translate-y-0.5'
+                      : 'cursor-not-allowed bg-[#0e1f52]/95 text-amber-200'
                   }`}
                   style={{
                     backgroundImage:
@@ -982,7 +1053,7 @@ export const SunBrawlGame: React.FC<GameComponentProps> = () => {
                     </div>
                     <div className="max-w-[54px] truncate text-[8px] font-bold">{spec.superName}</div>
                   </div>
-                </div>
+                </button>
                 <span className="mt-1 rounded-md border-2 border-black bg-slate-950/92 px-2 py-0.5 font-mono text-[9px] font-black text-amber-300 shadow">
                   SAĞ TIK / E
                 </span>
@@ -994,43 +1065,32 @@ export const SunBrawlGame: React.FC<GameComponentProps> = () => {
 
       {/* === 2-STAGE BRAWL STARS POST-MATCH MVP & REWARDS SCREEN === */}
       {result && (
-        <>
-          <PostMatchScreen
-            result={result}
-            save={save}
-            isMultiplayer={activeMatch.config.isMultiplayer}
-            onOpenStarrDrop={() => setOpenRewardStarr(true)}
-            onReplay={() => {
-              if (activeMatch.config.isMultiplayer) {
-                mpClientRef.current?.voteRematch();
-                return;
-              }
-              const prevCfg = { ...activeMatch.config };
-              rewardedRef.current = false;
-              setResult(null);
-              setActiveMatch(null);
-              setTimeout(() => setActiveMatch({ isHost: true, config: prevCfg }), 20);
-            }}
-            onExit={() => {
-              if (mpRoom && activeMatch.isHost) mpClientRef.current?.send({ type: 'return_lobby' });
-              setActiveMatch(null);
-              setResult(null);
-            }}
-          />
-          {activeMatch.config.isMultiplayer && mpRoom && !activeMatch.isSpectator && (
-            <div className="pointer-events-auto fixed bottom-4 left-1/2 z-50 -translate-x-1/2 flex items-center gap-3 rounded-2xl border-3 border-black bg-[#0d1c47]/95 px-4 py-2 text-xs font-black text-white shadow-2xl">
-              <button
-                type="button"
-                onClick={() => mpClientRef.current?.voteRematch()}
-                className="inline-flex items-center gap-1.5 rounded-xl border-2 border-black bg-emerald-400 px-3.5 py-1.5 text-xs font-black text-slate-950 hover:brightness-110"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                Tekrar Oyna ({mpRoom.rematchVotes?.length ?? 0}/{mpRoom.players.filter((p) => p.connected !== false).length})
-              </button>
-              <span className="text-sky-200">Tüm oyuncular oy verince otomatik rövanş başlar!</span>
-            </div>
-          )}
-        </>
+        <PostMatchScreen
+          result={result}
+          save={save}
+          isMultiplayer={activeMatch.config.isMultiplayer}
+          isSpectator={Boolean(activeMatch.isSpectator)}
+          rematchVotes={mpRoom?.rematchVotes?.length ?? 0}
+          rematchTotal={mpRoom ? mpRoom.players.filter((p) => p.connected !== false).length : 0}
+          hasVotedRematch={Boolean(mpRoom?.rematchVotes?.includes(mpPlayerId))}
+          onOpenStarrDrop={() => setOpenRewardStarr(true)}
+          onReplay={() => {
+            if (activeMatch.config.isMultiplayer) {
+              mpClientRef.current?.voteRematch();
+              return;
+            }
+            const prevCfg = { ...activeMatch.config };
+            rewardedRef.current = false;
+            setResult(null);
+            setActiveMatch(null);
+            setTimeout(() => setActiveMatch({ isHost: true, config: prevCfg }), 20);
+          }}
+          onExit={() => {
+            if (mpRoom && activeMatch.isHost) mpClientRef.current?.send({ type: 'return_lobby' });
+            setActiveMatch(null);
+            setResult(null);
+          }}
+        />
       )}
 
       {openRewardStarr && save.pendingStarrDrops > 0 && (

@@ -233,11 +233,16 @@ export interface FighterEntity {
   // Stream burst queue (Revolt)
   burstQueue: { delay: number; angle: number; damage: number; isSuper: boolean; speed: number; range: number; color: string }[];
   // Bot AI
+  aiSlotIndex: number;
   aiTargetX: number;
   aiTargetY: number;
   aiPath: { x: number; y: number }[];
   aiThinkTimer: number;
   aiFireCooldown: number;
+  aiBurstLeft: number;
+  aiStuckSec: number;
+  aiLastX: number;
+  aiLastY: number;
   aiStrafeDir: number;
   aiSightSec: number;
   recoilKick: number;
@@ -423,6 +428,7 @@ export interface MatchResultSummary {
   kills: number;
   deaths: number;
   damageDealt: number;
+  goalsScored?: number;
   trophiesDelta: number;
   goldEarned: number;
   xpEarned: number;
@@ -435,6 +441,20 @@ export interface MatchResultSummary {
   mvpId: string;
   playerStats: FighterMatchStat[];
 }
+
+export type BrawlNetEvent =
+  | { kind: 'attack'; x: number; y: number; angle: number; attackType: string; color: string; isSuper?: boolean }
+  | { kind: 'hit'; x: number; y: number; dmg: number; heavy?: boolean; crit?: boolean; heal?: boolean }
+  | { kind: 'explosion'; x: number; y: number; radius: number; color: string; big?: boolean }
+  | { kind: 'wall_break'; x: number; y: number }
+  | { kind: 'kill'; x: number; y: number; color: string }
+  | { kind: 'super'; x: number; y: number; color: string }
+  | { kind: 'hyper'; x: number; y: number }
+  | { kind: 'gadget'; x: number; y: number; color: string }
+  | { kind: 'goal'; x: number; y: number }
+  | { kind: 'pickup'; x: number; y: number; isGem: boolean }
+  | { kind: 'overtime' }
+  | { kind: 'gong' };
 
 export interface BrawlRoomListing {
   game: 'solaris' | 'imperium' | 'brawl' | 'buckshot';

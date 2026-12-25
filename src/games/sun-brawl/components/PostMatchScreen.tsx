@@ -22,6 +22,10 @@ interface PostMatchScreenProps {
   result: MatchResultSummary;
   save: BrawlSaveData;
   isMultiplayer: boolean;
+  isSpectator?: boolean;
+  rematchVotes?: number;
+  rematchTotal?: number;
+  hasVotedRematch?: boolean;
   onOpenStarrDrop: () => void;
   onReplay: () => void;
   onExit: () => void;
@@ -31,6 +35,10 @@ export const PostMatchScreen: React.FC<PostMatchScreenProps> = ({
   result,
   save,
   isMultiplayer,
+  isSpectator = false,
+  rematchVotes = 0,
+  rematchTotal = 0,
+  hasVotedRematch = false,
   onOpenStarrDrop,
   onReplay,
   onExit,
@@ -439,7 +447,7 @@ export const PostMatchScreen: React.FC<PostMatchScreenProps> = ({
         </button>
 
         <div className="flex items-center gap-3">
-          {!isMultiplayer && (
+          {!isMultiplayer ? (
             <button
               type="button"
               onClick={onReplay}
@@ -448,6 +456,26 @@ export const PostMatchScreen: React.FC<PostMatchScreenProps> = ({
               <RotateCcw className="h-5 w-5 skew-x-6" />
               <span className="skew-x-6">TEKRAR OYNA</span>
             </button>
+          ) : (
+            !isSpectator && (
+              <button
+                type="button"
+                onClick={onReplay}
+                disabled={hasVotedRematch}
+                className={`flex -skew-x-6 items-center gap-2 rounded-2xl border-4 border-black px-7 py-3.5 text-base font-black uppercase tracking-wider shadow-[0_6px_0_#000] transition ${
+                  hasVotedRematch
+                    ? 'bg-emerald-500 text-slate-950 opacity-90'
+                    : 'bg-gradient-to-b from-emerald-300 via-emerald-400 to-green-500 text-slate-950 hover:brightness-110 active:translate-y-0.5'
+                }`}
+              >
+                <RotateCcw className="h-5 w-5 skew-x-6" />
+                <span className="skew-x-6">
+                  {hasVotedRematch
+                    ? `RÖVANŞ OYU VERİLDİ ✓ (${rematchVotes}/${Math.max(1, rematchTotal)})`
+                    : `RÖVANŞ İSTE (${rematchVotes}/${Math.max(1, rematchTotal)})`}
+                </span>
+              </button>
+            )
           )}
           <button
             type="button"

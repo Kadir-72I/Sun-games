@@ -7,6 +7,7 @@ import type {
   BrawlDifficulty,
   BrawlerId,
   BrawlMode,
+  BrawlNetEvent,
   BrawlPinKind,
   BrawlPlayerInput,
   CrateEntity,
@@ -45,29 +46,66 @@ export interface MatchStartConfig {
 
 const BOT_DIFF_PARAMS: Record<
   BrawlDifficulty,
-  { reactionSec: number; aimJitter: number; fireCooldownMin: number; fireCooldownVar: number; superChance: number }
+  {
+    reactionSec: number;
+    aimJitter: number;
+    fireCooldownMin: number;
+    fireCooldownVar: number;
+    superChance: number;
+    leadFactor: number;
+    burstShots: number;
+    burstGap: number;
+    dodgeWeight: number;
+    gadgetChance: number;
+  }
 > = {
   easy: {
-    reactionSec: 0.72,
-    aimJitter: 0.34,
-    fireCooldownMin: 1.05,
-    fireCooldownVar: 0.65,
-    superChance: 0.35,
+    reactionSec: 0.58,
+    aimJitter: 0.28,
+    fireCooldownMin: 0.92,
+    fireCooldownVar: 0.5,
+    superChance: 0.4,
+    leadFactor: 0.25,
+    burstShots: 1,
+    burstGap: 0.36,
+    dodgeWeight: 0,
+    gadgetChance: 0.3,
   },
   normal: {
-    reactionSec: 0.45,
-    aimJitter: 0.22,
-    fireCooldownMin: 0.78,
-    fireCooldownVar: 0.45,
-    superChance: 0.6,
+    reactionSec: 0.3,
+    aimJitter: 0.14,
+    fireCooldownMin: 0.62,
+    fireCooldownVar: 0.32,
+    superChance: 0.72,
+    leadFactor: 0.68,
+    burstShots: 2,
+    burstGap: 0.26,
+    dodgeWeight: 0.62,
+    gadgetChance: 0.58,
   },
   hard: {
-    reactionSec: 0.24,
-    aimJitter: 0.11,
-    fireCooldownMin: 0.52,
-    fireCooldownVar: 0.3,
-    superChance: 0.85,
+    reactionSec: 0.14,
+    aimJitter: 0.055,
+    fireCooldownMin: 0.4,
+    fireCooldownVar: 0.18,
+    superChance: 0.92,
+    leadFactor: 0.96,
+    burstShots: 3,
+    burstGap: 0.2,
+    dodgeWeight: 0.95,
+    gadgetChance: 0.85,
   },
+};
+
+const ATTACK_PROJ_SPEED: Record<string, number> = {
+  shotgun: 690,
+  stream: 820,
+  melee: 540,
+  wave: 520,
+  bounce: 640,
+  lob: 480,
+  sniper: 1080,
+  poison_fan: 740,
 };
 
 export class SunBrawlSimulation {
@@ -119,6 +157,11 @@ export class SunBrawlSimulation {
   public blueGoals = 0;
   public redGoals = 0;
   public goalResetTimer = 0;
+  public overtimeActive = false;
+
+  // Compact MP delta state & audio/VFX events
+  private brokenTileSet = new Set<number>();
+  private pendingNetEvents: BrawlNetEvent[] = [];
 
   // Knockout state (3v3 Bo3)
   public knockoutRoundsBlue = 0;
@@ -165,6 +208,25 @@ export class SunBrawlSimulation {
     this.inputs.set(playerId, input);
   }
 
+  /** Real MP Bot Takeover: flips fighter between AI and human cleanly on disconnect/reconnect! */
+  public setPlayerBotTakeover(playerId: string, botActive: boolean): void {
+    const f = this.fighters.find((x) => x.id === playerId);
+    if (!f) return;
+    f.isHuman = !botActive;
+    f.aiPath = [];
+    f.aiThinkTimer = 0;
+    if (botActive) {
+      this.inputs.delete(playerId);
+    }
+  }
+
+  private pushNetEvent(ev: BrawlNetEvent): void {
+    if (!this.isMultiplayer) return;
+    if (this.pendingNetEvents.length < 28) {
+      this.pendingNetEvents.push(ev);
+    }
+  }
+
   public getTile(col: number, row: number): TileKind {
     if (col < 0 || row < 0 || col >= this.map.cols || row >= this.map.rows) return 'steel';
     return this.map.tiles[row * this.map.cols + col];
@@ -172,7 +234,72 @@ export class SunBrawlSimulation {
 
   public setTile(col: number, row: number, kind: TileKind): void {
     if (col < 0 || row < 0 || col >= this.map.cols || row >= this.map.rows) return;
-    this.map.tiles[row * this.map.cols + col] = kind;
+    const idx = row * this.map.cols + col;
+    const prev = this.map.tiles[idx];
+    this.map.tiles[idx] = kind;
+    if (kind === 'floor' && (prev === 'wall' || prev === 'bush')) {
+      this.brokenTileSet.add(idx);
+    }
+  }
+
+  /** Snap any world coordinate to the nearest walkable tile center so bots never target inside walls/water. */
+  private snapToWalkable(x: number, y: number): { x: number; y: number } {
+    const cols = this.map.cols;
+    const rows = this.map.rows;
+    const c0 = Math.max(1, Math.min(cols - 2, Math.floor(x / TILE_SIZE)));
+    const r0 = Math.max(1, Math.min(rows - 2, Math.floor(y / TILE_SIZE)));
+    if (this.isWalkableTile(c0, r0)) return { x, y };
+    for (let rad = 1; rad <= 4; rad++) {
+      let best: { x: number; y: number } | null = null;
+      let bestD = Infinity;
+      for (let dr = -rad; dr <= rad; dr++) {
+        for (let dc = -rad; dc <= rad; dc++) {
+          const nc = c0 + dc;
+          const nr = r0 + dr;
+          if (nc <= 0 || nr <= 0 || nc >= cols - 1 || nr >= rows - 1) continue;
+          if (!this.isWalkableTile(nc, nr)) continue;
+          const wx = (nc + 0.5) * TILE_SIZE;
+          const wy = (nr + 0.5) * TILE_SIZE;
+          const d = Math.hypot(wx - x, wy - y);
+          if (d < bestD) {
+            bestD = d;
+            best = { x: wx, y: wy };
+          }
+        }
+      }
+      if (best) return best;
+    }
+    return { x: this.worldWidth * 0.5, y: this.worldHeight * 0.5 };
+  }
+
+  /** Compute directional Jump Pad landing point based on pad position & mode! */
+  private getJumpPadLanding(padCol: number, padRow: number): { x: number; y: number } {
+    const px = (padCol + 0.5) * TILE_SIZE;
+    const py = (padRow + 0.5) * TILE_SIZE;
+    const cxW = this.worldWidth * 0.5;
+    const cyW = this.worldHeight * 0.5;
+    let tx: number;
+    let ty: number;
+
+    if (this.mode === 'heist' || this.mode === 'knockout' || this.mode === 'gem_grab') {
+      // Launch forward horizontally across mid-lane with slight vertical dive toward action!
+      const dirX = px < cxW ? 1 : -1;
+      const dirY = py < cyW ? 1 : -1;
+      const horizDist = this.mode === 'heist' ? TILE_SIZE * 6.2 : TILE_SIZE * 4.8;
+      const vertDist = TILE_SIZE * 2.2;
+      tx = px + dirX * horizDist;
+      ty = py + dirY * vertDist;
+    } else {
+      // Showdown: launch diagonally inward toward the outer edge of the central arena
+      const ang = Math.atan2(cyW - py, cxW - px);
+      const dist = Math.min(340, Math.max(220, Math.hypot(cxW - px, cyW - py) * 0.58));
+      tx = px + Math.cos(ang) * dist;
+      ty = py + Math.sin(ang) * dist;
+    }
+
+    tx = Math.max(TILE_SIZE * 1.5, Math.min(this.worldWidth - TILE_SIZE * 1.5, tx));
+    ty = Math.max(TILE_SIZE * 1.5, Math.min(this.worldHeight - TILE_SIZE * 1.5, ty));
+    return this.snapToWalkable(tx, ty);
   }
 
   public isWalkableTile(col: number, row: number): boolean {
@@ -292,6 +419,7 @@ export class SunBrawlSimulation {
     powerLevel: number,
     spawn: { x: number; y: number },
     hasStarPower = false,
+    aiSlotIndex = 0,
   ): FighterEntity {
     const spec = BRAWLERS[brawlerId];
     const maxHp = scaleStatByLevel(spec.baseHp, powerLevel);
@@ -365,11 +493,16 @@ export class SunBrawlSimulation {
       multiKillCount: 0,
       multiKillWindow: 0,
       burstQueue: [],
+      aiSlotIndex,
       aiTargetX: spawn.x,
       aiTargetY: spawn.y,
       aiPath: [],
       aiThinkTimer: 0,
-      aiFireCooldown: 0.7,
+      aiFireCooldown: 0.45,
+      aiBurstLeft: 0,
+      aiStuckSec: 0,
+      aiLastX: spawn.x,
+      aiLastY: spawn.y,
       aiStrafeDir: Math.random() < 0.5 ? -1 : 1,
       aiSightSec: 0,
       recoilKick: 0,
@@ -403,17 +536,19 @@ export class SunBrawlSimulation {
       const spawns = [...this.map.spawnsShowdown];
       let spIdx = 0;
       for (const h of humans) {
+        const slot = spIdx;
         const sp = spawns[spIdx++ % spawns.length];
         this.fighters.push(
-          this.createFighter(h.id, h.name, h.brawlerId, 'ffa', h.id === config.playerId, true, fairLevel, sp, humanStarPower),
+          this.createFighter(h.id, h.name, h.brawlerId, 'ffa', h.id === config.playerId, true, fairLevel, sp, humanStarPower, slot),
         );
       }
       let botIdx = 0;
       while (this.fighters.length < 10) {
+        const slot = spIdx;
         const sp = spawns[spIdx++ % spawns.length];
         const bid = BRAWLER_LIST[(botIdx + 2) % BRAWLER_LIST.length].id;
         this.fighters.push(
-          this.createFighter(`bot_sd_${botIdx}`, BOT_NAMES[botIdx % BOT_NAMES.length], bid, 'ffa', false, false, botLevel, sp, botStarPower),
+          this.createFighter(`bot_sd_${botIdx}`, BOT_NAMES[botIdx % BOT_NAMES.length], bid, 'ffa', false, false, botLevel, sp, botStarPower, slot),
         );
         botIdx++;
       }
@@ -428,29 +563,32 @@ export class SunBrawlSimulation {
     let blueIdx = 0;
     let redIdx = 0;
     for (const h of humans) {
+      const slot = h.team === 'blue' ? blueIdx : redIdx;
       const sp =
         h.team === 'blue'
           ? this.map.spawnsBlue[blueIdx++ % this.map.spawnsBlue.length]
           : this.map.spawnsRed[redIdx++ % this.map.spawnsRed.length];
       this.fighters.push(
-        this.createFighter(h.id, h.name, h.brawlerId, h.team, h.id === config.playerId, true, fairLevel, sp, humanStarPower),
+        this.createFighter(h.id, h.name, h.brawlerId, h.team, h.id === config.playerId, true, fairLevel, sp, humanStarPower, slot % 3),
       );
     }
 
     let bCounter = 0;
     while (this.fighters.filter((f) => f.team === 'blue').length < 3) {
+      const slot = blueIdx % 3;
       const sp = this.map.spawnsBlue[blueIdx++ % this.map.spawnsBlue.length];
       const bid = BRAWLER_LIST[(bCounter + 1) % BRAWLER_LIST.length].id;
       this.fighters.push(
-        this.createFighter(`bot_b_${bCounter}`, BOT_NAMES[bCounter % BOT_NAMES.length], bid, 'blue', false, false, botLevel, sp, botStarPower),
+        this.createFighter(`bot_b_${bCounter}`, BOT_NAMES[bCounter % BOT_NAMES.length], bid, 'blue', false, false, botLevel, sp, botStarPower, slot),
       );
       bCounter++;
     }
     while (this.fighters.filter((f) => f.team === 'red').length < 3) {
+      const slot = redIdx % 3;
       const sp = this.map.spawnsRed[redIdx++ % this.map.spawnsRed.length];
       const bid = BRAWLER_LIST[(bCounter + 3) % BRAWLER_LIST.length].id;
       this.fighters.push(
-        this.createFighter(`bot_r_${bCounter}`, BOT_NAMES[(bCounter + 4) % BOT_NAMES.length], bid, 'red', false, false, botLevel, sp, botStarPower),
+        this.createFighter(`bot_r_${bCounter}`, BOT_NAMES[(bCounter + 4) % BOT_NAMES.length], bid, 'red', false, false, botLevel, sp, botStarPower, slot),
       );
       bCounter++;
     }
@@ -564,6 +702,8 @@ export class SunBrawlSimulation {
       f.afterimages = [];
       f.aiPath = [];
     }
+    brawlAudio.playRoundGong();
+    this.pushNetEvent({ kind: 'gong' });
     this.showBanner(
       `RAUNT ${this.knockoutRoundNum}!`,
       `Skor: Mavi ${this.knockoutRoundsBlue} - ${this.knockoutRoundsRed} Kırmızı`,
@@ -1027,22 +1167,11 @@ export class SunBrawlSimulation {
         }
         if (f.jumpPadTimer >= 0.52) {
           f.jumpPadTimer = 0;
-          const cxW = this.worldWidth * 0.5;
-          const cyW = this.worldHeight * 0.5;
-          const launchAng = Math.atan2(cyW - f.y, cxW - f.x);
-          const launchDist = Math.min(340, Math.max(210, Math.hypot(cxW - f.x, cyW - f.y) * 0.72));
-          let tx = f.x + Math.cos(launchAng) * launchDist;
-          let ty = f.y + Math.sin(launchAng) * launchDist;
-          // Ensure landing tile is walkable
-          const lCol = Math.floor(tx / TILE_SIZE);
-          const lRow = Math.floor(ty / TILE_SIZE);
-          if (!this.isWalkableTile(lCol, lRow)) {
-            tx = cxW;
-            ty = cyW;
-          }
+          const landing = this.getJumpPadLanding(tc, tr);
           this.spawnBurst(f.x, f.y, '#38bdf8', 14, true);
-          if (f.isPlayer) brawlAudio.playGadget();
-          this.startJump(f, tx, ty, 0.72, 'jump_pad');
+          if (f.isPlayer) brawlAudio.playJumpPad();
+          this.pushNetEvent({ kind: 'gadget', x: f.x, y: f.y, color: '#38bdf8' });
+          this.startJump(f, landing.x, landing.y, 0.72, 'jump_pad');
           continue;
         }
       } else {
@@ -1186,10 +1315,11 @@ export class SunBrawlSimulation {
       ring: true,
     });
     this.spawnText(f.x, f.y - 52, '⚡ HİPERŞARJ!', '#e879f9', 1.35);
+    this.pushNetEvent({ kind: 'hyper', x: f.x, y: f.y });
     if (f.isPlayer) {
       this.hyperUsedByPlayer = true;
-      brawlAudio.playSuper();
-      this.screenShake = Math.max(this.screenShake, 9);
+      brawlAudio.playHypercharge();
+      this.screenShake = Math.max(this.screenShake, 10);
       this.hitStopTimer = Math.max(this.hitStopTimer, 0.035);
       this.multiKillBanner = {
         text: `⚡ ${BRAWLERS[f.brawlerId].hyperName.toUpperCase()}!`,
@@ -1210,6 +1340,14 @@ export class SunBrawlSimulation {
     const dmg = this.getEffectiveDamage(f, spec.baseDamage);
     const isHyper = f.hyperTimer > 0;
     if (f.isPlayer) brawlAudio.playAttack(spec.attackType);
+    this.pushNetEvent({
+      kind: 'attack',
+      x: f.x,
+      y: f.y,
+      angle,
+      attackType: spec.attackType,
+      color: isHyper ? '#e879f9' : spec.accentColor,
+    });
 
     if (spec.attackType === 'shotgun') {
       const spread = (spec.attackSpreadDeg * Math.PI) / 180;
@@ -1328,6 +1466,11 @@ export class SunBrawlSimulation {
     f.revealedTimer = 2.0;
     f.recoilKick = 1.0;
     f.superCastTimer = 0.48;
+    this.pushNetEvent({ kind: 'super', x: f.x, y: f.y, color: f.hyperTimer > 0 ? '#e879f9' : '#facc15' });
+    if (f.isPlayer) {
+      this.screenShake = Math.max(this.screenShake, 6);
+      this.hitStopTimer = Math.max(this.hitStopTimer, 0.025);
+    }
     this.particles.push({
       x: f.x,
       y: f.y,
@@ -1957,11 +2100,15 @@ export class SunBrawlSimulation {
     team: 'blue' | 'red' | 'ffa',
     color: string,
   ): void {
-    brawlAudio.playExplosion();
+    brawlAudio.playExplosion(breaksWalls);
+    this.pushNetEvent({ kind: 'explosion', x, y, radius, color, big: breaksWalls });
     this.spawnBurst(x, y, color, 24, true);
     // Persistent scorched crater decal on ground!
     this.addDecal(breaksWalls ? 'crater' : 'scorch', x, y, Math.min(82, radius * 0.78), 11.0);
-    if (owner?.isPlayer) this.screenShake = Math.max(this.screenShake, breaksWalls ? 11 : 5);
+    if (owner?.isPlayer) {
+      this.screenShake = Math.max(this.screenShake, breaksWalls ? 11 : 5);
+      if (breaksWalls) this.hitStopTimer = Math.max(this.hitStopTimer, 0.028);
+    }
     if (breaksWalls) this.destroyWallsInRadius(x, y, radius);
 
     for (const sf of this.safes) {
@@ -2146,6 +2293,7 @@ export class SunBrawlSimulation {
       isCrit ? 1.32 : isSuper ? 1.2 : 1.0,
     );
     this.spawnBurst(victim.x, victim.y, isCrit ? '#facc15' : '#fb7185', isCrit ? 12 : 6, isCrit);
+    this.pushNetEvent({ kind: 'hit', x: victim.x, y: victim.y, dmg, heavy: isSuper || dmg >= 1000, crit: isCrit });
 
     if (attacker) {
       attacker.damageDealt += dmg;
@@ -2197,8 +2345,12 @@ export class SunBrawlSimulation {
         }
       }
       if (attacker.isPlayer) {
-        brawlAudio.playHit();
-        if (isCrit) this.screenShake = Math.max(this.screenShake, 5);
+        const isHeavy = isCrit || isSuper || dmg >= 1100;
+        brawlAudio.playHit(isHeavy);
+        if (isHeavy) {
+          this.screenShake = Math.max(this.screenShake, isCrit ? 6.5 : 4.5);
+          this.hitStopTimer = Math.max(this.hitStopTimer, 0.025);
+        }
       }
     }
 
@@ -2214,6 +2366,7 @@ export class SunBrawlSimulation {
     victim.respawnTimer = 4.5;
     victim.burstQueue = [];
     // Dramatic Double KO Shockwave Ring + Starburst!
+    this.pushNetEvent({ kind: 'kill', x: victim.x, y: victim.y, color: BRAWLERS[victim.brawlerId].primaryColor });
     this.spawnBurst(victim.x, victim.y, BRAWLERS[victim.brawlerId].primaryColor, 30, true);
     this.particles.push({
       x: victim.x,
@@ -2516,10 +2669,12 @@ export class SunBrawlSimulation {
             f.maxHp += 400;
             f.hp = Math.min(f.maxHp, f.hp + 400);
             if (f.isPlayer) brawlAudio.playPickup(false);
+            this.pushNetEvent({ kind: 'pickup', x: f.x, y: f.y, isGem: false });
             this.spawnText(f.x, f.y - 34, '+1 GÜÇ KÜPÜ!', '#4ade80', 1.05);
           } else {
             f.gems += 1;
             if (f.isPlayer) brawlAudio.playPickup(true);
+            this.pushNetEvent({ kind: 'pickup', x: f.x, y: f.y, isGem: true });
             this.spawnText(f.x, f.y - 34, '+1 ELMAS', '#c084fc', 1.05);
           }
           this.pickups.splice(i, 1);
@@ -2665,8 +2820,45 @@ export class SunBrawlSimulation {
 
       this.matchTimerSec = Math.max(0, this.matchTimerSec - dt);
       if (this.matchTimerSec <= 0) {
-        const win: 'blue' | 'red' = this.blueGoals >= this.redGoals ? 'blue' : 'red';
-        this.finishTeamMatch(win, `Maç süresi doldu (${this.blueGoals} - ${this.redGoals})`);
+        if (this.blueGoals === this.redGoals && !this.overtimeActive) {
+          // Authentic Brawl Ball 60s Overtime: shatter ALL breakable walls & Golden Goal!
+          this.overtimeActive = true;
+          this.matchTimerSec = 60;
+          for (let r = 1; r < this.map.rows - 1; r++) {
+            for (let c = 1; c < this.map.cols - 1; c++) {
+              const tk = this.getTile(c, r);
+              if (tk === 'wall' || tk === 'bush') {
+                this.setTile(c, r, 'floor');
+                this.spawnWallRubble((c + 0.5) * TILE_SIZE, (r + 0.5) * TILE_SIZE, tk === 'bush');
+              }
+            }
+          }
+          brawlAudio.playOvertime();
+          this.pushNetEvent({ kind: 'overtime' });
+          this.screenShake = 16;
+          this.hitStopTimer = 0.035;
+          this.showBanner(
+            '⚡ UZATMA! (ALTIN GOL)',
+            'Tüm duvarlar yıkıldı! İlk golü atan kazanır (60 sn)!',
+            '#facc15',
+            3.0,
+          );
+          return;
+        }
+        let win: 'blue' | 'red';
+        if (this.blueGoals !== this.redGoals) {
+          win = this.blueGoals > this.redGoals ? 'blue' : 'red';
+        } else {
+          const blueDmg = this.fighters.filter((f) => f.team === 'blue').reduce((s, f) => s + f.damageDealt, 0);
+          const redDmg = this.fighters.filter((f) => f.team === 'red').reduce((s, f) => s + f.damageDealt, 0);
+          win = blueDmg >= redDmg ? 'blue' : 'red';
+        }
+        this.finishTeamMatch(
+          win,
+          this.overtimeActive
+            ? `Uzatma sona erdi (${this.blueGoals} - ${this.redGoals})`
+            : `Maç süresi doldu (${this.blueGoals} - ${this.redGoals})`,
+        );
       }
       return;
     }
@@ -2699,10 +2891,24 @@ export class SunBrawlSimulation {
       if (this.matchTimerSec <= 0) {
         const bSafe = this.safes.find((s) => s.team === 'blue');
         const rSafe = this.safes.find((s) => s.team === 'red');
+        const bHp = bSafe ? bSafe.hp : 0;
+        const rHp = rSafe ? rSafe.hp : 0;
         const bPct = bSafe ? Math.round((bSafe.hp / bSafe.maxHp) * 100) : 0;
         const rPct = rSafe ? Math.round((rSafe.hp / rSafe.maxHp) * 100) : 0;
-        const win: 'blue' | 'red' = bPct >= rPct ? 'blue' : 'red';
-        this.finishTeamMatch(win, `Süre doldu! Kasa Canı: Mavi %${bPct} - Kırmızı %${rPct}`);
+        let win: 'blue' | 'red';
+        if (bHp !== rHp) {
+          win = bHp > rHp ? 'blue' : 'red';
+        } else {
+          const blueDmg = this.fighters.filter((f) => f.team === 'blue').reduce((s, f) => s + f.damageDealt, 0);
+          const redDmg = this.fighters.filter((f) => f.team === 'red').reduce((s, f) => s + f.damageDealt, 0);
+          win = blueDmg >= redDmg ? 'blue' : 'red';
+        }
+        this.finishTeamMatch(
+          win,
+          bHp === rHp
+            ? `Kasa eşitliği (%${bPct}) — Toplam hasar üstünlüğüyle ${win === 'blue' ? 'Mavi' : 'Kırmızı'} kazandı!`
+            : `Süre doldu! Kasa Canı: Mavi %${bPct} - Kırmızı %${rPct}`,
+        );
       }
     }
   }
@@ -2739,9 +2945,11 @@ export class SunBrawlSimulation {
     }
 
     brawlAudio.playGoal();
-    this.screenShake = 12;
+    this.screenShake = 14;
+    this.hitStopTimer = 0.035;
     const gx = this.ball?.x ?? this.worldWidth * 0.5;
     const gy = this.ball?.y ?? this.worldHeight * 0.5;
+    this.pushNetEvent({ kind: 'goal', x: gx, y: gy });
     this.spawnBurst(gx, gy, '#fde047', 34, true);
     // Stadium Goal Confetti Shower!
     const confColors = ['#facc15', '#38bdf8', '#fb7185', '#4ade80', '#c084fc', '#ffffff'];
@@ -2776,8 +2984,13 @@ export class SunBrawlSimulation {
       }
     }
 
-    if (this.blueGoals >= 2 || this.redGoals >= 2) {
-      this.finishTeamMatch(scoringTeam, `Skor ${this.blueGoals} - ${this.redGoals}`);
+    if (this.overtimeActive || this.blueGoals >= 2 || this.redGoals >= 2) {
+      this.finishTeamMatch(
+        scoringTeam,
+        this.overtimeActive
+          ? `ALTIN GOL! (${this.blueGoals} - ${this.redGoals})`
+          : `Skor ${this.blueGoals} - ${this.redGoals}`,
+      );
     } else {
       this.goalResetTimer = 2.4;
     }
@@ -2860,6 +3073,7 @@ export class SunBrawlSimulation {
       kills: local?.kills ?? 0,
       deaths: local?.deaths ?? 0,
       damageDealt: Math.round(local?.damageDealt ?? 0),
+      goalsScored: this.localPlayerGoals,
       trophiesDelta,
       goldEarned,
       xpEarned,
@@ -2894,6 +3108,7 @@ export class SunBrawlSimulation {
       kills: local?.kills ?? 0,
       deaths: local?.deaths ?? 0,
       damageDealt: Math.round(local?.damageDealt ?? 0),
+      goalsScored: this.localPlayerGoals,
       trophiesDelta,
       goldEarned,
       xpEarned,
@@ -2929,122 +3144,135 @@ export class SunBrawlSimulation {
     return best;
   }
 
-  // === SMART BFS + DODGE + BUSH RETREAT + HEIST/KNOCKOUT BOT AI v3.0 ===
+  // === SMART TEAM-PLAYING, LEAD-AIM, BURST-FIRE & MODE-AWARE BOT AI v4.0 ===
   private computeBotInput(bot: FighterEntity, dt: number): BrawlPlayerInput {
     const spec = BRAWLERS[bot.brawlerId];
     const diff = BOT_DIFF_PARAMS[this.botDifficulty];
     bot.aiThinkTimer -= dt;
     bot.aiFireCooldown -= dt;
 
-    // 1. Acquire nearest visible enemy with clear line of sight (unless Lobber!)
-    let enemy: FighterEntity | null = null;
-    let enemyDist = 520;
+    // 0. Stuck detector (if bot fails to move >8px for 0.6s while trying to navigate, re-route!)
+    const movedSince = Math.hypot(bot.x - bot.aiLastX, bot.y - bot.aiLastY);
+    if (movedSince > 10) {
+      bot.aiLastX = bot.x;
+      bot.aiLastY = bot.y;
+      bot.aiStuckSec = 0;
+    } else if (bot.aiPath.length > 0) {
+      bot.aiStuckSec += dt;
+    } else {
+      bot.aiStuckSec = 0;
+    }
+
+    // 1. Acquire BOTH nearest detectable enemy (even behind walls for flanking!) AND clear-LOS enemy (for firing!)
+    let nearestEnemy: FighterEntity | null = null;
+    let nearestDist = Infinity;
+    let losEnemy: FighterEntity | null = null;
+    let losScore = Infinity;
+
     for (const o of this.fighters) {
       if (!o.alive || !this.isEnemy(bot, o) || o.jumpZ > 15) continue;
       const d = Math.hypot(o.x - bot.x, o.y - bot.y);
-      if (o.inBush && o.revealedTimer <= 0 && d > TILE_SIZE * 3.1) continue;
-      if (d < enemyDist) {
+      // Respect bush stealth!
+      if (o.inBush && o.revealedTimer <= 0 && d > TILE_SIZE * 3.2) continue;
+
+      // Prioritize low-HP enemies or high-value gem/ball carriers
+      const hpBonus = o.hp < o.maxHp * 0.4 ? -120 : 0;
+      const carrierBonus = o.hasBall ? -180 : o.gems >= 4 ? -160 : 0;
+
+      if (d + carrierBonus < nearestDist) {
+        nearestDist = d + carrierBonus;
+        nearestEnemy = o;
+      }
+
+      if (d <= spec.range * 1.15) {
         const ang = Math.atan2(o.y - bot.y, o.x - bot.x);
-        const clearLos = spec.attackType === 'lob' || this.raycastWallDistance(bot.x, bot.y, ang, d) >= d - 24;
-        if (clearLos) {
-          enemyDist = d;
-          enemy = o;
+        const clearLos = spec.attackType === 'lob' || this.raycastWallDistance(bot.x, bot.y, ang, d) >= d - 22;
+        if (clearLos && d + hpBonus + carrierBonus < losScore) {
+          losScore = d + hpBonus + carrierBonus;
+          losEnemy = o;
         }
       }
     }
 
-    if (enemy) bot.aiSightSec += dt;
-    else bot.aiSightSec = 0;
+    const realNearestDist = nearestEnemy ? Math.hypot(nearestEnemy.x - bot.x, nearestEnemy.y - bot.y) : Infinity;
+    const losDist = losEnemy ? Math.hypot(losEnemy.x - bot.x, losEnemy.y - bot.y) : Infinity;
 
-    // 2. Recompute Strategic Goal & BFS Grid Path every 0.55s
+    if (losEnemy) bot.aiSightSec += dt;
+    else bot.aiSightSec = Math.max(0, bot.aiSightSec - dt * 1.5);
+
     const cx = this.worldWidth * 0.5;
     const cy = this.worldHeight * 0.5;
-    const slotNum = bot.id.charCodeAt(bot.id.length - 1) % 3;
+    const slotNum = bot.aiSlotIndex % 3;
     const enemySafe = this.mode === 'heist' ? this.safes.find((s) => s.team !== bot.team && s.hp > 0) ?? null : null;
     const ownSafe = this.mode === 'heist' ? this.safes.find((s) => s.team === bot.team && s.hp > 0) ?? null : null;
 
-    if (bot.aiThinkTimer <= 0 || bot.aiPath.length === 0) {
-      bot.aiThinkTimer = 0.52 + Math.random() * 0.25;
+    // Helper: clamp target inside poison-safe ring for Showdown & Knockout
+    const clampToSafeZone = (x: number, y: number) => {
+      const margin = Math.max(TILE_SIZE * 1.6, this.gasMargin + TILE_SIZE * 2.5);
+      return this.snapToWalkable(
+        Math.max(margin, Math.min(this.worldWidth - margin, x)),
+        Math.max(margin, Math.min(this.worldHeight - margin, y)),
+      );
+    };
+
+    // 2. Strategic Goal + BFS Grid Path every ~0.45s (or immediately on stuck!)
+    const isStuck = bot.aiStuckSec >= 0.6;
+    if (bot.aiThinkTimer <= 0 || bot.aiPath.length === 0 || isStuck) {
+      bot.aiThinkTimer = 0.42 + Math.random() * 0.18;
       let gx = cx;
       let gy = cy;
-      const homeX = bot.team === 'blue' ? TILE_SIZE * 3.5 : this.worldWidth - TILE_SIZE * 3.5;
-      const enemyGoalX = bot.team === 'blue' ? this.worldWidth - TILE_SIZE * 1.6 : TILE_SIZE * 1.6;
+      const homeX = bot.team === 'blue' ? TILE_SIZE * 3.4 : this.worldWidth - TILE_SIZE * 3.4;
+      const enemyGoalX = bot.team === 'blue' ? this.worldWidth - TILE_SIZE * 1.5 : TILE_SIZE * 1.5;
+      const ownGoalX = bot.team === 'blue' ? TILE_SIZE * 1.5 : this.worldWidth - TILE_SIZE * 1.5;
 
-      // Universal smart survival: low HP bots retreat to nearest bush to heal!
-      const lowHp = bot.hp < bot.maxHp * 0.34 && !bot.hasBall;
-      const bushSpot = lowHp ? this.findNearestBush(bot.x, bot.y, 7) : null;
+      // Smart bush heal retreat: retreat if HP < 34%, stay healing ONLY until HP >= 72% (never camp forever!)
+      const needHealRetreat =
+        !bot.hasBall &&
+        ((bot.hp < bot.maxHp * 0.34) || (bot.inBush && bot.hp < bot.maxHp * 0.72 && !losEnemy));
+      const enemyCountingDown =
+        this.mode === 'gem_grab' && this.countdownTeam !== null && this.countdownTeam !== bot.team;
 
-      if (bushSpot && this.gasMargin < TILE_SIZE * 2) {
-        gx = bushSpot.x;
-        gy = bushSpot.y;
-      } else if (this.mode === 'heist' && enemySafe && ownSafe) {
-        // Role split: slot 0 = Safe Defender, slots 1 & 2 = Safe Raiders!
-        const intruder = this.fighters.find(
-          (o) => o.alive && this.isEnemy(bot, o) && Math.hypot(o.x - ownSafe.x, o.y - ownSafe.y) < 340,
-        );
-        if (slotNum === 0 && intruder) {
-          gx = intruder.x;
-          gy = intruder.y;
-        } else if (slotNum === 0) {
-          gx = ownSafe.x + (bot.team === 'blue' ? 185 : -185);
-          gy = ownSafe.y + Math.sin(this.elapsedSec * 0.8) * 110;
+      if (isStuck) {
+        // Emergency un-stick: pick an open tile laterally offset from current position
+        bot.aiStuckSec = 0;
+        const ang = Math.atan2(cy - bot.y, cx - bot.x) + (Math.random() < 0.5 ? 1.15 : -1.15);
+        const esc = this.snapToWalkable(bot.x + Math.cos(ang) * TILE_SIZE * 2.5, bot.y + Math.sin(ang) * TILE_SIZE * 2.5);
+        gx = esc.x;
+        gy = esc.y;
+      } else if (needHealRetreat && !enemyCountingDown && this.gasMargin < TILE_SIZE * 2.2) {
+        const bushSpot = this.findNearestBush(bot.x, bot.y, 6);
+        if (bushSpot) {
+          gx = bushSpot.x;
+          gy = bushSpot.y;
         } else {
-          // Attackers flank Top/Bottom toward Enemy Safe!
-          const flankY = slotNum === 1 ? Math.max(TILE_SIZE * 3, cy - 190) : Math.min(this.worldHeight - TILE_SIZE * 3, cy + 190);
-          const distToSafe = Math.hypot(enemySafe.x - bot.x, enemySafe.y - bot.y);
-          if (distToSafe > spec.range * 0.85) {
-            gx = enemySafe.x + (bot.team === 'blue' ? -spec.range * 0.65 : spec.range * 0.65);
-            gy = distToSafe > 420 ? flankY : enemySafe.y + (slotNum === 1 ? -65 : 65);
-          } else {
-            gx = enemySafe.x + (bot.team === 'blue' ? -130 : 130);
-            gy = enemySafe.y + (slotNum === 1 ? -75 : 75);
-          }
-        }
-      } else if (this.mode === 'knockout') {
-        const safeMin = this.gasMargin + TILE_SIZE * 2.5;
-        const inDangerGas =
-          this.gasMargin > 4 &&
-          (bot.x < safeMin || bot.x > this.worldWidth - safeMin || bot.y < safeMin || bot.y > this.worldHeight - safeMin);
-        if (inDangerGas) {
-          gx = cx + (slotNum - 1) * 70;
-          gy = cy + (bot.team === 'blue' ? -40 : 40);
-        } else if (enemy) {
-          const a = Math.atan2(bot.y - enemy.y, bot.x - enemy.x);
-          const ideal = spec.attackType === 'melee' ? 85 : spec.range * 0.78;
-          gx = enemy.x + Math.cos(a) * ideal;
-          gy = enemy.y + Math.sin(a) * ideal;
-        } else {
-          const sideX = bot.team === 'blue' ? cx - TILE_SIZE * 2.2 : cx + TILE_SIZE * 2.2;
-          gx = sideX;
-          gy = slotNum === 0 ? TILE_SIZE * 3.5 : slotNum === 1 ? cy : this.worldHeight - TILE_SIZE * 3.5;
-        }
-      } else if (this.mode === 'brawl_ball' && this.ball) {
-        if (bot.hasBall) {
-          // Dribble cleanly toward open corner of enemy goal!
-          gx = enemyGoalX;
-          gy = cy + (bot.y < cy ? -TILE_SIZE * 1.1 : TILE_SIZE * 1.1);
-        } else if (slotNum === 0) {
-          // Goalkeeper / Defender stays between ball and own goal!
-          gx = homeX + (this.ball.x - homeX) * 0.35;
-          gy = cy + (this.ball.y - cy) * 0.45;
-        } else {
-          // Striker & Midfielder chase ball or flank open lane!
-          gx = this.ball.x + (slotNum === 2 ? (bot.team === 'blue' ? 90 : -90) : 0);
-          gy = this.ball.y + (slotNum === 2 ? (bot.y < cy ? -90 : 90) : 0);
+          const safeSpot = clampToSafeZone(homeX, cy);
+          gx = safeSpot.x;
+          gy = safeSpot.y;
         }
       } else if (this.mode === 'gem_grab') {
         const myTeamGems = bot.team === 'blue' ? this.blueGems : this.redGems;
         const holdingMany = bot.gems >= 4 || (myTeamGems >= 10 && bot.gems >= 2);
-        if (holdingMany) {
-          // Gem Carrier retreats safely behind friendly cover!
-          gx = homeX + (bot.team === 'blue' ? TILE_SIZE * 2 : -TILE_SIZE * 2);
-          gy = cy + (slotNum === 0 ? -TILE_SIZE * 2 : TILE_SIZE * 2);
-        } else if (bot.hp < bot.maxHp * 0.38) {
-          // Low HP retreat to regenerate health
-          gx = homeX;
-          gy = cy;
+        const enemyGemCarrier = this.fighters
+          .filter((o) => o.alive && this.isEnemy(bot, o) && o.gems > 0)
+          .sort((a, b) => b.gems - a.gems)[0] ?? null;
+        const friendlyGemCarrier = this.fighters
+          .filter((a) => a.alive && a.id !== bot.id && a.team === bot.team && a.gems >= 4)
+          .sort((a, b) => b.gems - a.gems)[0] ?? null;
+
+        if (enemyCountingDown && enemyGemCarrier) {
+          // URGENT: Enemy countdown active -> ALL bots rush & pressure enemy gem carrier!
+          gx = enemyGemCarrier.x;
+          gy = enemyGemCarrier.y;
+        } else if (holdingMany) {
+          // Friendly Gem Carrier retreats safely behind friendly cover!
+          gx = homeX + (bot.team === 'blue' ? TILE_SIZE * 1.8 : -TILE_SIZE * 1.8);
+          gy = cy + (slotNum === 0 ? -TILE_SIZE * 2.2 : TILE_SIZE * 2.2);
+        } else if (myTeamGems >= 10 && friendlyGemCarrier && nearestEnemy) {
+          // Screen between our gem carrier and the nearest enemy threat!
+          gx = friendlyGemCarrier.x + (nearestEnemy.x - friendlyGemCarrier.x) * 0.45;
+          gy = friendlyGemCarrier.y + (nearestEnemy.y - friendlyGemCarrier.y) * 0.45;
         } else {
-          // Pick closest floor gem if any
+          // Grab closest dropped gem first
           let closestGem: PickupEntity | null = null;
           let gDist = Infinity;
           for (const pk of this.pickups) {
@@ -3058,71 +3286,183 @@ export class SunBrawlSimulation {
           if (closestGem) {
             gx = closestGem.x;
             gy = closestGem.y;
+          } else if (nearestEnemy && realNearestDist < 560) {
+            // Actively push around walls to get an angle on enemy instead of sitting behind cover!
+            const ideal = spec.attackType === 'melee' ? 75 : Math.min(280, spec.range * 0.78);
+            const flankAngle = Math.atan2(bot.y - nearestEnemy.y, bot.x - nearestEnemy.x) + (slotNum - 1) * 0.45;
+            gx = nearestEnemy.x + Math.cos(flankAngle) * ideal;
+            gy = nearestEnemy.y + Math.sin(flankAngle) * ideal;
           } else {
-            // Hold distinct Tactical Lanes (Top Flank / Mid Cover / Bottom Flank) — ZERO CENTER SPINNING!
-            const sideBias = bot.team === 'blue' ? -TILE_SIZE * 3.0 : TILE_SIZE * 3.0;
-            if (slotNum === 0) {
-              gx = cx + sideBias;
-              gy = TILE_SIZE * 3.5; // Top flank lane
-            } else if (slotNum === 1) {
-              gx = cx + sideBias * 0.7;
-              gy = cy; // Mid control position outside gem mine
-            } else {
-              gx = cx + sideBias;
-              gy = this.worldHeight - TILE_SIZE * 3.5; // Bottom flank lane
-            }
+            // Spread across 3 real walkable lanes near mid (Top / Center / Bottom)!
+            const laneX = cx + (bot.team === 'blue' ? -TILE_SIZE * 2.1 : TILE_SIZE * 2.1);
+            const laneY =
+              slotNum === 0
+                ? TILE_SIZE * 4.2
+                : slotNum === 1
+                  ? cy + (bot.team === 'blue' ? -TILE_SIZE * 1.2 : TILE_SIZE * 1.2)
+                  : this.worldHeight - TILE_SIZE * 4.2;
+            gx = laneX;
+            gy = laneY;
           }
         }
+      } else if (this.mode === 'brawl_ball' && this.ball) {
+        const carrier = this.ball.carrierId
+          ? this.fighters.find((x) => x.id === this.ball!.carrierId && x.alive) ?? null
+          : null;
+        const enemyHasBall = Boolean(carrier && carrier.team !== bot.team);
+        const allyHasBall = Boolean(carrier && carrier.team === bot.team && carrier.id !== bot.id);
+
+        if (bot.hasBall) {
+          // Dribble toward open corner of enemy goal (avoiding direct wall center)
+          const topClear = this.raycastWallDistance(bot.x, bot.y, Math.atan2(cy - 55 - bot.y, enemyGoalX - bot.x), 240);
+          const botClear = this.raycastWallDistance(bot.x, bot.y, Math.atan2(cy + 55 - bot.y, enemyGoalX - bot.x), 240);
+          gx = enemyGoalX;
+          gy = topClear >= botClear ? cy - TILE_SIZE * 0.9 : cy + TILE_SIZE * 0.9;
+        } else if (enemyHasBall && carrier) {
+          // Real Goal Defense: slot 0 cuts off the exact shooting line between carrier and our goal!
+          if (slotNum === 0) {
+            gx = ownGoalX + (carrier.x - ownGoalX) * 0.36;
+            gy = cy + (carrier.y - cy) * 0.42;
+          } else {
+            // Press the carrier directly from front-side!
+            gx = carrier.x + (ownGoalX - carrier.x) * 0.18;
+            gy = carrier.y;
+          }
+        } else if (allyHasBall && carrier) {
+          // Get open ahead in the opposite lane to receive a pass!
+          const forwardX = carrier.x + (bot.team === 'blue' ? 210 : -210);
+          const openY = carrier.y < cy ? cy + TILE_SIZE * 2.8 : cy - TILE_SIZE * 2.8;
+          gx = Math.max(TILE_SIZE * 2.5, Math.min(this.worldWidth - TILE_SIZE * 2.5, forwardX));
+          gy = slotNum === 0 ? cy : openY;
+        } else if (slotNum === 0) {
+          // Sweeper / Goalkeeper holds defensive position between ball and own goal
+          gx = ownGoalX + (this.ball.x - ownGoalX) * 0.32;
+          gy = cy + (this.ball.y - cy) * 0.42;
+        } else {
+          // Chase loose ball or support flank
+          gx = this.ball.x + (slotNum === 2 ? (bot.team === 'blue' ? 75 : -75) : 0);
+          gy = this.ball.y + (slotNum === 2 ? (bot.y < cy ? -70 : 70) : 0);
+        }
+      } else if (this.mode === 'heist' && enemySafe && ownSafe) {
+        const intruders = this.fighters
+          .filter((o) => o.alive && this.isEnemy(bot, o) && Math.hypot(o.x - ownSafe.x, o.y - ownSafe.y) < 380)
+          .sort((a, b) => Math.hypot(a.x - ownSafe.x, a.y - ownSafe.y) - Math.hypot(b.x - ownSafe.x, b.y - ownSafe.y));
+        const closestIntruder = intruders[0] ?? null;
+        const nearOwnSafe = Math.hypot(bot.x - ownSafe.x, bot.y - ownSafe.y) < 420;
+
+        if ((slotNum === 0 || nearOwnSafe) && closestIntruder) {
+          // Defend own safe actively against intruders!
+          gx = closestIntruder.x;
+          gy = closestIntruder.y;
+        } else if (slotNum === 0 && intruders.length === 0) {
+          // Defender holds mid-safe lane and pushes forward slightly when safe
+          gx = ownSafe.x + (bot.team === 'blue' ? 230 : -230);
+          gy = ownSafe.y + Math.sin(this.elapsedSec * 0.7) * 115;
+        } else {
+          // Raiders push Top / Bottom lanes toward Enemy Safe!
+          const flankY =
+            slotNum === 1
+              ? Math.max(TILE_SIZE * 2.6, cy - 210)
+              : Math.min(this.worldHeight - TILE_SIZE * 2.6, cy + 210);
+          const distToSafe = Math.hypot(enemySafe.x - bot.x, enemySafe.y - bot.y);
+          if (distToSafe > spec.range * 0.85) {
+            gx = enemySafe.x + (bot.team === 'blue' ? -spec.range * 0.65 : spec.range * 0.65);
+            gy = distToSafe > 400 ? flankY : enemySafe.y + (slotNum === 1 ? -70 : 70);
+          } else {
+            gx = enemySafe.x + (bot.team === 'blue' ? -135 : 135);
+            gy = enemySafe.y + (slotNum === 1 ? -75 : 75);
+          }
+        }
+      } else if (this.mode === 'knockout') {
+        const safeMin = this.gasMargin + TILE_SIZE * 2.6;
+        const inDangerGas =
+          (this.gasMargin > 4 || this.knockoutRoundElapsed > 26) &&
+          (bot.x < safeMin || bot.x > this.worldWidth - safeMin || bot.y < safeMin || bot.y > this.worldHeight - safeMin);
+        if (inDangerGas) {
+          gx = cx + (slotNum - 1) * 68;
+          gy = cy + (bot.team === 'blue' ? -36 : 36);
+        } else if (nearestEnemy) {
+          const a = Math.atan2(bot.y - nearestEnemy.y, bot.x - nearestEnemy.x) + (slotNum - 1) * 0.38;
+          const ideal = spec.attackType === 'melee' ? 80 : spec.range * 0.78;
+          gx = nearestEnemy.x + Math.cos(a) * ideal;
+          gy = nearestEnemy.y + Math.sin(a) * ideal;
+        } else {
+          gx = cx + (bot.team === 'blue' ? -TILE_SIZE * 2.0 : TILE_SIZE * 2.0);
+          gy = slotNum === 0 ? TILE_SIZE * 3.6 : slotNum === 1 ? cy : this.worldHeight - TILE_SIZE * 3.6;
+        }
       } else {
-        // Showdown AI: Stay inside safe ring, grab cubes, farm crates, or duel!
+        // Showdown AI: Strict gas safety + opportunistic pressure + smart crate farming!
         const safeMin = this.gasMargin + TILE_SIZE * 2.8;
         const inDangerGas =
           bot.x < safeMin ||
           bot.x > this.worldWidth - safeMin ||
           bot.y < safeMin ||
           bot.y > this.worldHeight - safeMin;
+
+        const safeCube = this.pickups.find(
+          (p) =>
+            p.kind === 'power_cube' &&
+            Math.hypot(p.x - bot.x, p.y - bot.y) < 360 &&
+            p.x > safeMin &&
+            p.x < this.worldWidth - safeMin &&
+            p.y > safeMin &&
+            p.y < this.worldHeight - safeMin,
+        );
+
         if (inDangerGas) {
-          gx = cx + (slotNum - 1) * 90;
-          gy = cy + ((bot.id.charCodeAt(0) % 3) - 1) * 90;
-        } else {
-          const cube = this.pickups.find(
-            (p) => p.kind === 'power_cube' && Math.hypot(p.x - bot.x, p.y - bot.y) < 380,
-          );
-          if (cube) {
-            gx = cube.x;
-            gy = cube.y;
-          } else if (bot.hp < bot.maxHp * 0.36 && enemy) {
-            const away = Math.atan2(bot.y - enemy.y, bot.x - enemy.x);
-            gx = bot.x + Math.cos(away) * 220;
-            gy = bot.y + Math.sin(away) * 220;
-          } else if (this.crates.length > 0 && (!enemy || enemyDist > 340)) {
-            let nearCr = this.crates[0];
-            let bestCD = Infinity;
-            for (const c of this.crates) {
-              const d = Math.hypot(c.x - bot.x, c.y - bot.y);
-              if (d < bestCD) {
-                bestCD = d;
-                nearCr = c;
-              }
+          gx = cx + ((slotNum - 1) * 80);
+          gy = cy + ((bot.aiSlotIndex % 3) - 1) * 80;
+        } else if (safeCube && (!nearestEnemy || realNearestDist > 210)) {
+          gx = safeCube.x;
+          gy = safeCube.y;
+        } else if (bot.hp < bot.maxHp * 0.36 && nearestEnemy) {
+          // Retreat away from enemy BUT clamped safely inside poison ring!
+          const away = Math.atan2(bot.y - nearestEnemy.y, bot.x - nearestEnemy.x);
+          const safeRetreat = clampToSafeZone(bot.x + Math.cos(away) * 240, bot.y + Math.sin(away) * 240);
+          gx = safeRetreat.x;
+          gy = safeRetreat.y;
+        } else if (nearestEnemy && (realNearestDist < 320 || nearestEnemy.hp < nearestEnemy.maxHp * 0.45)) {
+          // Opportunistic duel / chase low-HP fighter — never ignore a close enemy for a crate!
+          const a = Math.atan2(bot.y - nearestEnemy.y, bot.x - nearestEnemy.x);
+          const ideal = spec.attackType === 'melee' ? 72 : spec.range * 0.72;
+          gx = nearestEnemy.x + Math.cos(a) * ideal;
+          gy = nearestEnemy.y + Math.sin(a) * ideal;
+        } else if (this.crates.length > 0) {
+          let nearCr: CrateEntity | null = null;
+          let bestCD = Infinity;
+          for (const c of this.crates) {
+            if (c.x < safeMin || c.x > this.worldWidth - safeMin || c.y < safeMin || c.y > this.worldHeight - safeMin) continue;
+            const d = Math.hypot(c.x - bot.x, c.y - bot.y);
+            if (d < bestCD) {
+              bestCD = d;
+              nearCr = c;
             }
+          }
+          if (nearCr) {
             gx = nearCr.x;
             gy = nearCr.y;
-          } else if (enemy) {
-            // Move into comfortable range
-            const a = Math.atan2(bot.y - enemy.y, bot.x - enemy.x);
-            const ideal = spec.attackType === 'melee' ? 75 : spec.range * 0.72;
-            gx = enemy.x + Math.cos(a) * ideal;
-            gy = enemy.y + Math.sin(a) * ideal;
           } else {
-            gx = cx + Math.cos(this.elapsedSec * 0.4 + slotNum * 2.1) * 240;
-            gy = cy + Math.sin(this.elapsedSec * 0.4 + slotNum * 2.1) * 240;
+            gx = cx + Math.cos(this.elapsedSec * 0.45 + bot.aiSlotIndex * 1.3) * 210;
+            gy = cy + Math.sin(this.elapsedSec * 0.45 + bot.aiSlotIndex * 1.3) * 210;
           }
+        } else if (nearestEnemy) {
+          const a = Math.atan2(bot.y - nearestEnemy.y, bot.x - nearestEnemy.x);
+          const ideal = spec.attackType === 'melee' ? 75 : spec.range * 0.74;
+          gx = nearestEnemy.x + Math.cos(a) * ideal;
+          gy = nearestEnemy.y + Math.sin(a) * ideal;
+        } else {
+          gx = cx + Math.cos(this.elapsedSec * 0.45 + bot.aiSlotIndex * 1.3) * 220;
+          gy = cy + Math.sin(this.elapsedSec * 0.45 + bot.aiSlotIndex * 1.3) * 220;
         }
       }
 
-      bot.aiTargetX = gx;
-      bot.aiTargetY = gy;
-      bot.aiPath = this.findGridPath(bot.x, bot.y, gx, gy);
+      const finalGoal =
+        this.mode === 'showdown' || (this.mode === 'knockout' && this.gasMargin > 4)
+          ? clampToSafeZone(gx, gy)
+          : this.snapToWalkable(gx, gy);
+      bot.aiTargetX = finalGoal.x;
+      bot.aiTargetY = finalGoal.y;
+      bot.aiPath = this.findGridPath(bot.x, bot.y, finalGoal.x, finalGoal.y);
     }
 
     // 3. Follow BFS Waypoints cleanly!
@@ -3137,44 +3477,52 @@ export class SunBrawlSimulation {
       const dx = wp.x - bot.x;
       const dy = wp.y - bot.y;
       const d = Math.hypot(dx, dy);
-      if (d > 8) {
+      if (d > 6) {
         mx = dx / d;
         my = dy / d;
       }
-    } else if (enemy && enemyDist < spec.range * 0.68 && !bot.hasBall && spec.attackType !== 'melee') {
-      // Gentle dodge strafe in combat
-      const a = Math.atan2(enemy.y - bot.y, enemy.x - bot.x) + bot.aiStrafeDir * (Math.PI / 2);
-      mx = Math.cos(a) * 0.7;
-      my = Math.sin(a) * 0.7;
-      if (Math.random() < 0.012) bot.aiStrafeDir *= -1;
+    } else if (losEnemy && losDist < spec.range * 0.78 && !bot.hasBall && spec.attackType !== 'melee') {
+      const a = Math.atan2(losEnemy.y - bot.y, losEnemy.x - bot.x) + bot.aiStrafeDir * (Math.PI / 2);
+      mx = Math.cos(a) * 0.78;
+      my = Math.sin(a) * 0.78;
+      if (Math.random() < 0.018) bot.aiStrafeDir *= -1;
     }
 
-    // 3b. Projectile Strafe-Dodge! (Avoid incoming enemy shots on normal/hard)
-    if (this.botDifficulty !== 'easy' && !bot.hasBall) {
+    // 3b. Projectile Strafe-Dodge! (Scaled by difficulty, never dodges into poison gas!)
+    if (diff.dodgeWeight > 0 && !bot.hasBall) {
       for (const proj of this.projectiles) {
         if (proj.kind === 'lob' || proj.ownerId === bot.id) continue;
         if (this.mode !== 'showdown' && proj.team === bot.team) continue;
         const dx = bot.x - proj.x;
         const dy = bot.y - proj.y;
         const dist = Math.hypot(dx, dy);
-        if (dist > 145 || dist < 12) continue;
+        if (dist > 160 || dist < 12) continue;
         const pSpd = Math.hypot(proj.vx, proj.vy);
         if (pSpd < 10) continue;
         const dot = (dx * proj.vx + dy * proj.vy) / (dist * pSpd);
-        if (dot > 0.78) {
-          // Sidestep perpendicular to incoming bullet!
+        if (dot > 0.76) {
           const side = dx * proj.vy - dy * proj.vx >= 0 ? 1 : -1;
           const perpX = (-proj.vy / pSpd) * side;
           const perpY = (proj.vx / pSpd) * side;
-          const weight = this.botDifficulty === 'hard' ? 0.95 : 0.6;
-          mx = mx * (1 - weight) + perpX * weight;
-          my = my * (1 - weight) + perpY * weight;
+          const nextX = bot.x + perpX * 45;
+          const nextY = bot.y + perpY * 45;
+          const safeGas =
+            this.gasMargin <= 4 ||
+            (nextX > this.gasMargin + 20 &&
+              nextX < this.worldWidth - this.gasMargin - 20 &&
+              nextY > this.gasMargin + 20 &&
+              nextY < this.worldHeight - this.gasMargin - 20);
+          if (safeGas) {
+            const w = diff.dodgeWeight;
+            mx = mx * (1 - w) + perpX * w;
+            my = my * (1 - w) + perpY * w;
+          }
           break;
         }
       }
     }
 
-    // 4. Fair, Human-Like Aiming & Shooting + Hypercharge!
+    // 4. Lead Shot Aiming, Burst Fire, Smart Brawl Ball Pass/Shot, Gadget & Hypercharge!
     let aimAngle = Math.atan2(my || 0.001, mx || 1);
     let aimDist = 200;
     let fire = false;
@@ -3182,47 +3530,133 @@ export class SunBrawlSimulation {
     let gadget = false;
     let hyperFire = false;
 
-    if (bot.hyperCharge >= 100 && bot.hyperTimer <= 0 && (enemy || (enemySafe && Math.hypot(enemySafe.x - bot.x, enemySafe.y - bot.y) < spec.range * 1.1))) {
+    const nearbyEnemyCount = this.fighters.filter(
+      (o) => o.alive && this.isEnemy(bot, o) && Math.hypot(o.x - bot.x, o.y - bot.y) < spec.range * 1.15,
+    ).length;
+
+    // Smart Hypercharge activation!
+    if (
+      bot.hyperCharge >= 100 &&
+      bot.hyperTimer <= 0 &&
+      (nearbyEnemyCount >= 1 || (enemySafe && Math.hypot(enemySafe.x - bot.x, enemySafe.y - bot.y) < spec.range * 1.1))
+    ) {
       hyperFire = true;
+    }
+
+    // Smart Contextual Gadget usage!
+    if (bot.gadgetsLeft > 0 && bot.gadgetCooldown <= 0 && !bot.hasBall && Math.random() < diff.gadgetChance * dt * 2.5) {
+      const wantGadget =
+        (bot.brawlerId === 'titan' && bot.hp < bot.maxHp * 0.58 && nearbyEnemyCount > 0) ||
+        (bot.brawlerId === 'melody' && bot.hp < bot.maxHp * 0.62) ||
+        (bot.brawlerId === 'roxy' && losEnemy && losDist > 120 && losDist < 260) ||
+        (bot.brawlerId === 'revolt' && losEnemy && bot.ammo < 1.15) ||
+        (bot.brawlerId === 'snipa' && nearestEnemy && realNearestDist < 190) ||
+        (bot.brawlerId === 'spark' && nearestEnemy && realNearestDist < 220) ||
+        (bot.brawlerId === 'boomer' && nearestEnemy && realNearestDist < 220) ||
+        (bot.brawlerId === 'phantom' && this.fighters.some((o) => o.alive && this.isEnemy(bot, o) && o.poisonTimer > 0.3));
+      if (wantGadget) {
+        gadget = true;
+        if (losEnemy) aimAngle = Math.atan2(losEnemy.y - bot.y, losEnemy.x - bot.x);
+      }
     }
 
     if (bot.hasBall) {
       const goalX = bot.team === 'blue' ? this.worldWidth - TILE_SIZE : TILE_SIZE;
-      const distGoal = Math.hypot(goalX - bot.x, cy - bot.y);
-      aimAngle = Math.atan2(cy - bot.y, goalX - bot.x);
-      if (distGoal < 330) {
+      // Pick the clearest of 3 goal target heights (top post / center / bottom post)
+      const candidates = [cy - 52, cy, cy + 52];
+      let bestGoalY = cy;
+      let bestClear = -1;
+      for (const gyTarget of candidates) {
+        const ga = Math.atan2(gyTarget - bot.y, goalX - bot.x);
+        const gDist = Math.hypot(goalX - bot.x, gyTarget - bot.y);
+        const clear = this.raycastWallDistance(bot.x, bot.y, ga, gDist);
+        if (clear > bestClear) {
+          bestClear = clear;
+          bestGoalY = gyTarget;
+        }
+      }
+      const distGoal = Math.hypot(goalX - bot.x, bestGoalY - bot.y);
+      const goalAngle = Math.atan2(bestGoalY - bot.y, goalX - bot.x);
+      const wallBlocksShot = bestClear < distGoal - 28;
+      const enemyAhead = this.fighters.some(
+        (o) =>
+          o.alive &&
+          this.isEnemy(bot, o) &&
+          Math.hypot(o.x - bot.x, o.y - bot.y) < 165 &&
+          Math.cos(Math.atan2(o.y - bot.y, o.x - bot.x) - goalAngle) > 0.45,
+      );
+
+      if (distGoal < 360 && !wallBlocksShot && !enemyAhead) {
+        // Clear shooting lane to goal -> shoot!
+        aimAngle = goalAngle;
         if (bot.superCharge >= 100) superFire = true;
         else fire = true;
+      } else if (distGoal < 380 && wallBlocksShot && bot.superCharge >= 100) {
+        // Wall blocks goal but Super Kick can shatter it!
+        aimAngle = goalAngle;
+        superFire = true;
+      } else if (enemyAhead || bot.hp < bot.maxHp * 0.45) {
+        // Real Pass Logic: look for an open forward teammate with a clear passing lane!
+        const openAlly = this.fighters.find((a) => {
+          if (!a.alive || a.id === bot.id || a.team !== bot.team || a.jumpZ > 15) return false;
+          const pDist = Math.hypot(a.x - bot.x, a.y - bot.y);
+          if (pDist < 110 || pDist > 380) return false;
+          const allyCloserToGoal =
+            bot.team === 'blue' ? a.x > bot.x - 40 : a.x < bot.x + 40;
+          if (!allyCloserToGoal) return false;
+          const pAng = Math.atan2(a.y - bot.y, a.x - bot.x);
+          return this.raycastWallDistance(bot.x, bot.y, pAng, pDist) >= pDist - 22;
+        });
+        if (openAlly && bot.ammo >= 0.8) {
+          aimAngle = Math.atan2(openAlly.y + openAlly.vy * 0.25 - bot.y, openAlly.x + openAlly.vx * 0.25 - bot.x);
+          fire = true;
+        }
       }
-    } else if (enemy && enemyDist <= spec.range * 0.98 && bot.aiSightSec >= diff.reactionSec && bot.aiFireCooldown <= 0) {
+    } else if (losEnemy && losDist <= spec.range * 1.02 && bot.aiSightSec >= diff.reactionSec && bot.aiFireCooldown <= 0) {
+      // Predictive Lead Shot!
+      const projSpd = ATTACK_PROJ_SPEED[spec.attackType] ?? 700;
+      const leadTime = Math.min(0.55, losDist / projSpd) * diff.leadFactor;
+      const predX = losEnemy.x + losEnemy.vx * leadTime;
+      const predY = losEnemy.y + losEnemy.vy * leadTime;
       const jitter = (Math.random() - 0.5) * 2 * diff.aimJitter;
-      aimAngle = Math.atan2(enemy.y - bot.y, enemy.x - bot.x) + jitter;
-      aimDist = enemyDist;
+      aimAngle = Math.atan2(predY - bot.y, predX - bot.x) + jitter;
+      aimDist = Math.hypot(predX - bot.x, predY - bot.y);
+
       if (bot.superCharge >= 100 && Math.random() < diff.superChance) {
         superFire = true;
-      } else if (bot.ammo >= 1.15) {
+        bot.aiBurstLeft = 0;
+        bot.aiFireCooldown = diff.fireCooldownMin;
+      } else if (bot.ammo >= 1.0) {
         fire = true;
-      }
-      bot.aiFireCooldown = diff.fireCooldownMin + Math.random() * diff.fireCooldownVar;
-      if (bot.hp < bot.maxHp * 0.45 && bot.gadgetsLeft > 0 && bot.gadgetCooldown <= 0 && Math.random() < 0.45) {
-        gadget = true;
+        if (bot.aiBurstLeft <= 0) {
+          const wantBurst = bot.ammo >= 1.9 || losEnemy.hp < losEnemy.maxHp * 0.5;
+          bot.aiBurstLeft = wantBurst ? Math.max(0, diff.burstShots - 1) : 0;
+        } else {
+          bot.aiBurstLeft -= 1;
+        }
+        bot.aiFireCooldown =
+          bot.aiBurstLeft > 0 && bot.ammo >= 1.0
+            ? diff.burstGap
+            : diff.fireCooldownMin + Math.random() * diff.fireCooldownVar;
       }
     } else if (this.mode === 'heist' && enemySafe && bot.aiFireCooldown <= 0) {
       const sDist = Math.hypot(enemySafe.x - bot.x, enemySafe.y - bot.y);
-      if (sDist <= spec.range * 0.98) {
-        aimAngle = Math.atan2(enemySafe.y - bot.y, enemySafe.x - bot.x);
+      const sAng = Math.atan2(enemySafe.y - bot.y, enemySafe.x - bot.x);
+      const clearSafe = spec.attackType === 'lob' || this.raycastWallDistance(bot.x, bot.y, sAng, sDist) >= sDist - 36;
+      if (sDist <= spec.range * 1.0 && clearSafe) {
+        aimAngle = sAng;
         aimDist = sDist;
         if (bot.superCharge >= 100 && Math.random() < diff.superChance) superFire = true;
-        else if (bot.ammo >= 1.05) fire = true;
-        bot.aiFireCooldown = diff.fireCooldownMin * 0.85;
+        else if (bot.ammo >= 1.0) fire = true;
+        bot.aiFireCooldown = diff.burstGap;
       }
-    } else if (this.mode === 'showdown' && bot.aiFireCooldown <= 0) {
-      const cr = this.crates.find((c) => Math.hypot(c.x - bot.x, c.y - bot.y) < spec.range * 0.8);
-      if (cr && bot.ammo >= 1.3) {
+    } else if (this.mode === 'showdown' && bot.aiFireCooldown <= 0 && (!nearestEnemy || realNearestDist > 260)) {
+      const cr = this.crates.find((c) => Math.hypot(c.x - bot.x, c.y - bot.y) < spec.range * 0.85);
+      if (cr && bot.ammo >= 1.15) {
         aimAngle = Math.atan2(cr.y - bot.y, cr.x - bot.x);
         aimDist = Math.hypot(cr.x - bot.x, cr.y - bot.y);
         fire = true;
-        bot.aiFireCooldown = 0.72;
+        bot.aiFireCooldown = 0.48;
       }
     }
 
@@ -3314,6 +3748,10 @@ export class SunBrawlSimulation {
   }
 
   private spawnWallRubble(wx: number, wy: number, isBush: boolean): void {
+    if (!isBush) {
+      brawlAudio.playWallBreak();
+      this.pushNetEvent({ kind: 'wall_break', x: wx, y: wy });
+    }
     const colors = isBush
       ? ['#22c55e', '#4ade80', '#15803d']
       : this.map.theme === 'mine'
@@ -3425,6 +3863,7 @@ export class SunBrawlSimulation {
   }
 
   public serializeSnapshot() {
+    const netEvents = this.pendingNetEvents.length > 0 ? this.pendingNetEvents.splice(0) : [];
     return {
       elapsedSec: this.elapsedSec,
       matchTimerSec: this.matchTimerSec,
@@ -3436,6 +3875,7 @@ export class SunBrawlSimulation {
       countdownSec: this.countdownSec,
       blueGoals: this.blueGoals,
       redGoals: this.redGoals,
+      overtimeActive: this.overtimeActive,
       knockoutRoundsBlue: this.knockoutRoundsBlue,
       knockoutRoundsRed: this.knockoutRoundsRed,
       knockoutRoundNum: this.knockoutRoundNum,
@@ -3445,7 +3885,8 @@ export class SunBrawlSimulation {
       result: this.result,
       banner: this.banner,
       killFeed: this.killFeed,
-      tiles: this.map.tiles,
+      brokenTiles: Array.from(this.brokenTileSet),
+      netEvents,
       fighters: this.fighters.map((f) => ({
         id: f.id,
         name: f.name,
@@ -3454,6 +3895,8 @@ export class SunBrawlSimulation {
         powerLevel: f.powerLevel,
         x: Math.round(f.x),
         y: Math.round(f.y),
+        vx: Math.round(f.vx),
+        vy: Math.round(f.vy),
         facing: Number(f.facing.toFixed(2)),
         hp: Math.round(f.hp),
         displayHp: Math.round(f.displayHp),
@@ -3467,6 +3910,7 @@ export class SunBrawlSimulation {
         gadgetsLeft: f.gadgetsLeft,
         alive: f.alive,
         jumpZ: Math.round(f.jumpZ),
+        jumpKind: f.jumpKind,
         powerCubes: f.powerCubes,
         gems: f.gems,
         hasBall: f.hasBall,
@@ -3475,7 +3919,9 @@ export class SunBrawlSimulation {
         hitFlashTimer: f.hitFlashTimer,
         hitTilt: Number(f.hitTilt.toFixed(2)),
         shieldTimer: f.shieldTimer,
+        slowTimer: Number(f.slowTimer.toFixed(2)),
         poisonTimer: f.poisonTimer,
+        burnTimer: Number(f.burnTimer.toFixed(2)),
         walkCycle: Number(f.walkCycle.toFixed(2)),
         recoilKick: Number(f.recoilKick.toFixed(2)),
         superCastTimer: Number(f.superCastTimer.toFixed(2)),
@@ -3504,17 +3950,18 @@ export class SunBrawlSimulation {
     };
   }
 
-  // Client-side interpolation targets (smooth 60 FPS motion on 25 Hz network snapshots!)
+  // Client-side interpolation targets (smooth 60 FPS motion on 30 Hz network snapshots!)
   private netTargets = new Map<string, { x: number; y: number; facing: number; jumpZ: number }>();
 
   public interpolateClientState(dt: number): void {
     const k = Math.min(1, 1 - Math.exp(-18 * dt));
+    if (this.screenShake > 0) this.screenShake = Math.max(0, this.screenShake - dt * 28);
     for (const f of this.fighters) {
+      f.idlePhase += dt * 3.6;
       const tgt = this.netTargets.get(f.id);
       if (!tgt) continue;
       const dist = Math.hypot(tgt.x - f.x, tgt.y - f.y);
       if (dist > 220) {
-        // Snap on teleport / respawn
         f.x = tgt.x;
         f.y = tgt.y;
       } else {
@@ -3538,6 +3985,7 @@ export class SunBrawlSimulation {
     this.countdownSec = snap.countdownSec;
     this.blueGoals = snap.blueGoals;
     this.redGoals = snap.redGoals;
+    this.overtimeActive = Boolean(snap.overtimeActive);
     this.knockoutRoundsBlue = snap.knockoutRoundsBlue ?? 0;
     this.knockoutRoundsRed = snap.knockoutRoundsRed ?? 0;
     this.knockoutRoundNum = snap.knockoutRoundNum ?? 1;
@@ -3547,7 +3995,15 @@ export class SunBrawlSimulation {
     if (snap.result) this.result = snap.result;
     this.banner = snap.banner;
     if (Array.isArray(snap.killFeed)) this.killFeed = snap.killFeed;
-    if (Array.isArray(snap.tiles)) this.map.tiles = snap.tiles;
+
+    // Compact broken tile sync instead of 784-element full map!
+    if (Array.isArray(snap.brokenTiles)) {
+      for (const idx of snap.brokenTiles) {
+        if (idx >= 0 && idx < this.map.tiles.length && this.map.tiles[idx] !== 'floor') {
+          this.map.tiles[idx] = 'floor';
+        }
+      }
+    }
 
     for (const sf of snap.fighters) {
       const f = this.fighters.find((x) => x.id === sf.id);
@@ -3559,6 +4015,8 @@ export class SunBrawlSimulation {
         f.y = sf.y;
         f.jumpZ = sf.jumpZ;
       }
+      f.vx = sf.vx ?? 0;
+      f.vy = sf.vy ?? 0;
       f.facing = sf.facing;
       f.hp = sf.hp;
       f.displayHp = sf.displayHp ?? sf.hp;
@@ -3572,6 +4030,7 @@ export class SunBrawlSimulation {
       f.gadgetsLeft = sf.gadgetsLeft;
       f.alive = sf.alive;
       f.jumpZ = sf.jumpZ;
+      f.jumpKind = sf.jumpKind ?? 'none';
       f.powerCubes = sf.powerCubes;
       f.gems = sf.gems;
       f.hasBall = sf.hasBall;
@@ -3580,13 +4039,67 @@ export class SunBrawlSimulation {
       f.hitFlashTimer = sf.hitFlashTimer;
       f.hitTilt = sf.hitTilt ?? 0;
       f.shieldTimer = sf.shieldTimer;
+      f.slowTimer = sf.slowTimer ?? 0;
       f.poisonTimer = sf.poisonTimer;
+      f.burnTimer = sf.burnTimer ?? 0;
       f.walkCycle = sf.walkCycle;
       f.recoilKick = sf.recoilKick ?? 0;
       f.superCastTimer = sf.superCastTimer ?? 0;
       f.activePin = sf.activePin ?? null;
       f.pinTimer = sf.pinTimer ?? 0;
     }
+
+    // Replay host audio/VFX netEvents on guest clients!
+    if (Array.isArray(snap.netEvents) && snap.netEvents.length > 0) {
+      const local = this.getLocalFighter();
+      for (const ev of snap.netEvents) {
+        const nearLocal =
+          !local ||
+          !('x' in ev) ||
+          Math.hypot(ev.x - local.x, ev.y - local.y) < 560;
+        if (ev.kind === 'attack') {
+          if (nearLocal) brawlAudio.playAttack(ev.attackType);
+        } else if (ev.kind === 'hit') {
+          this.spawnText(ev.x, ev.y - 34, ev.crit ? `KRİTİK -${ev.dmg}!` : `-${ev.dmg}`, ev.crit ? '#fde047' : '#ffffff', ev.crit ? 1.25 : 1.0);
+          this.spawnBurst(ev.x, ev.y, ev.crit ? '#facc15' : '#fb7185', ev.heavy ? 10 : 5, Boolean(ev.crit));
+          if (nearLocal) brawlAudio.playHit(Boolean(ev.heavy));
+        } else if (ev.kind === 'explosion') {
+          this.spawnBurst(ev.x, ev.y, ev.color, 20, true);
+          this.addDecal(ev.big ? 'crater' : 'scorch', ev.x, ev.y, Math.min(80, ev.radius * 0.78), 10);
+          if (nearLocal) {
+            brawlAudio.playExplosion(Boolean(ev.big));
+            this.screenShake = Math.max(this.screenShake, ev.big ? 9 : 4);
+          }
+        } else if (ev.kind === 'wall_break') {
+          this.spawnWallRubble(ev.x, ev.y, false);
+        } else if (ev.kind === 'kill') {
+          this.spawnBurst(ev.x, ev.y, ev.color, 26, true);
+          this.addDecal('scorch', ev.x, ev.y, 40, 8);
+          if (nearLocal) brawlAudio.playElimination();
+        } else if (ev.kind === 'super') {
+          this.spawnBurst(ev.x, ev.y, ev.color, 18, true);
+          if (nearLocal) brawlAudio.playSuper();
+        } else if (ev.kind === 'hyper') {
+          this.spawnBurst(ev.x, ev.y, '#d946ef', 24, true);
+          if (nearLocal) brawlAudio.playHypercharge();
+        } else if (ev.kind === 'gadget') {
+          this.spawnBurst(ev.x, ev.y, ev.color, 12, true);
+          if (nearLocal) brawlAudio.playGadget();
+        } else if (ev.kind === 'goal') {
+          this.spawnBurst(ev.x, ev.y, '#fde047', 30, true);
+          brawlAudio.playGoal();
+          this.screenShake = 12;
+        } else if (ev.kind === 'pickup') {
+          if (nearLocal) brawlAudio.playPickup(ev.isGem);
+        } else if (ev.kind === 'overtime') {
+          brawlAudio.playOvertime();
+          this.screenShake = 14;
+        } else if (ev.kind === 'gong') {
+          brawlAudio.playRoundGong();
+        }
+      }
+    }
+
     this.projectiles = snap.projectiles as ProjectileEntity[];
     this.turrets = snap.turrets;
     this.crates = snap.crates;

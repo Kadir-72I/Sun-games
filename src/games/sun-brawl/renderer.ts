@@ -286,6 +286,11 @@ export function drawBrawlerCharacter(
   ctx.restore();
 }
 
+export function computeBrawlCameraZoom(viewW: number, viewH: number): number {
+  const scale = Math.min(viewW / 1280, viewH / 720);
+  return Math.max(0.62, Math.min(1.38, scale));
+}
+
 export function renderBrawlArena(
   ctx: CanvasRenderingContext2D,
   sim: SunBrawlSimulation,
@@ -307,16 +312,20 @@ export function renderBrawlArena(
   ctx.fillRect(0, 0, viewW, viewH);
 
   ctx.save();
-  // Smooth Match-Intro Camera Zoom-In glide (1.18 -> 1.0)!
+  // Fair responsive viewport scaling (referenced to 1280x720) + smooth Match-Intro zoom-in!
+  const baseZoom = computeBrawlCameraZoom(viewW, viewH);
   const introZoom = sim.introTimer > 0 ? 1 + (sim.introTimer / 1.45) * 0.16 : 1;
+  const totalZoom = baseZoom * introZoom;
   ctx.translate(viewW * 0.5, viewH * 0.5);
-  if (introZoom !== 1) ctx.scale(introZoom, introZoom);
+  if (totalZoom !== 1) ctx.scale(totalZoom, totalZoom);
   ctx.translate(Math.round(-camX + shakeX), Math.round(-camY + shakeY));
 
-  const minC = Math.max(0, Math.floor((camX - viewW * 0.56) / TILE_SIZE) - 1);
-  const maxC = Math.min(sim.map.cols - 1, Math.ceil((camX + viewW * 0.56) / TILE_SIZE) + 1);
-  const minR = Math.max(0, Math.floor((camY - viewH * 0.56) / TILE_SIZE) - 1);
-  const maxR = Math.min(sim.map.rows - 1, Math.ceil((camY + viewH * 0.56) / TILE_SIZE) + 1);
+  const halfVisW = (viewW * 0.56) / totalZoom;
+  const halfVisH = (viewH * 0.56) / totalZoom;
+  const minC = Math.max(0, Math.floor((camX - halfVisW) / TILE_SIZE) - 1);
+  const maxC = Math.min(sim.map.cols - 1, Math.ceil((camX + halfVisW) / TILE_SIZE) + 1);
+  const minR = Math.max(0, Math.floor((camY - halfVisH) / TILE_SIZE) - 1);
+  const maxR = Math.min(sim.map.rows - 1, Math.ceil((camY + halfVisH) / TILE_SIZE) + 1);
 
   // === 1. HAND-PAINTED AI TEXTURED ARENA FLOOR ===
   const floorImg = assets.floors[sim.map.theme];

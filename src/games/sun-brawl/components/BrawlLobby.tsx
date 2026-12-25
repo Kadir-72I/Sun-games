@@ -324,6 +324,11 @@ export const BrawlLobby: React.FC<BrawlLobbyProps> = ({
   const [starrOpen, setStarrOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [muted, setMuted] = useState(brawlAudio.muted);
+
+  useEffect(() => {
+    setMuted(brawlAudio.muted);
+    return brawlAudio.subscribeMute(setMuted);
+  }, []);
   const [editingName, setEditingName] = useState(false);
   const [playerName, setPlayerName] = useState(() => {
     try {
@@ -383,7 +388,7 @@ export const BrawlLobby: React.FC<BrawlLobbyProps> = ({
   const claimableQuestsCount = (save.quests ?? []).filter(
     (q) => !q.claimed && q.progress >= q.target,
   ).length;
-  const claimablePassTiers = Array.from({ length: Math.max(0, (save.passTier ?? 1) - 1) }, (_, i) => i + 1).filter(
+  const claimablePassTiers = Array.from({ length: Math.max(0, save.passTier ?? 1) }, (_, i) => i + 1).filter(
     (t) => !(save.claimedPassTiers ?? []).includes(t),
   );
   const affordableUpgradeCount = save.unlockedBrawlers.filter((id) => {
@@ -433,8 +438,7 @@ export const BrawlLobby: React.FC<BrawlLobbyProps> = ({
   };
 
   const toggleMute = () => {
-    brawlAudio.muted = !brawlAudio.muted;
-    setMuted(brawlAudio.muted);
+    setMuted(brawlAudio.toggleMute());
   };
 
   const handleSaveName = (val: string) => {
@@ -1344,7 +1348,7 @@ export const BrawlLobby: React.FC<BrawlLobbyProps> = ({
                     <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-6">
                       {Array.from({ length: 12 }, (_, i) => i + 1).map((tier) => {
                         const rw = getSunPassTierReward(tier);
-                        const unlocked = (save.passTier ?? 1) > tier;
+                        const unlocked = (save.passTier ?? 1) >= tier;
                         const claimed = (save.claimedPassTiers ?? []).includes(tier);
                         return (
                           <div
