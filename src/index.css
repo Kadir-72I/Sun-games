@@ -18,59 +18,84 @@
     --font-serif-game: 'Cinzel', Georgia, serif;
     --font-sans: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
-    --p-bg: #170608;
-    --p-surface: #23090d;
-    --p-surface-2: #290c11;
-    --p-surface-3: #331016;
-    --p-surface-hover: #42141c;
-    --p-input: #140507;
-    --p-footer: #1d080b;
-    --p-border: #4d1921;
-    --p-border-strong: #73232f;
-    --p-text: #fff5f5;
-    --p-text-strong: #ffffff;
-    --p-text-muted: #f1c6cb;
-    --p-text-subtle: #d69ca3;
-    --p-accent: #dc2626;
-    --p-accent-bright: #ffffff;
+
+    /* Neutral deep obsidian surfaces — crimson reserved strictly for focal accents */
+    --p-bg: #0a0c10;
+    --p-surface: #10131a;
+    --p-surface-2: #151923;
+    --p-surface-3: #1c2230;
+    --p-surface-hover: #232a3b;
+    --p-input: #0d1016;
+    --p-footer: #0d1016;
+    --p-border: rgba(255, 255, 255, 0.07);
+    --p-border-strong: rgba(255, 255, 255, 0.13);
+
+    --p-text: #e2e8f0;
+    --p-text-strong: #f8fafc;
+    --p-text-muted: #94a3b8;
+    --p-text-subtle: #64748b;
+
+    --p-accent: #e11d48;
+    --p-accent-hover: #f43f5e;
+    --p-accent-bright: #fb7185;
     --p-accent-text: #ffffff;
-    --p-accent-soft: rgba(220, 38, 38, 0.22);
-    --p-accent-border: rgba(255, 255, 255, 0.42);
-    --p-accent-glow: rgba(239, 68, 68, 0.42);
-    --p-scrollbar-thumb: #6f1d28;
-    --p-scrollbar-track: #170608;
-    --p-backdrop: rgba(18, 4, 6, 0.82);
+    --p-accent-soft: rgba(225, 29, 72, 0.14);
+    --p-accent-border: rgba(225, 29, 72, 0.38);
+    --p-accent-glow: rgba(225, 29, 72, 0.34);
+
+    --p-kbd-bg: #181d29;
+    --p-kbd-border: rgba(255, 255, 255, 0.15);
+    --p-kbd-shadow: #05070b;
+
+    --p-scrollbar-thumb: rgba(148, 163, 184, 0.28);
+    --p-scrollbar-thumb-hover: rgba(148, 163, 184, 0.52);
+    --p-scrollbar-track: transparent;
+    --p-backdrop: rgba(4, 6, 10, 0.78);
+
     --scrollbar-thumb: var(--p-scrollbar-thumb);
     --scrollbar-track: var(--p-scrollbar-track);
     color-scheme: dark;
+    accent-color: var(--p-accent);
   }
 
   :root[data-portal-theme="winter-snow"] {
-    --p-bg: #fff8f8;
+    /* Crisp cool ice / slate light palette */
+    --p-bg: #f3f6fa;
     --p-surface: #ffffff;
-    --p-surface-2: #fff1f2;
-    --p-surface-3: #ffe4e6;
-    --p-surface-hover: #fecdd3;
-    --p-input: #ffffff;
-    --p-footer: #fff1f2;
-    --p-border: #fecdd3;
-    --p-border-strong: #fb7185;
-    --p-text: #3f0d12;
-    --p-text-strong: #23060a;
-    --p-text-muted: #7f1d1d;
-    --p-text-subtle: #9f1239;
+    --p-surface-2: #edf2f7;
+    --p-surface-3: #e2e8f0;
+    --p-surface-hover: #d8e1ec;
+    --p-input: #f8fafc;
+    --p-footer: #f1f5f9;
+    --p-border: rgba(15, 23, 42, 0.08);
+    --p-border-strong: rgba(15, 23, 42, 0.15);
+
+    --p-text: #1e293b;
+    --p-text-strong: #0b1120;
+    --p-text-muted: #475569;
+    --p-text-subtle: #64748b;
+
     --p-accent: #dc2626;
-    --p-accent-bright: #b91c1c;
+    --p-accent-hover: #b91c1c;
+    --p-accent-bright: #dc2626;
     --p-accent-text: #ffffff;
-    --p-accent-soft: rgba(220, 38, 38, 0.12);
-    --p-accent-border: rgba(220, 38, 38, 0.42);
-    --p-accent-glow: rgba(220, 38, 38, 0.25);
-    --p-scrollbar-thumb: #f87171;
-    --p-scrollbar-track: #fff1f2;
-    --p-backdrop: rgba(45, 8, 12, 0.48);
+    --p-accent-soft: rgba(220, 38, 38, 0.1);
+    --p-accent-border: rgba(220, 38, 38, 0.32);
+    --p-accent-glow: rgba(220, 38, 38, 0.2);
+
+    --p-kbd-bg: #ffffff;
+    --p-kbd-border: rgba(15, 23, 42, 0.18);
+    --p-kbd-shadow: rgba(15, 23, 42, 0.16);
+
+    --p-scrollbar-thumb: rgba(71, 85, 105, 0.32);
+    --p-scrollbar-thumb-hover: rgba(71, 85, 105, 0.56);
+    --p-scrollbar-track: transparent;
+    --p-backdrop: rgba(15, 23, 42, 0.48);
+
     --scrollbar-thumb: var(--p-scrollbar-thumb);
     --scrollbar-track: var(--p-scrollbar-track);
     color-scheme: light;
+    accent-color: var(--p-accent);
   }
 
   html,
@@ -80,6 +105,8 @@
     font-family: var(--font-sans);
     background-color: var(--p-bg);
     color: var(--p-text);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
 
   * {
@@ -87,27 +114,51 @@
     scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
   }
 
+  /* Quiet launcher scrollbars that surface on hover (no scrollbar-color transition to avoid WebKit flicker) */
+  .launcher-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+  }
+
+  .launcher-scroll:hover,
+  .launcher-scroll:focus-within {
+    scrollbar-color: var(--p-scrollbar-thumb) var(--p-scrollbar-track);
+  }
+
   @supports not (scrollbar-color: auto) {
-    * {
+    *,
+    .launcher-scroll {
       scrollbar-width: auto;
     }
 
     ::-webkit-scrollbar {
-      width: 8px;
-      height: 8px;
+      width: 6px;
+      height: 6px;
     }
 
     ::-webkit-scrollbar-track {
-      background: var(--scrollbar-track);
+      background: transparent;
     }
 
     ::-webkit-scrollbar-thumb {
       background: var(--scrollbar-thumb);
-      border-radius: 4px;
+      border-radius: 9999px;
     }
 
     ::-webkit-scrollbar-thumb:hover {
-      background: #2f5b47;
+      background: var(--p-scrollbar-thumb-hover);
+    }
+
+    .launcher-scroll::-webkit-scrollbar-thumb {
+      background: transparent;
+    }
+
+    .launcher-scroll:hover::-webkit-scrollbar-thumb {
+      background: var(--p-scrollbar-thumb);
+    }
+
+    .launcher-scroll::-webkit-scrollbar-thumb:hover {
+      background: var(--p-scrollbar-thumb-hover);
     }
   }
 
@@ -129,6 +180,29 @@
 .font-mono-num {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
+}
+
+/* Tactile physical keycap style for keyboard & mouse controls */
+.kbd-key {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.75rem;
+  padding: 0.2rem 0.5rem;
+  border-radius: 0.375rem;
+  border: 1px solid var(--p-kbd-border);
+  background: var(--p-kbd-bg);
+  color: var(--p-text-strong);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+  box-shadow:
+    0 2px 0 var(--p-kbd-shadow),
+    inset 0 1px 0 rgba(255, 255, 255, 0.09);
+  white-space: nowrap;
 }
 
 @keyframes doom-mist-drift {
