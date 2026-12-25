@@ -827,7 +827,7 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
                             {game.genre}
                           </span>
                         </div>
-                        <span className="absolute right-3.5 top-3 font-mono-num text-[10px] font-medium text-white/75">
+                        <span className="absolute right-3.5 top-3 rounded-full border border-white/10 bg-black/60 px-2 py-0.5 font-mono-num text-[10px] font-medium text-white/90 backdrop-blur-sm">
                           v{game.version}
                         </span>
 

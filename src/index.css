@@ -53,6 +53,10 @@
     --p-kbd-border: rgba(255, 255, 255, 0.13);
     --p-kbd-shadow: #050609;
 
+    --p-reward-bg: rgba(217, 119, 6, 0.12);
+    --p-reward-border: rgba(245, 158, 11, 0.22);
+    --p-reward-text: #e7c27d;
+
     --p-scrollbar-thumb: rgba(148, 163, 184, 0.26);
     --p-scrollbar-thumb-hover: rgba(148, 163, 184, 0.5);
     --p-scrollbar-track: transparent;
@@ -98,6 +102,10 @@
     --p-kbd-border: rgba(15, 23, 42, 0.17);
     --p-kbd-shadow: rgba(15, 23, 42, 0.15);
 
+    --p-reward-bg: rgba(180, 83, 9, 0.09);
+    --p-reward-border: rgba(180, 83, 9, 0.22);
+    --p-reward-text: #92400e;
+
     --p-scrollbar-thumb: rgba(71, 85, 105, 0.3);
     --p-scrollbar-thumb-hover: rgba(71, 85, 105, 0.55);
     --p-scrollbar-track: transparent;
@@ -118,6 +126,23 @@
     color: var(--p-text);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+  }
+
+  /* Prevent bright yellow/blue browser autofill flash across both dark & light themes */
+  input:-webkit-autofill,
+  input:-webkit-autofill:hover,
+  input:-webkit-autofill:focus,
+  input:-webkit-autofill:active {
+    -webkit-box-shadow: 0 0 0 1000px var(--p-surface-2) inset;
+    box-shadow: 0 0 0 1000px var(--p-surface-2) inset;
+    -webkit-text-fill-color: var(--p-text);
+    caret-color: var(--p-text);
+    transition: background-color 9999s ease-in-out 0s;
+  }
+
+  select option {
+    background-color: var(--p-surface);
+    color: var(--p-text-strong);
   }
 
   * {

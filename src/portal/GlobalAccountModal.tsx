@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Cloud, LogIn, LogOut, User, UserPlus, X } from 'lucide-react';
+import { Cloud, LogIn, LogOut, RefreshCw, User, UserPlus, X } from 'lucide-react';
 import { loadMpProfile, updateMpProfile } from '../engine/mpProfile';
 import { syncSavesFromCloud } from '../engine/storage';
 import { getSupabaseClient, isSupabaseConfigured } from '../engine/supabaseClient';
@@ -17,6 +17,7 @@ export const GlobalAccountModal: React.FC<GlobalAccountModalProps> = ({ onClose 
   const [displayName, setDisplayName] = useState(() => loadMpProfile().name || '');
   const [userEmail, setUserEmail] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [syncing, setSyncing] = useState(false);
   const [msg, setMsg] = useState<{ text: string; ok: boolean } | null>(null);
 
   useEffect(() => {
@@ -28,6 +29,14 @@ export const GlobalAccountModal: React.FC<GlobalAccountModalProps> = ({ onClose 
       }
     });
   }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -52,7 +61,7 @@ export const GlobalAccountModal: React.FC<GlobalAccountModalProps> = ({ onClose 
         await syncCloudProfile(loadMpProfile());
         await syncSavesFromCloud();
         setUserEmail(data.user?.email ?? email.trim());
-        setMsg({ text: 'Global hesap oluşturuldu ve buluta eşitlendi!', ok: true });
+        setMsg({ text: 'Hesabın oluşturuldu ve buluta eşitlendi.', ok: true });
       } else {
         const { data, error } = await client.auth.signInWithPassword({
           email: email.trim(),
@@ -67,10 +76,24 @@ export const GlobalAccountModal: React.FC<GlobalAccountModalProps> = ({ onClose 
         await syncCloudProfile(loadMpProfile());
         await syncSavesFromCloud();
         setUserEmail(data.user?.email ?? email.trim());
-        setMsg({ text: 'Giriş başarılı — profilin eşitlendi!', ok: true });
+        setMsg({ text: 'Giriş başarılı — profilin eşitlendi.', ok: true });
       }
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleSyncNow = async () => {
+    setSyncing(true);
+    setMsg(null);
+    try {
+      await syncCloudProfile(loadMpProfile());
+      await syncSavesFromCloud();
+      setMsg({ text: 'Profil ve oyun kayıtların bulutla eşitlendi.', ok: true });
+    } catch {
+      setMsg({ text: 'Eşitleme sırasında bir sorun oluştu.', ok: false });
+    } finally {
+      setSyncing(false);
     }
   };
 
@@ -83,97 +106,129 @@ export const GlobalAccountModal: React.FC<GlobalAccountModalProps> = ({ onClose 
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--p-backdrop)] p-4 backdrop-blur-sm">
-      <div className="w-full max-w-md overflow-hidden rounded-xl border border-[var(--p-border-strong)] bg-[var(--p-surface)] text-[var(--p-text)] shadow-2xl">
-        <div className="flex items-center justify-between border-b border-[var(--p-border)] bg-[var(--p-surface-2)] px-5 py-3.5">
-          <div className="flex items-center gap-2">
-            <Cloud className="h-5 w-5 text-[var(--p-accent)]" />
+    <div
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--p-backdrop)] p-4 backdrop-blur-sm"
+    >
+      <div className="portal-fade-up w-full max-w-[420px] overflow-hidden rounded-2xl border border-[var(--p-border-strong)] bg-[var(--p-surface)] text-[var(--p-text)] shadow-2xl shadow-black/60">
+        {/* Clean Header */}
+        <div className="flex items-center justify-between border-b border-[var(--p-border)] bg-[var(--p-footer)] px-5 py-4">
+          <div className="flex items-center gap-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--p-accent-border)] bg-[var(--p-accent-soft)] text-[var(--p-accent-bright)]">
+              <Cloud className="h-4 w-4" />
+            </div>
             <div>
-              <h2 className="text-sm font-extrabold text-[var(--p-text-strong)]">
-                GLOBAL HESAP (SUPABASE)
+              <h2 className="font-display text-sm font-bold text-[var(--p-text-strong)]">
+                Sun Games Hesabı
               </h2>
               <p className="text-[11px] text-[var(--p-text-muted)]">
-                Okul ve ev bilgisayarlarında tek profil &amp; bulut ELO
+                Tüm cihazlarda tek profil ve bulut kayıt
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-md p-1.5 text-[var(--p-text-muted)] hover:bg-[var(--p-surface-hover)] hover:text-[var(--p-text-strong)] cursor-pointer"
+            aria-label="Kapat"
+            className="rounded-lg p-1.5 text-[var(--p-text-muted)] transition hover:bg-[var(--p-ghost-hover)] hover:text-[var(--p-text-strong)] cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="p-5">
+        {/* Body */}
+        <div className="p-6">
           {!configured ? (
             <div className="space-y-3 text-xs text-[var(--p-text-muted)]">
-              <div className="rounded-lg border border-amber-400/40 bg-amber-500/10 p-3 text-amber-200">
-                <strong>Supabase henüz bağlanmadı.</strong> Global hesapların tüm cihazlarda çalışması için
-                Render / sunucu ortam değişkenlerine şu 2 anahtarı eklemen yeterli:
+              <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3.5 text-amber-400">
+                <strong>Bulut hesap servisi henüz bağlanmadı.</strong> Tüm cihazlarda senkronizasyon için
+                ortam değişkenlerine <code>VITE_SUPABASE_URL</code> ve <code>VITE_SUPABASE_ANON_KEY</code>{' '}
+                anahtarlarını ekleyebilirsin.
               </div>
-              <pre className="overflow-x-auto rounded-lg border border-[var(--p-border)] bg-[var(--p-input)] p-3 font-mono text-[11px] text-[var(--p-text-strong)]">
-{`VITE_SUPABASE_URL=https://PROJE.supabase.co
-VITE_SUPABASE_ANON_KEY=eyJ...`}
-              </pre>
-              <p>
-                Ardından <strong>Supabase SQL Editor</strong> içinde{' '}
-                <code>sun_profiles</code>, <code>sun_rooms</code> ve <code>sun_matches</code> tabloları aktif olur;
-                şimdilik profilin bu tarayıcıda yerel olarak saklanıyor.
-              </p>
+              <p>Şimdilik profilin ve oyun kayıtların bu tarayıcıda yerel olarak saklanıyor.</p>
             </div>
           ) : userEmail ? (
-            <div className="space-y-4 text-center">
-              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full border border-[var(--p-border-strong)] bg-[var(--p-surface-3)]">
-                <User className="h-7 w-7 text-[var(--p-accent)]" />
+            <div className="text-center">
+              {/* Centered Minimal Avatar Ring */}
+              <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full border border-[var(--p-border-strong)] bg-[var(--p-surface-2)] ring-4 ring-[var(--p-surface-3)]/50">
+                <User className="h-7 w-7 text-[var(--p-accent-bright)]" />
               </div>
-              <div>
-                <div className="text-sm font-extrabold text-[var(--p-text-strong)]">{loadMpProfile().name}</div>
-                <div className="text-xs text-[var(--p-text-muted)]">{userEmail}</div>
+
+              <div className="mt-4">
+                <div className="font-display text-xl font-bold tracking-tight text-[var(--p-text-strong)]">
+                  {loadMpProfile().name}
+                </div>
+                <div className="mt-0.5 text-xs text-[var(--p-text-muted)]">{userEmail}</div>
               </div>
-              <div className="flex justify-center gap-2">
+
+              <div className="mt-3 inline-flex items-center gap-1.5 text-[11px] text-[var(--p-text-muted)]">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                <span>Bulut senkronizasyonu aktif</span>
+              </div>
+
+              {msg && (
+                <div
+                  className={`mt-3 text-xs font-medium ${
+                    msg.ok ? 'text-emerald-400' : 'text-rose-400'
+                  }`}
+                >
+                  {msg.text}
+                </div>
+              )}
+
+              {/* Clear Primary vs Subtle Secondary Action Pair */}
+              <div className="mt-6 grid grid-cols-2 gap-2.5">
                 <button
                   type="button"
-                  onClick={() => void syncCloudProfile(loadMpProfile()).then(() => setMsg({ text: 'Profil bulutla eşitlendi!', ok: true }))}
-                  className="rounded-md bg-[var(--p-accent)] px-4 py-2 text-xs font-extrabold text-[var(--p-accent-text)] hover:brightness-110 cursor-pointer"
+                  disabled={syncing}
+                  onClick={() => void handleSyncNow()}
+                  className="btn-primary-cta inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-xs font-semibold disabled:opacity-55 cursor-pointer"
                 >
-                  Şimdi Eşitle
+                  <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
+                  {syncing ? 'Eşitleniyor...' : 'Şimdi Eşitle'}
                 </button>
                 <button
                   type="button"
                   onClick={() => void handleLogout()}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-rose-500/40 bg-rose-500/15 px-4 py-2 text-xs font-bold text-rose-300 hover:bg-rose-500/25 cursor-pointer"
+                  className="inline-flex items-center justify-center gap-2 rounded-lg border border-[var(--p-border-strong)] bg-[var(--p-surface-2)] px-4 py-2.5 text-xs font-semibold text-[var(--p-text-strong)] transition hover:bg-[var(--p-surface-hover)] cursor-pointer"
                 >
-                  <LogOut className="h-3.5 w-3.5" /> Çıkış Yap
+                  <LogOut className="h-3.5 w-3.5 text-[var(--p-text-muted)]" />
+                  Çıkış Yap
                 </button>
               </div>
-              {msg && (
-                <div className={`text-xs font-bold ${msg.ok ? 'text-emerald-400' : 'text-rose-400'}`}>
-                  {msg.text}
-                </div>
-              )}
             </div>
           ) : (
-            <form onSubmit={handleSubmit} className="space-y-3">
-              <div className="grid grid-cols-2 gap-1 rounded-md border border-[var(--p-border)] bg-[var(--p-input)] p-1">
+            <form onSubmit={handleSubmit} className="space-y-3.5">
+              <div className="flex items-center gap-5 border-b border-[var(--p-border)]">
                 <button
                   type="button"
                   onClick={() => setMode('login')}
-                  className={`inline-flex items-center justify-center gap-1.5 rounded py-1.5 text-xs font-bold cursor-pointer ${
-                    mode === 'login' ? 'bg-[var(--p-accent)] text-[var(--p-accent-text)]' : 'text-[var(--p-text-muted)]'
+                  className={`relative inline-flex items-center gap-1.5 pb-2.5 text-xs font-semibold transition cursor-pointer ${
+                    mode === 'login'
+                      ? 'text-[var(--p-text-strong)]'
+                      : 'text-[var(--p-text-muted)] hover:text-[var(--p-text-strong)]'
                   }`}
                 >
                   <LogIn className="h-3.5 w-3.5" /> Giriş Yap
+                  {mode === 'login' && (
+                    <span className="absolute inset-x-0 -bottom-px h-[2px] rounded-full bg-[var(--p-accent)]" />
+                  )}
                 </button>
                 <button
                   type="button"
                   onClick={() => setMode('signup')}
-                  className={`inline-flex items-center justify-center gap-1.5 rounded py-1.5 text-xs font-bold cursor-pointer ${
-                    mode === 'signup' ? 'bg-[var(--p-accent)] text-[var(--p-accent-text)]' : 'text-[var(--p-text-muted)]'
+                  className={`relative inline-flex items-center gap-1.5 pb-2.5 text-xs font-semibold transition cursor-pointer ${
+                    mode === 'signup'
+                      ? 'text-[var(--p-text-strong)]'
+                      : 'text-[var(--p-text-muted)] hover:text-[var(--p-text-strong)]'
                   }`}
                 >
                   <UserPlus className="h-3.5 w-3.5" /> Kayıt Ol
+                  {mode === 'signup' && (
+                    <span className="absolute inset-x-0 -bottom-px h-[2px] rounded-full bg-[var(--p-accent)]" />
+                  )}
                 </button>
               </div>
 
@@ -181,9 +236,9 @@ VITE_SUPABASE_ANON_KEY=eyJ...`}
                 <input
                   value={displayName}
                   onChange={(e) => setDisplayName(e.target.value)}
-                  placeholder="Oyuncu Adı (Nickname)"
+                  placeholder="Oyuncu Adı"
                   required
-                  className="w-full rounded-md border border-[var(--p-border-strong)] bg-[var(--p-input)] px-3 py-2 text-xs text-[var(--p-text)] outline-none"
+                  className="w-full rounded-lg border border-[var(--p-border)] bg-[var(--p-input)] px-3 py-2.5 text-xs text-[var(--p-text-strong)] outline-none focus:border-[var(--p-border-strong)]"
                 />
               )}
               <input
@@ -192,7 +247,7 @@ VITE_SUPABASE_ANON_KEY=eyJ...`}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="E-posta adresi"
                 required
-                className="w-full rounded-md border border-[var(--p-border-strong)] bg-[var(--p-input)] px-3 py-2 text-xs text-[var(--p-text)] outline-none"
+                className="w-full rounded-lg border border-[var(--p-border)] bg-[var(--p-input)] px-3 py-2.5 text-xs text-[var(--p-text-strong)] outline-none focus:border-[var(--p-border-strong)]"
               />
               <input
                 type="password"
@@ -201,19 +256,19 @@ VITE_SUPABASE_ANON_KEY=eyJ...`}
                 placeholder="Şifre (en az 6 karakter)"
                 minLength={6}
                 required
-                className="w-full rounded-md border border-[var(--p-border-strong)] bg-[var(--p-input)] px-3 py-2 text-xs text-[var(--p-text)] outline-none"
+                className="w-full rounded-lg border border-[var(--p-border)] bg-[var(--p-input)] px-3 py-2.5 text-xs text-[var(--p-text-strong)] outline-none focus:border-[var(--p-border-strong)]"
               />
               {msg && (
-                <div className={`text-xs font-bold ${msg.ok ? 'text-emerald-400' : 'text-rose-400'}`}>
+                <div className={`text-xs font-medium ${msg.ok ? 'text-emerald-400' : 'text-rose-400'}`}>
                   {msg.text}
                 </div>
               )}
               <button
                 type="submit"
                 disabled={busy}
-                className="w-full rounded-md bg-[var(--p-accent)] py-2 text-xs font-extrabold text-[var(--p-accent-text)] hover:brightness-110 disabled:opacity-50 cursor-pointer"
+                className="btn-primary-cta w-full rounded-lg py-2.5 text-xs font-semibold disabled:opacity-55 cursor-pointer"
               >
-                {busy ? 'İşleniyor...' : mode === 'login' ? 'Giriş Yap' : 'Global Hesap Oluştur'}
+                {busy ? 'İşleniyor...' : mode === 'login' ? 'Giriş Yap' : 'Hesap Oluştur'}
               </button>
             </form>
           )}

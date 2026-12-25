@@ -24,6 +24,24 @@ interface AuthScreenProps {
   onAuthenticated: (email: string) => void;
 }
 
+function pickShowcaseSecondary(genre: string, tags: string[], subtitle: string): string {
+  const genreWords = new Set(
+    genre
+      .toLocaleLowerCase('tr')
+      .split(/[\s/•-]+/)
+      .filter((w) => w.length >= 2),
+  );
+  const distinctTag = tags.find((tag) => {
+    const tagWords = tag
+      .toLocaleLowerCase('tr')
+      .split(/[\s/•-]+/)
+      .filter((w) => w.length >= 2);
+    return !tagWords.some((w) => genreWords.has(w));
+  });
+  if (distinctTag) return distinctTag;
+  return subtitle.split('•')[0]?.trim() || '';
+}
+
 export function translateAuthError(rawMessage: string): string {
   const m = rawMessage.toLowerCase();
   if (m.includes('invalid login credentials')) return 'E-posta veya şifre hatalı.';
@@ -431,12 +449,19 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
               </div>
               <div className="mt-0.5 flex items-center gap-1.5 text-xs text-white/70">
                 <span>{currentShowcase.genre}</span>
-                {currentShowcase.tags[0] && (
-                  <>
-                    <span className="text-white/35">•</span>
-                    <span>{currentShowcase.tags[0]}</span>
-                  </>
-                )}
+                {(() => {
+                  const secondary = pickShowcaseSecondary(
+                    currentShowcase.genre,
+                    currentShowcase.tags,
+                    currentShowcase.subtitle,
+                  );
+                  return secondary ? (
+                    <>
+                      <span className="text-white/35">•</span>
+                      <span className="truncate">{secondary}</span>
+                    </>
+                  ) : null;
+                })()}
               </div>
             </div>
 
