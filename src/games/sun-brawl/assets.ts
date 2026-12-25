@@ -1,5 +1,7 @@
 import type { BrawlerId } from './types';
 
+export const BRAWLER_ASSET_VERSION = '3';
+
 export interface LoadedBrawlAssets {
   brawlers: Partial<Record<BrawlerId, HTMLImageElement>>;
   floors: Partial<Record<'canyon' | 'mine' | 'stadium', HTMLImageElement>>;
@@ -23,36 +25,79 @@ const assets: LoadedBrawlAssets = {
   lobbyBg: null,
 };
 
-let started = false;
+const loadedBrawlerSet = new Set<BrawlerId>();
+const failedBrawlerSet = new Set<BrawlerId>();
+
+let brawlerPreloadStarted = false;
+let allAssetsStarted = false;
 const listeners = new Set<() => void>();
 
-function loadImg(url: string, onOk: (img: HTMLImageElement) => void): void {
+function notifyListeners(): void {
+  for (const cb of listeners) cb();
+}
+
+export function getBrawlerImageUrl(id: BrawlerId): string {
+  return `/assets/sun-brawl/brawlers/${id}.png?v=${BRAWLER_ASSET_VERSION}`;
+}
+
+export function isBrawlerImageLoaded(id: BrawlerId): boolean {
+  return loadedBrawlerSet.has(id);
+}
+
+export function hasBrawlerImageFailed(id: BrawlerId): boolean {
+  return failedBrawlerSet.has(id);
+}
+
+function loadImg(
+  url: string,
+  onOk: (img: HTMLImageElement) => void,
+  onErr?: () => void,
+): void {
   if (typeof window === 'undefined') return;
   const img = new Image();
-  img.crossOrigin = 'anonymous';
+  img.decoding = 'async';
   img.onload = () => {
     onOk(img);
-    for (const cb of listeners) cb();
+    notifyListeners();
+  };
+  img.onerror = () => {
+    onErr?.();
+    notifyListeners();
   };
   img.src = url;
 }
 
-export function preloadBrawlAssets(): void {
-  if (started) return;
-  started = true;
+/**
+ * Preloads all 8 high-resolution transparent action-pose brawler PNGs with cache-busting `?v=3`
+ * and notifies reactive portrait subscribers as soon as each image completes loading.
+ */
+export function preloadBrawlerImages(): void {
+  if (brawlerPreloadStarted) return;
+  brawlerPreloadStarted = true;
   for (const id of BRAWLER_IDS) {
-    loadImg(`/assets/sun-brawl/brawlers/${id}.png`, (img) => {
-      assets.brawlers[id] = img;
-    });
+    loadImg(
+      getBrawlerImageUrl(id),
+      (img) => {
+        assets.brawlers[id] = img;
+        loadedBrawlerSet.add(id);
+        failedBrawlerSet.delete(id);
+      },
+      () => {
+        failedBrawlerSet.add(id);
+      },
+    );
   }
+}
+
+export function preloadBrawlAssets(): void {
+  preloadBrawlerImages();
+  if (allAssetsStarted) return;
+  allAssetsStarted = true;
   for (const theme of ['canyon', 'mine', 'stadium'] as const) {
     loadImg(`/assets/sun-brawl/maps/${theme}_floor.jpg`, (img) => {
       assets.floors[theme] = img;
     });
   }
-  loadImg('/assets/sun-brawl/lobby-bg.jpg', (img) => {
-    assets.lobbyBg = img;
-  });
 }
 
 export function getBrawlAssets(): LoadedBrawlAssets {
@@ -61,7 +106,7 @@ export function getBrawlAssets(): LoadedBrawlAssets {
 }
 
 export function subscribeBrawlAssets(cb: () => void): () => void {
-  preloadBrawlAssets();
+  preloadBrawlerImages();
   listeners.add(cb);
   return () => listeners.delete(cb);
 }

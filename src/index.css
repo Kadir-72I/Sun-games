@@ -360,3 +360,161 @@
   background: rgba(11, 15, 22, 0.90);
   backdrop-filter: blur(14px);
 }
+
+/* Sun Brawl Hybrid Portrait & Cobalt Arcade Lobby Animations (GPU-accelerated) */
+@keyframes sb-portrait-idle {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scaleY(1);
+  }
+  50% {
+    transform: translate3d(0, -3px, 0) scaleY(1.022);
+  }
+}
+
+@keyframes sb-portrait-victory {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(1);
+  }
+  18% {
+    transform: translate3d(0, -14px, 0) rotate(-3.5deg) scale(1.04);
+  }
+  34% {
+    transform: translate3d(0, 0, 0) rotate(0.5deg) scale(0.98, 1.02);
+  }
+  54% {
+    transform: translate3d(0, -10px, 0) rotate(3.5deg) scale(1.03);
+  }
+  70% {
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(1);
+  }
+}
+
+@keyframes sb-portrait-defeat {
+  0%,
+  100% {
+    transform: translate3d(0, 4px, 0) rotate(-2.5deg) scaleY(0.965);
+  }
+  50% {
+    transform: translate3d(0, 6px, 0) rotate(-3.5deg) scaleY(0.95);
+  }
+}
+
+@keyframes sb-shadow-idle {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.55;
+  }
+  50% {
+    transform: scale(0.93);
+    opacity: 0.42;
+  }
+}
+
+@keyframes sb-shadow-victory {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.58;
+  }
+  18% {
+    transform: scale(0.72);
+    opacity: 0.25;
+  }
+  34% {
+    transform: scale(1.03);
+    opacity: 0.6;
+  }
+  54% {
+    transform: scale(0.78);
+    opacity: 0.3;
+  }
+  70% {
+    transform: scale(1);
+    opacity: 0.58;
+  }
+}
+
+@keyframes sb-sparkle-orbit {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes sb-sunburst-spin {
+  from {
+    transform: translate(-50%, -50%) rotate(0deg);
+  }
+  to {
+    transform: translate(-50%, -50%) rotate(360deg);
+  }
+}
+
+@keyframes sb-hud-pill-in {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -8px, 0) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.sb-anim-idle {
+  transform-origin: bottom center;
+  animation: sb-portrait-idle 2.6s ease-in-out infinite;
+  will-change: transform;
+}
+
+.sb-anim-victory {
+  transform-origin: bottom center;
+  animation: sb-portrait-victory 1.45s cubic-bezier(0.28, 0.84, 0.42, 1) infinite;
+  will-change: transform;
+}
+
+.sb-anim-defeat {
+  transform-origin: bottom center;
+  animation: sb-portrait-defeat 3s ease-in-out infinite;
+  filter: saturate(0.84) brightness(0.9);
+  will-change: transform;
+}
+
+.sb-shadow-idle {
+  animation: sb-shadow-idle 2.6s ease-in-out infinite;
+}
+
+.sb-shadow-victory {
+  animation: sb-shadow-victory 1.45s cubic-bezier(0.28, 0.84, 0.42, 1) infinite;
+}
+
+.sb-sunburst-spin {
+  animation: sb-sunburst-spin 72s linear infinite;
+  will-change: transform;
+}
+
+.sb-sparkle-orbit {
+  animation: sb-sparkle-orbit 5.2s linear infinite;
+}
+
+.sb-hud-pill-in {
+  animation: sb-hud-pill-in 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sb-anim-idle,
+  .sb-anim-victory,
+  .sb-anim-defeat,
+  .sb-shadow-idle,
+  .sb-shadow-victory,
+  .sb-sunburst-spin,
+  .sb-sparkle-orbit,
+  .sb-hud-pill-in {
+    animation: none;
+  }
+}

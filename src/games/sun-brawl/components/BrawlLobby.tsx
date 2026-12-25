@@ -1,19 +1,24 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowUpCircle,
+  Award,
   Check,
+  ChevronLeft,
+  ChevronRight,
   ClipboardList,
   Coins,
   Copy,
   Crown,
   Eye,
   Flame,
+  Gamepad2,
   Gem,
   Gift,
   Globe,
   Lock,
   LogOut,
   Play,
+  Plus,
   RefreshCw,
   Shield,
   ShoppingBag,
@@ -26,7 +31,6 @@ import {
   Users,
   Volume2,
   VolumeX,
-  Wifi,
   X,
   Zap,
 } from 'lucide-react';
@@ -34,6 +38,7 @@ import { MpChatBox, MpInviteCard, MpPingBadge } from '../../../components/MpRoom
 import type { MpChatMessage } from '../../../engine/mpUtils';
 import { brawlAudio } from '../audio';
 import {
+  BRAWL_ACHIEVEMENTS,
   BRAWLER_LIST,
   BRAWLERS,
   getBrawlerRank,
@@ -92,216 +97,49 @@ interface BrawlLobbyProps {
   onOpenMpTab: () => void;
 }
 
-const DIFF_META: Record<BrawlDifficulty, { name: string; color: string; bg: string }> = {
-  easy: { name: 'KOLAY', color: '#4ade80', bg: '#14532d' },
-  normal: { name: 'ORTA', color: '#facc15', bg: '#713f12' },
-  hard: { name: 'ZOR', color: '#fb7185', bg: '#7f1d1d' },
+const DIFF_META: Record<BrawlDifficulty, { name: string; color: string; desc: string }> = {
+  easy: { name: 'Kolay', color: '#4ade80', desc: 'Rahat ısınma maçları' },
+  normal: { name: 'Orta', color: '#facc15', desc: 'Dengeli rekabetçi tempo' },
+  hard: { name: 'Zor', color: '#fb7185', desc: 'Baskılı, öngörülü taktik botlar' },
 };
 
 const DIFF_ORDER: BrawlDifficulty[] = ['easy', 'normal', 'hard'];
 
-type LobbyOverlay = null | 'brawlers' | 'road' | 'quests' | 'shop' | 'modes' | 'mp' | 'hero_info';
+type LobbyOverlay =
+  | null
+  | 'brawlers'
+  | 'road'
+  | 'quests'
+  | 'shop'
+  | 'modes'
+  | 'mp'
+  | 'hero_info'
+  | 'achievements';
 
-/**
- * Animated Canvas Sunset Skyline Backdrop matching the exact Brawl Stars main lobby reference:
- * Magenta-to-sunset-orange gradient sky, giant glowing sun/moon disk, stylized city towers,
- * subtle Brawl watermark pattern, spotlight arena floor, and floating embers!
- */
-const BrawlSunsetBackdrop: React.FC = () => {
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+const AMBIENT_SPARKLES = [
+  { left: '18%', top: '26%', size: 4, delay: '0s', opacity: 0.45 },
+  { left: '34%', top: '38%', size: 5, delay: '0.6s', opacity: 0.55 },
+  { left: '66%', top: '34%', size: 4, delay: '1.1s', opacity: 0.5 },
+  { left: '78%', top: '24%', size: 3, delay: '1.8s', opacity: 0.35 },
+  { left: '42%', top: '62%', size: 4, delay: '0.4s', opacity: 0.4 },
+  { left: '60%', top: '58%', size: 5, delay: '1.5s', opacity: 0.5 },
+  { left: '26%', top: '54%', size: 3, delay: '2.1s', opacity: 0.35 },
+  { left: '72%', top: '66%', size: 3.5, delay: '0.9s', opacity: 0.4 },
+];
 
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    let raf = 0;
+function getModeEmoji(mode: BrawlMode): string {
+  if (mode === 'showdown') return '☠';
+  if (mode === 'gem_grab') return '💎';
+  if (mode === 'brawl_ball') return '⚽';
+  if (mode === 'knockout') return '🔥';
+  return '💰';
+}
 
-    const sparkles = Array.from({ length: 28 }, (_, i) => ({
-      x: (i * 0.037 + 0.05) % 1,
-      y: (i * 0.071 + 0.1) % 0.85,
-      speed: 0.008 + (i % 5) * 0.004,
-      size: 1.8 + (i % 3) * 1.1,
-      phase: i * 1.1,
-    }));
-
-    const draw = (now: number) => {
-      raf = requestAnimationFrame(draw);
-      const t = now * 0.001;
-      const rect = canvas.getBoundingClientRect();
-      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-      const w = Math.max(320, Math.floor(rect.width * dpr));
-      const h = Math.max(240, Math.floor(rect.height * dpr));
-      if (canvas.width !== w || canvas.height !== h) {
-        canvas.width = w;
-        canvas.height = h;
-      }
-
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
-      ctx.save();
-      ctx.scale(dpr, dpr);
-      const vw = rect.width;
-      const vh = rect.height;
-      const horizonY = vh * 0.72;
-
-      // 1. Vibrant Magenta -> Crimson -> Warm Sunset Orange Sky
-      const skyGrad = ctx.createLinearGradient(0, 0, 0, horizonY);
-      skyGrad.addColorStop(0, '#9d0c4e');
-      skyGrad.addColorStop(0.42, '#cc2357');
-      skyGrad.addColorStop(0.78, '#e85143');
-      skyGrad.addColorStop(1, '#f58840');
-      ctx.fillStyle = skyGrad;
-      ctx.fillRect(0, 0, vw, horizonY + 10);
-
-      // 2. Subtle Brawl-style tiled watermark circles in sky
-      ctx.save();
-      ctx.globalAlpha = 0.06;
-      ctx.fillStyle = '#3b0724';
-      const cell = 76;
-      const driftX = (t * 8) % cell;
-      for (let gx = -cell; gx < vw + cell; gx += cell) {
-        for (let gy = -cell; gy < horizonY; gy += cell) {
-          const ox = gx + driftX + (Math.floor(gy / cell) % 2) * (cell * 0.5);
-          ctx.beginPath();
-          ctx.arc(ox, gy, 18, 0, Math.PI * 2);
-          ctx.fill();
-        }
-      }
-      ctx.restore();
-
-      // 3. Giant Glowing Cream-Gold Sun/Moon Disk behind the Brawler!
-      const sunX = vw * 0.5;
-      const sunY = vh * 0.49;
-      const sunR = Math.min(vw * 0.22, vh * 0.34);
-
-      const haloGrad = ctx.createRadialGradient(sunX, sunY, sunR * 0.7, sunX, sunY, sunR * 1.65);
-      haloGrad.addColorStop(0, 'rgba(255, 224, 165, 0.42)');
-      haloGrad.addColorStop(0.55, 'rgba(251, 146, 60, 0.16)');
-      haloGrad.addColorStop(1, 'rgba(251, 146, 60, 0)');
-      ctx.fillStyle = haloGrad;
-      ctx.beginPath();
-      ctx.arc(sunX, sunY, sunR * 1.65, 0, Math.PI * 2);
-      ctx.fill();
-
-      const diskGrad = ctx.createLinearGradient(sunX, sunY - sunR, sunX, sunY + sunR);
-      diskGrad.addColorStop(0, '#fff7dc');
-      diskGrad.addColorStop(0.65, '#ffe4b0');
-      diskGrad.addColorStop(1, '#f7ba7c');
-      ctx.fillStyle = diskGrad;
-      ctx.beginPath();
-      ctx.arc(sunX, sunY, sunR, 0, Math.PI * 2);
-      ctx.fill();
-
-      // 4. Far Atmospheric Skyline Silhouettes
-      ctx.fillStyle = 'rgba(130, 34, 48, 0.55)';
-      const farBuildings = [
-        [0.02, 0.08, 0.22],
-        [0.18, 0.07, 0.16],
-        [0.30, 0.06, 0.11],
-        [0.64, 0.06, 0.14],
-        [0.73, 0.08, 0.24],
-        [0.88, 0.09, 0.19],
-      ];
-      for (const [bx, bw, bh] of farBuildings) {
-        ctx.fillRect(bx * vw, horizonY - bh * vh, bw * vw, bh * vh + 10);
-      }
-
-      // 5. Foreground Stylized City Towers (Left & Right Framing, just like reference!)
-      const drawBuilding = (xFrac: number, wFrac: number, hFrac: number, litSide: 'left' | 'right', spire = false) => {
-        const bx = xFrac * vw;
-        const bw = wFrac * vw;
-        const bh = hFrac * vh;
-        const by = horizonY - bh;
-
-        // Main dark warm-brown body
-        ctx.fillStyle = '#3a1a1d';
-        ctx.fillRect(bx, by, bw, bh + 18);
-
-        // Sunlit rim side facing the giant sun!
-        ctx.fillStyle = '#8b3e28';
-        const rimW = Math.max(8, bw * 0.22);
-        if (litSide === 'right') {
-          ctx.fillRect(bx + bw - rimW, by, rimW, bh + 18);
-        } else {
-          ctx.fillRect(bx, by, rimW, bh + 18);
-        }
-
-        // Optional roof spire
-        if (spire) {
-          ctx.fillStyle = '#3a1a1d';
-          ctx.fillRect(bx + bw * 0.28, by - 14, bw * 0.44, 14);
-          ctx.fillRect(bx + bw * 0.45, by - 28, bw * 0.1, 14);
-        }
-
-        // Warm glowing windows
-        ctx.fillStyle = 'rgba(253, 186, 116, 0.48)';
-        const cols = Math.max(2, Math.floor(bw / 22));
-        const rows = Math.max(2, Math.floor(bh / 26));
-        for (let r = 0; r < rows; r++) {
-          for (let c = 0; c < cols; c++) {
-            if ((r + c * 3) % 4 === 0) continue;
-            const wx = bx + 8 + c * ((bw - 16) / cols);
-            const wy = by + 12 + r * ((bh - 20) / rows);
-            ctx.fillRect(wx, wy, 7, 10);
-          }
-        }
-      };
-
-      // Left city cluster
-      drawBuilding(-0.01, 0.08, 0.26, 'right', false);
-      drawBuilding(0.09, 0.095, 0.36, 'right', true);
-      drawBuilding(0.21, 0.085, 0.18, 'right', false);
-      drawBuilding(0.30, 0.055, 0.09, 'right', false);
-
-      // Right city cluster
-      drawBuilding(0.67, 0.06, 0.14, 'left', false);
-      drawBuilding(0.74, 0.08, 0.18, 'left', false);
-      drawBuilding(0.83, 0.10, 0.37, 'left', false);
-      drawBuilding(0.935, 0.08, 0.25, 'left', true);
-
-      // 6. Arena Street / Ground Stage with Spotlight Ring!
-      const floorGrad = ctx.createLinearGradient(0, horizonY, 0, vh);
-      floorGrad.addColorStop(0, '#46262a');
-      floorGrad.addColorStop(0.32, '#331c24');
-      floorGrad.addColorStop(1, '#1d1018');
-      ctx.fillStyle = floorGrad;
-      ctx.fillRect(0, horizonY, vw, vh - horizonY);
-
-      // Warm horizon bounce line
-      ctx.fillStyle = 'rgba(251, 146, 60, 0.35)';
-      ctx.fillRect(0, horizonY - 2, vw, 5);
-
-      // Glowing Hero Pedestal Spotlight Ring!
-      const spotY = horizonY + (vh - horizonY) * 0.28;
-      const spotRx = Math.min(200, vw * 0.22);
-      const spotRy = 34;
-      const spotGrad = ctx.createRadialGradient(sunX, spotY, 12, sunX, spotY, spotRx);
-      spotGrad.addColorStop(0, 'rgba(255, 214, 150, 0.42)');
-      spotGrad.addColorStop(0.6, 'rgba(234, 88, 12, 0.22)');
-      spotGrad.addColorStop(1, 'rgba(234, 88, 12, 0)');
-      ctx.fillStyle = spotGrad;
-      ctx.beginPath();
-      ctx.ellipse(sunX, spotY, spotRx, spotRy, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      // 7. Drifting Golden Star Sparkles
-      for (const s of sparkles) {
-        const sy = ((s.y - t * s.speed) % 0.85 + 0.85) % 0.85;
-        const alpha = 0.25 + Math.sin(t * 2.8 + s.phase) * 0.25;
-        ctx.fillStyle = `rgba(255, 241, 184, ${Math.max(0.05, alpha)})`;
-        ctx.beginPath();
-        ctx.arc(s.x * vw, sy * vh, s.size, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      ctx.restore();
-    };
-
-    raf = requestAnimationFrame(draw);
-    return () => cancelAnimationFrame(raf);
-  }, []);
-
-  return <canvas ref={canvasRef} className="pointer-events-none absolute inset-0 h-full w-full" />;
-};
+function getModePreviewImage(mode: BrawlMode): string {
+  if (mode === 'showdown' || mode === 'knockout') return '/assets/sun-brawl/maps/canyon_floor.jpg';
+  if (mode === 'gem_grab' || mode === 'heist') return '/assets/sun-brawl/maps/mine_floor.jpg';
+  return '/assets/sun-brawl/maps/stadium_floor.jpg';
+}
 
 export const BrawlLobby: React.FC<BrawlLobbyProps> = ({
   save,
@@ -321,14 +159,28 @@ export const BrawlLobby: React.FC<BrawlLobbyProps> = ({
   onOpenMpTab,
 }) => {
   const [overlay, setOverlay] = useState<LobbyOverlay>(autoOpenMp ? 'mp' : null);
+  const [questsTab, setQuestsTab] = useState<'quests' | 'pass'>('quests');
+  const [heroDetailId, setHeroDetailId] = useState<BrawlerId>(save.selectedBrawler);
   const [starrOpen, setStarrOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [muted, setMuted] = useState(brawlAudio.muted);
+  const roadScrollRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setMuted(brawlAudio.muted);
     return brawlAudio.subscribeMute(setMuted);
   }, []);
+
+  // Dismiss active modal on Escape key
+  useEffect(() => {
+    if (!overlay) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOverlay(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [overlay]);
+
   const [editingName, setEditingName] = useState(false);
   const [playerName, setPlayerName] = useState(() => {
     try {
@@ -356,45 +208,50 @@ export const BrawlLobby: React.FC<BrawlLobbyProps> = ({
   const selectedSpec = BRAWLERS[save.selectedBrawler];
   const selectedLevel = save.brawlerLevels[save.selectedBrawler] ?? 1;
   const selectedBrawlerTrophies = save.brawlerTrophies[save.selectedBrawler] ?? 0;
-  const selectedRank = getBrawlerRank(selectedBrawlerTrophies);
-  const selectedUpgradeCost = getUpgradeCostGold(selectedLevel);
   const selectedHasStarPower = hasStarPowerUnlocked(save, selectedSpec.id);
-  const selectedRarity = RARITY_META[selectedSpec.rarity];
   const selectedModeMeta = MODE_META[save.selectedMode];
   const diffMeta = DIFF_META[save.botDifficulty ?? 'normal'];
+
+  // Hero detail modal target (can inspect selected or any brawler from roster)
+  const detailSpec = BRAWLERS[heroDetailId] ?? selectedSpec;
+  const detailUnlocked = save.unlockedBrawlers.includes(detailSpec.id);
+  const detailLevel = save.brawlerLevels[detailSpec.id] ?? 1;
+  const detailTrophies = save.brawlerTrophies[detailSpec.id] ?? 0;
+  const detailRank = getBrawlerRank(detailTrophies);
+  const detailUpgradeCost = getUpgradeCostGold(detailLevel);
+  const detailHasStarPower = hasStarPowerUnlocked(save, detailSpec.id);
+  const detailRarity = RARITY_META[detailSpec.rarity];
 
   const isHost = Boolean(mpRoom && mpRoom.hostId === mpPlayerId);
   const myMpMember = mpRoom?.players.find((p) => p.id === mpPlayerId) ?? null;
 
-  // Next Trophy Road Milestone progress
-  const nextMilestone =
-    TROPHY_ROAD.find((m) => save.trophies < m.trophies) ?? TROPHY_ROAD[TROPHY_ROAD.length - 1];
-  const prevMilestoneTrophies =
-    [...TROPHY_ROAD].reverse().find((m) => save.trophies >= m.trophies)?.trophies ?? 0;
-  const trophyProgressPct =
-    nextMilestone.trophies > prevMilestoneTrophies
-      ? Math.min(
-          100,
-          ((save.trophies - prevMilestoneTrophies) /
-            (nextMilestone.trophies - prevMilestoneTrophies)) *
-            100,
-        )
-      : 100;
-
-  // Notification badges!
   const claimableRoadCount = TROPHY_ROAD.filter(
     (m) => save.trophies >= m.trophies && !save.claimedMilestones.includes(m.trophies),
   ).length;
-  const claimableQuestsCount = (save.quests ?? []).filter(
-    (q) => !q.claimed && q.progress >= q.target,
-  ).length;
-  const claimablePassTiers = Array.from({ length: Math.max(0, save.passTier ?? 1) }, (_, i) => i + 1).filter(
-    (t) => !(save.claimedPassTiers ?? []).includes(t),
-  );
+  const questsList = save.quests ?? [];
+  const readyQuestsCount = questsList.filter((q) => !q.claimed && q.progress >= q.target).length;
+  const claimablePassTiers = Array.from(
+    { length: Math.max(0, save.passTier ?? 1) },
+    (_, i) => i + 1,
+  ).filter((t) => !(save.claimedPassTiers ?? []).includes(t));
+  const totalPassBadges = readyQuestsCount + claimablePassTiers.length;
+
   const affordableUpgradeCount = save.unlockedBrawlers.filter((id) => {
     const lv = save.brawlerLevels[id] ?? 1;
     return lv < 11 && save.gold >= getUpgradeCostGold(lv);
   }).length;
+  const affordableUnlockCount = BRAWLER_LIST.filter(
+    (b) => !save.unlockedBrawlers.includes(b.id) && save.gold >= b.unlockCostGold,
+  ).length;
+  const brawlerAlertCount = affordableUpgradeCount + affordableUnlockCount;
+  const hasShopBadge = save.pendingStarrDrops > 0 || (save.gems ?? 0) >= 25;
+
+  const passPct = Math.min(100, Math.round(((save.passXp ?? 0) / SUN_PASS_TIER_XP) * 100));
+
+  const openHeroDetail = (id: BrawlerId) => {
+    setHeroDetailId(id);
+    setOverlay('hero_info');
+  };
 
   const claimMilestone = (trophiesReq: number) => {
     const ms = TROPHY_ROAD.find((m) => m.trophies === trophiesReq);
@@ -428,9 +285,7 @@ export const BrawlLobby: React.FC<BrawlLobbyProps> = ({
     onUpdateSave(next);
   };
 
-  const cycleDifficulty = () => {
-    const curIdx = DIFF_ORDER.indexOf(save.botDifficulty ?? 'normal');
-    const nextDiff = DIFF_ORDER[(curIdx + 1) % DIFF_ORDER.length];
+  const setDifficulty = (nextDiff: BrawlDifficulty) => {
     const next = { ...save, botDifficulty: nextDiff };
     saveBrawlData(next);
     onUpdateSave(next);
@@ -451,124 +306,197 @@ export const BrawlLobby: React.FC<BrawlLobbyProps> = ({
   };
 
   return (
-    <div className="relative flex h-full w-full flex-col overflow-hidden bg-[#2b0f1b] text-white select-none">
-      {/* === 1. ANIMATED SUNSET SKYLINE & GIANT SUN/MOON BACKDROP === */}
-      <BrawlSunsetBackdrop />
+    <div
+      className="relative flex h-full w-full flex-col overflow-hidden text-white select-none"
+      style={{
+        background:
+          'radial-gradient(ellipse 85% 75% at 50% 48%, #16285a 0%, #0f1b3f 50%, #080d1e 100%)',
+      }}
+    >
+      {/* === 1. COBALT ARCADE SUNBURST RAYS & SOFT AMBIENT PARTICLES === */}
+      <div className="pointer-events-none absolute inset-0 overflow-hidden">
+        {/* Slowly rotating subtle sunburst behind podium (0.07 opacity) */}
+        <div
+          className="sb-sunburst-spin absolute left-1/2 top-[52%] h-[160vmax] w-[160vmax] opacity-[0.075]"
+          style={{
+            background:
+              'repeating-conic-gradient(from 0deg, rgba(147, 197, 253, 0.9) 0deg 11deg, transparent 11deg 24deg)',
+            maskImage: 'radial-gradient(circle, black 12%, transparent 62%)',
+            WebkitMaskImage: 'radial-gradient(circle, black 12%, transparent 62%)',
+          }}
+        />
+        {/* Soft center spotlight beams rising behind hero podium */}
+        <div
+          className="absolute left-1/2 top-[50%] h-[58%] w-[420px] -translate-x-1/2 -translate-y-1/2 opacity-40 blur-3xl"
+          style={{
+            background:
+              'radial-gradient(ellipse at 50% 70%, rgba(56, 189, 248, 0.42) 0%, rgba(59, 130, 246, 0.16) 48%, transparent 75%)',
+          }}
+        />
+        {/* Subtle floating dust/star motes */}
+        {AMBIENT_SPARKLES.map((sp, i) => (
+          <span
+            key={i}
+            className="absolute animate-pulse rounded-full bg-sky-200 blur-[0.5px]"
+            style={{
+              left: sp.left,
+              top: sp.top,
+              width: sp.size,
+              height: sp.size,
+              opacity: sp.opacity,
+              animationDelay: sp.delay,
+              animationDuration: '3.2s',
+            }}
+          />
+        ))}
+      </div>
 
       {/* Toast Notification */}
       {toast && (
-        <div className="pointer-events-none absolute left-1/2 top-20 z-50 -translate-x-1/2 -skew-x-6 rounded-xl border-3 border-black bg-amber-400 px-5 py-1.5 text-xs font-black text-slate-950 shadow-[0_5px_0_#000]">
-          <span className="inline-block skew-x-6">{toast}</span>
+        <div className="sb-hud-pill-in pointer-events-none absolute left-1/2 top-18 z-50 -translate-x-1/2 rounded-full border border-amber-300/40 bg-[#111c3d]/95 px-5 py-1.5 text-xs font-bold text-amber-200 shadow-xl backdrop-blur-md">
+          {toast}
         </div>
       )}
 
-      {/* === 2. TOP BAR (AUTHENTIC BRAWL STARS LAYOUT) === */}
-      <div className="relative z-20 flex items-start justify-between gap-2 px-3.5 pt-2.5">
-        {/* TOP-LEFT: Profile Avatar + Kupa Yolu Progress Bar */}
-        <div className="flex items-center gap-2">
-          {/* Player Avatar Box */}
+      {/* === 2. TOP BAR (SINGLE CLEAN COBALT ROW — REF #1) === */}
+      <header className="relative z-20 flex flex-wrap items-center justify-between gap-3 px-5 pt-3.5">
+        {/* Top-Left: SUN BRAWL Logo + Profile Pill */}
+        <div className="flex items-center gap-3.5">
+          {/* Stylized SUN BRAWL Emblem */}
+          <div className="flex flex-col leading-none">
+            <div className="flex items-center gap-1">
+              <span className="font-display text-xl font-black tracking-wider text-amber-300 drop-shadow-[0_2px_6px_rgba(250,204,21,0.35)]">
+                SUN
+              </span>
+              <span className="flex h-4 w-4 items-center justify-center rounded-full bg-gradient-to-br from-yellow-200 to-amber-500 text-[9px] text-slate-950 shadow">
+                ★
+              </span>
+            </div>
+            <span className="font-display -mt-0.5 text-lg font-black tracking-widest text-sky-400 drop-shadow-[0_2px_6px_rgba(56,189,248,0.3)]">
+              BRAWL
+            </span>
+          </div>
+
+          {/* Clickable Player Profile Pill */}
           <button
             type="button"
             onClick={() => setEditingName((v) => !v)}
             title="Oyuncu Adını Düzenle"
-            className="group flex -skew-x-6 items-center gap-2 rounded-xl border-3 border-black bg-[#1b2b52] px-2.5 py-1.5 shadow-[0_4px_0_#000] transition hover:brightness-110"
+            className="group flex items-center gap-2.5 rounded-2xl border border-white/12 bg-[#141D3B]/88 px-2.5 py-1.5 backdrop-blur-md transition hover:border-sky-400/45 hover:bg-[#19254c]"
           >
-            <div className="flex h-9 w-9 skew-x-6 items-center justify-center overflow-hidden rounded-lg border-2 border-black bg-gradient-to-b from-amber-300 to-orange-500">
-              <BrawlerCanvasPortrait brawlerId={selectedSpec.id} size={36} animate={false} />
-            </div>
-            <div className="skew-x-6 text-left">
-              <div className="max-w-[96px] truncate text-xs font-black leading-tight text-white">
-                {playerName || 'YıldızTR'}
-              </div>
-              <div className="text-[9px] font-bold text-amber-300">PROFİL ✎</div>
-            </div>
-          </button>
-
-          {/* Kupa Yolu Progress Strip */}
-          <button
-            type="button"
-            onClick={() => setOverlay('road')}
-            className="relative flex -skew-x-6 flex-col justify-center rounded-xl border-3 border-black bg-[#1b2b52] px-3.5 py-1.5 shadow-[0_4px_0_#000] transition hover:brightness-110"
-          >
-            <div className="flex skew-x-6 items-center gap-2">
-              <Trophy className="h-4 w-4 fill-amber-400 text-amber-300" />
-              <span className="font-mono text-base font-black leading-none text-amber-300 drop-shadow-[0_2px_0_#000]">
-                {save.trophies}
-              </span>
-              <span className="text-[10px] font-black text-sky-200">
-                / {nextMilestone.trophies}
-              </span>
-            </div>
-            <div className="mt-1 h-2 w-32 skew-x-6 overflow-hidden rounded-full border border-black bg-black/60">
-              <div
-                className="h-full bg-gradient-to-r from-amber-400 to-yellow-300 transition-all"
-                style={{ width: `${trophyProgressPct}%` }}
+            <div className="h-9 w-9 overflow-hidden rounded-xl border border-white/15 bg-gradient-to-b from-sky-500/35 to-indigo-900/80">
+              <BrawlerCanvasPortrait
+                brawlerId={selectedSpec.id}
+                size={36}
+                variant="avatar"
+                animate={false}
               />
             </div>
-            {claimableRoadCount > 0 && (
-              <span className="absolute -right-2 -top-2 flex h-5 w-5 skew-x-6 animate-bounce items-center justify-center rounded-full border-2 border-black bg-rose-500 text-[10px] font-black text-white shadow">
-                {claimableRoadCount}
-              </span>
-            )}
+            <div className="pr-1.5 text-left">
+              <div className="max-w-[116px] truncate text-sm font-bold leading-tight text-white">
+                {playerName || 'YıldızTR'}
+              </div>
+              <div className="mt-0.5 flex items-center gap-1 font-mono-num text-[11px] font-semibold text-amber-300">
+                <Trophy className="h-3 w-3 text-amber-400" />
+                <span>{save.trophies.toLocaleString('tr-TR')} Kupa</span>
+              </div>
+            </div>
           </button>
         </div>
 
-        {/* TOP-RIGHT: Currencies (Altın, Elmas, Yıldız Hediyesi) + Mute */}
+        {/* Top-Right: Gold, Gems, SUN PASS Badge, Pending Starr Drops & Audio Toggle */}
         <div className="flex items-center gap-2">
           {/* Gold Pill */}
-          <div className="flex -skew-x-6 items-center gap-1.5 rounded-xl border-3 border-black bg-[#141f3f]/95 px-3 py-1.5 shadow-[0_4px_0_#000]">
-            <Coins className="h-4 w-4 skew-x-6 text-amber-400" />
-            <span className="skew-x-6 font-mono text-sm font-black text-white">{save.gold}</span>
+          <div className="flex items-center gap-2 rounded-2xl border border-white/10 bg-[#141D3B]/88 px-3.5 py-2 backdrop-blur-md">
+            <span className="flex h-5 w-5 items-center justify-center rounded-full bg-amber-400/20 text-amber-400">
+              <Coins className="h-3.5 w-3.5" />
+            </span>
+            <span className="font-mono-num text-xs font-bold text-slate-100">
+              {save.gold.toLocaleString('tr-TR')}{' '}
+              <span className="hidden text-slate-400 sm:inline">Altın</span>
+            </span>
           </div>
 
           {/* Gems Pill */}
           <button
             type="button"
             onClick={() => setOverlay('shop')}
-            className="flex -skew-x-6 items-center gap-1.5 rounded-xl border-3 border-black bg-[#141f3f]/95 px-3 py-1.5 shadow-[0_4px_0_#000] transition hover:brightness-115"
+            className="flex items-center gap-2 rounded-2xl border border-white/10 bg-[#141D3B]/88 px-3.5 py-2 backdrop-blur-md transition hover:border-emerald-400/40 hover:bg-[#19254c]"
           >
-            <Gem className="h-4 w-4 skew-x-6 text-emerald-400" />
-            <span className="skew-x-6 font-mono text-sm font-black text-emerald-300">
-              {save.gems ?? 0}
+            <span className="flex h-5 w-5 items-center justify-center rounded-full bg-emerald-400/20 text-emerald-400">
+              <Gem className="h-3.5 w-3.5" />
+            </span>
+            <span className="font-mono-num text-xs font-bold text-emerald-300">
+              {(save.gems ?? 0).toLocaleString('tr-TR')}{' '}
+              <span className="hidden text-slate-400 sm:inline">Elmas</span>
             </span>
           </button>
 
-          {/* Pending Starr Drops Pill */}
+          {/* Pending Starr Drops Quick Open Pill */}
+          {save.pendingStarrDrops > 0 && (
+            <button
+              type="button"
+              onClick={() => setStarrOpen(true)}
+              className="flex items-center gap-1.5 rounded-2xl border border-amber-300/50 bg-gradient-to-r from-amber-500/25 via-fuchsia-500/25 to-purple-500/30 px-3 py-2 text-xs font-bold text-amber-200 shadow-[0_0_16px_rgba(250,204,21,0.2)] transition hover:brightness-115"
+            >
+              <Gift className="h-3.5 w-3.5 text-amber-300" />
+              <span className="font-mono-num">{save.pendingStarrDrops} ★</span>
+            </button>
+          )}
+
+          {/* Glowing Purple-Gold SUN PASS Badge */}
           <button
             type="button"
             onClick={() => {
-              if (save.pendingStarrDrops > 0) setStarrOpen(true);
-              else setOverlay('shop');
+              setQuestsTab('pass');
+              setOverlay('quests');
             }}
-            className={`relative flex -skew-x-6 items-center gap-1.5 rounded-xl border-3 border-black px-3 py-1.5 shadow-[0_4px_0_#000] transition ${
-              save.pendingStarrDrops > 0
-                ? 'animate-pulse bg-gradient-to-r from-fuchsia-500 via-amber-400 to-yellow-300 text-slate-950'
-                : 'bg-[#141f3f]/95 text-slate-300 hover:brightness-115'
-            }`}
+            className="relative flex items-center gap-2.5 rounded-2xl border border-fuchsia-400/45 bg-gradient-to-r from-sky-500/30 via-purple-600/45 to-fuchsia-600/45 px-3.5 py-1.5 shadow-[0_0_20px_rgba(168,85,247,0.24)] backdrop-blur-md transition hover:brightness-115"
           >
-            <Star
-              className={`h-4 w-4 skew-x-6 ${
-                save.pendingStarrDrops > 0 ? 'fill-slate-950 text-slate-950' : 'text-amber-300'
-              }`}
-            />
-            <span className="skew-x-6 font-mono text-sm font-black">{save.pendingStarrDrops}</span>
+            <div className="flex h-7 w-7 items-center justify-center rounded-xl bg-gradient-to-br from-amber-300 to-fuchsia-500 text-slate-950 shadow">
+              <Ticket className="h-4 w-4" />
+            </div>
+            <div className="text-left">
+              <div className="flex items-center gap-1.5 text-[11px] font-black tracking-wider text-white">
+                <span>SUN PASS</span>
+                <span className="rounded bg-white/15 px-1 font-mono-num text-[10px] text-amber-200">
+                  K.{save.passTier ?? 1}
+                </span>
+              </div>
+              <div className="mt-1 h-1.5 w-20 overflow-hidden rounded-full bg-slate-950/75">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-amber-300 via-yellow-400 to-emerald-400 transition-all"
+                  style={{ width: `${passPct}%` }}
+                />
+              </div>
+            </div>
+            {totalPassBadges > 0 && (
+              <span className="absolute -right-1.5 -top-1.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-rose-500 px-1 font-mono-num text-[10px] font-bold text-white shadow">
+                {totalPassBadges}
+              </span>
+            )}
           </button>
 
-          {/* Audio Mute */}
+          {/* Audio Mute / Sound Toggle */}
           <button
             type="button"
             onClick={toggleMute}
-            aria-label="Sesi Aç veya Kapat"
-            className="flex h-10 w-10 -skew-x-6 items-center justify-center rounded-xl border-3 border-black bg-[#1b2b52] text-white shadow-[0_4px_0_#000] transition hover:bg-[#283f78]"
+            aria-label={muted ? 'Sesi Aç' : 'Sesi Kapat'}
+            title={muted ? 'Sesi Aç (Portal Ses Senkronlu)' : 'Sesi Kapat (Portal Ses Senkronlu)'}
+            className="flex h-10 w-10 items-center justify-center rounded-2xl border border-white/10 bg-[#141D3B]/88 text-slate-200 backdrop-blur-md transition hover:border-white/25 hover:bg-[#19254c]"
           >
-            {muted ? <VolumeX className="h-4 w-4 skew-x-6 text-rose-400" /> : <Volume2 className="h-4 w-4 skew-x-6 text-amber-300" />}
+            {muted ? (
+              <VolumeX className="h-4 w-4 text-rose-400" />
+            ) : (
+              <Volume2 className="h-4 w-4 text-sky-300" />
+            )}
           </button>
         </div>
-      </div>
+      </header>
 
-      {/* Inline Player Name Editor Popup */}
+      {/* Inline Player Name Editor Popover */}
       {editingName && (
-        <div className="absolute left-4 top-18 z-40 flex items-center gap-2 rounded-2xl border-3 border-black bg-[#132048] p-2.5 shadow-[0_6px_0_#000]">
+        <div className="sb-hud-pill-in absolute left-5 top-18 z-40 flex items-center gap-2 rounded-2xl border border-white/15 bg-[#121c3b]/95 p-2.5 shadow-2xl backdrop-blur-md">
           <input
             type="text"
             maxLength={16}
@@ -576,325 +504,338 @@ export const BrawlLobby: React.FC<BrawlLobbyProps> = ({
             value={playerName}
             onChange={(e) => handleSaveName(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && setEditingName(false)}
-            className="w-36 rounded-lg border-2 border-black bg-[#09112b] px-2.5 py-1 text-xs font-black text-white focus:border-amber-400 focus:outline-none"
+            placeholder="Oyuncu Adı"
+            className="w-40 rounded-xl border border-white/12 bg-[#0b1228] px-3 py-1.5 text-xs font-semibold text-white focus:border-sky-400 focus:outline-none"
           />
           <button
             type="button"
             onClick={() => setEditingName(false)}
-            className="rounded-lg border-2 border-black bg-emerald-400 px-2.5 py-1 text-xs font-black text-slate-950"
+            className="rounded-xl bg-sky-500 px-3 py-1.5 text-xs font-bold text-slate-950 transition hover:bg-sky-400"
           >
-            OK
+            Kaydet
           </button>
         </div>
       )}
 
-      {/* === 3. MAIN OPEN STAGE (LEFT SIDEBAR + CENTER HERO + RIGHT SIDEBAR) === */}
-      <div className="relative z-10 flex min-h-0 flex-1 items-center justify-between px-3.5 py-2">
-        {/* LEFT VERTICAL BRAWL SIDEBAR */}
-        <div className="flex flex-col gap-2.5">
-          {/* MAĞAZA / YILDIZ HEDİYESİ */}
-          <button
-            type="button"
-            onClick={() => {
-              if (save.pendingStarrDrops > 0) setStarrOpen(true);
-              else setOverlay('shop');
-            }}
-            className="relative flex w-22 -skew-x-6 flex-col items-center rounded-xl border-3 border-black bg-gradient-to-b from-yellow-300 to-amber-500 py-2 text-slate-950 shadow-[0_5px_0_#000] transition hover:scale-105 active:translate-y-0.5"
-          >
-            <ShoppingBag className="h-6 w-6 skew-x-6" />
-            <span className="mt-0.5 skew-x-6 text-[10px] font-black tracking-tight">MAĞAZA</span>
-            {save.pendingStarrDrops > 0 && (
-              <span className="absolute -right-2 -top-2 skew-x-6 animate-pulse rounded-md border-2 border-black bg-rose-500 px-1.5 py-0.5 text-[9px] font-black text-white">
-                {save.pendingStarrDrops} ★
-              </span>
-            )}
-          </button>
-
-          {/* SAVAŞÇILAR */}
+      {/* === 3. MAIN STAGE: LEFT NAV COLUMN + CENTER PODIUM === */}
+      <div className="relative z-10 flex min-h-0 flex-1 items-center justify-between px-5 py-2">
+        {/* LEFT MENU COLUMN (4 Clean Vertical Buttons + 3 Compact Quick Icons — REF #1) */}
+        <nav className="flex w-44 flex-col gap-2.5 sm:w-48" aria-label="Lobi Menüsü">
+          {/* 1. Savaşçılar */}
           <button
             type="button"
             onClick={() => setOverlay('brawlers')}
-            className="relative flex w-22 -skew-x-6 flex-col items-center rounded-xl border-3 border-black bg-gradient-to-b from-[#2563eb] to-[#1d4ed8] py-2 text-white shadow-[0_5px_0_#000] transition hover:scale-105 active:translate-y-0.5"
+            className="group relative flex items-center gap-3 rounded-2xl border border-white/10 bg-[#141D3B]/88 px-3.5 py-2.5 text-left backdrop-blur-md transition hover:border-sky-400/45 hover:bg-[#1a264d]"
           >
-            <Swords className="h-6 w-6 skew-x-6 text-amber-300" />
-            <span className="mt-0.5 skew-x-6 text-[10px] font-black">SAVAŞÇILAR</span>
-            <span className="skew-x-6 text-[9px] font-extrabold text-sky-200">
-              {save.unlockedBrawlers.length}/8
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-sky-500/18 text-sky-300 transition group-hover:scale-105">
+              <Swords className="h-5 w-5" />
             </span>
-            {affordableUpgradeCount > 0 && (
-              <span className="absolute -right-2 -top-2 flex h-5 w-5 skew-x-6 items-center justify-center rounded-full border-2 border-black bg-emerald-400 text-[10px] font-black text-slate-950">
-                {affordableUpgradeCount}
-              </span>
+            <div className="min-w-0">
+              <div className="text-sm font-bold text-white">Savaşçılar</div>
+              <div className="font-mono-num text-[11px] text-slate-400">
+                {save.unlockedBrawlers.length} / 8 Açık
+              </div>
+            </div>
+            {brawlerAlertCount > 0 && (
+              <span className="absolute right-2.5 top-2.5 h-2.5 w-2.5 rounded-full bg-rose-500 ring-2 ring-[#141D3B]" />
             )}
           </button>
 
-          {/* KUPA YOLU */}
+          {/* 2. Kupa Yolu */}
           <button
             type="button"
             onClick={() => setOverlay('road')}
-            className="relative flex w-22 -skew-x-6 flex-col items-center rounded-xl border-3 border-black bg-gradient-to-b from-emerald-500 to-green-700 py-2 text-white shadow-[0_5px_0_#000] transition hover:scale-105 active:translate-y-0.5"
+            className="group relative flex items-center gap-3 rounded-2xl border border-white/10 bg-[#141D3B]/88 px-3.5 py-2.5 text-left backdrop-blur-md transition hover:border-amber-400/45 hover:bg-[#1a264d]"
           >
-            <Trophy className="h-6 w-6 skew-x-6 text-yellow-300" />
-            <span className="mt-0.5 skew-x-6 text-[10px] font-black">KUPA YOLU</span>
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-400/18 text-amber-300 transition group-hover:scale-105">
+              <Trophy className="h-5 w-5" />
+            </span>
+            <div className="min-w-0">
+              <div className="text-sm font-bold text-white">Kupa Yolu</div>
+              <div className="font-mono-num text-[11px] text-slate-400">
+                {save.claimedMilestones.length} / {TROPHY_ROAD.length} Ödül
+              </div>
+            </div>
             {claimableRoadCount > 0 && (
-              <span className="absolute -right-2 -top-2 flex h-5 w-5 skew-x-6 animate-bounce items-center justify-center rounded-full border-2 border-black bg-rose-500 text-[10px] font-black text-white">
+              <span className="absolute right-2.5 top-2.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-rose-500 px-1 font-mono-num text-[10px] font-bold text-white">
                 {claimableRoadCount}
               </span>
             )}
           </button>
 
-          {/* GÖREVLER */}
+          {/* 3. Görevler */}
           <button
             type="button"
-            onClick={() => setOverlay('quests')}
-            className="relative flex w-22 -skew-x-6 flex-col items-center rounded-xl border-3 border-black bg-gradient-to-b from-sky-400 to-blue-600 py-2 text-white shadow-[0_5px_0_#000] transition hover:scale-105 active:translate-y-0.5"
+            onClick={() => {
+              setQuestsTab('quests');
+              setOverlay('quests');
+            }}
+            className="group relative flex items-center gap-3 rounded-2xl border border-white/10 bg-[#141D3B]/88 px-3.5 py-2.5 text-left backdrop-blur-md transition hover:border-emerald-400/45 hover:bg-[#1a264d]"
           >
-            <ClipboardList className="h-6 w-6 skew-x-6 text-white" />
-            <span className="mt-0.5 skew-x-6 text-[10px] font-black">GÖREVLER</span>
-            {claimableQuestsCount > 0 && (
-              <span className="absolute -right-2 -top-2 flex h-5 w-5 skew-x-6 animate-bounce items-center justify-center rounded-full border-2 border-black bg-amber-400 text-[10px] font-black text-slate-950">
-                {claimableQuestsCount}
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-400/18 text-emerald-300 transition group-hover:scale-105">
+              <ClipboardList className="h-5 w-5" />
+            </span>
+            <div className="min-w-0">
+              <div className="text-sm font-bold text-white">Görevler</div>
+              <div className="font-mono-num text-[11px] text-slate-400">
+                {readyQuestsCount}/{questsList.length} Hazır
+              </div>
+            </div>
+            {readyQuestsCount > 0 && (
+              <span className="absolute right-2.5 top-2.5 h-2.5 w-2.5 rounded-full bg-emerald-400 ring-2 ring-[#141D3B]" />
+            )}
+          </button>
+
+          {/* 4. Mağaza */}
+          <button
+            type="button"
+            onClick={() => setOverlay('shop')}
+            className="group relative flex items-center gap-3 rounded-2xl border border-white/10 bg-[#141D3B]/88 px-3.5 py-2.5 text-left backdrop-blur-md transition hover:border-fuchsia-400/45 hover:bg-[#1a264d]"
+          >
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-fuchsia-400/18 text-fuchsia-300 transition group-hover:scale-105">
+              <ShoppingBag className="h-5 w-5" />
+            </span>
+            <div className="min-w-0">
+              <div className="text-sm font-bold text-white">Mağaza</div>
+              <div className="text-[11px] text-slate-400">
+                {save.pendingStarrDrops > 0
+                  ? `${save.pendingStarrDrops} Yıldız Hediyesi`
+                  : 'Teklifler & Hediye'}
+              </div>
+            </div>
+            {hasShopBadge && (
+              <span className="absolute right-2 top-2 rounded-md bg-amber-400 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-slate-950 shadow">
+                YENİ
               </span>
             )}
           </button>
-        </div>
 
-        {/* CENTER STAGE: RANK/POWER RIBBON + GIANT BRAWLER STANDING IN FRONT OF THE SUN! */}
-        <div className="flex flex-col items-center justify-center">
-          {/* TOP-CENTER BRAWLER RANK / TROPHIES / POWER / GADGET / SUPER RIBBON */}
+          {/* Compact Secondary Access Strip (Çok Oyunculu / Başarımlar / Kontroller) */}
+          <div className="mt-1 grid grid-cols-3 gap-1.5 pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                onOpenMpTab();
+                setOverlay('mp');
+              }}
+              className="relative flex flex-col items-center gap-1 rounded-xl border border-white/8 bg-[#141D3B]/70 py-2 text-slate-300 transition hover:border-emerald-400/40 hover:bg-[#1a264d] hover:text-white"
+            >
+              <Users className="h-4 w-4 text-emerald-300" />
+              <span className="text-[10px] font-semibold">Oda / MP</span>
+              {mpPublicRooms.length > 0 && (
+                <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-400 px-1 font-mono-num text-[9px] font-black text-slate-950">
+                  {mpPublicRooms.length}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setOverlay('achievements')}
+              className="flex flex-col items-center gap-1 rounded-xl border border-white/8 bg-[#141D3B]/70 py-2 text-slate-300 transition hover:border-amber-400/40 hover:bg-[#1a264d] hover:text-white"
+            >
+              <Award className="h-4 w-4 text-amber-300" />
+              <span className="text-[10px] font-semibold">Başarım</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openHeroDetail(selectedSpec.id)}
+              className="flex flex-col items-center gap-1 rounded-xl border border-white/8 bg-[#141D3B]/70 py-2 text-slate-300 transition hover:border-sky-400/40 hover:bg-[#1a264d] hover:text-white"
+            >
+              <Gamepad2 className="h-4 w-4 text-sky-300" />
+              <span className="text-[10px] font-semibold">Detay</span>
+            </button>
+          </div>
+        </nav>
+
+        {/* CENTER HERO PODIUM (REF #1) */}
+        <div className="relative flex flex-1 flex-col items-center justify-center px-2">
+          {/* Top Compact Level & Trophy Pill */}
           <button
             type="button"
-            onClick={() => setOverlay('hero_info')}
-            className="mb-2 flex -skew-x-6 items-center gap-2 rounded-2xl border-3 border-black bg-[#191d38]/92 px-3.5 py-1.5 shadow-[0_5px_0_#000] transition hover:scale-105"
+            onClick={() => openHeroDetail(selectedSpec.id)}
+            className="mb-1 flex items-center gap-2 rounded-full border border-white/12 bg-[#141D3B]/88 px-4 py-1 text-xs font-bold text-slate-100 shadow-lg backdrop-blur-md transition hover:border-sky-400/45 hover:bg-[#1a264d]"
           >
-            {/* Purple Rank Shield */}
-            <div className="flex skew-x-6 flex-col items-center rounded-lg border-2 border-black bg-gradient-to-b from-fuchsia-500 to-purple-700 px-2 py-0.5 leading-none">
-              <span className="text-[8px] font-black text-purple-100">KADEME</span>
-              <span className="font-mono text-sm font-black text-white">{selectedRank}</span>
-            </div>
-
-            {/* Brawler Trophies */}
-            <div className="flex skew-x-6 items-center gap-1 rounded-lg border-2 border-black bg-black/55 px-2.5 py-1">
-              <Trophy className="h-3.5 w-3.5 fill-amber-400 text-amber-300" />
-              <span className="font-mono text-sm font-black text-amber-200">
-                {selectedBrawlerTrophies}
-              </span>
-            </div>
-
-            {/* Power Level Purple Circle */}
-            <div className="flex h-8 w-8 skew-x-6 items-center justify-center rounded-full border-2 border-black bg-gradient-to-b from-fuchsia-400 to-purple-600 font-mono text-sm font-black text-white shadow">
-              {selectedLevel}
-            </div>
-
-            {/* Green Gadget Diamond */}
-            <div
-              title={`Aksesuar: ${selectedSpec.gadgetName}`}
-              className="flex h-7 w-7 skew-x-6 items-center justify-center rounded-lg border-2 border-black bg-emerald-400 text-slate-950 shadow"
-            >
-              <Zap className="h-4 w-4 fill-slate-950" />
-            </div>
-
-            {/* Gold Super Badge */}
-            <div
-              title={`Süper: ${selectedSpec.superName}`}
-              className="flex h-7 w-7 skew-x-6 items-center justify-center rounded-lg border-2 border-black bg-amber-400 text-slate-950 shadow"
-            >
-              <Flame className="h-4 w-4 fill-slate-950" />
-            </div>
-
-            {/* Star Power Badge */}
-            <div
-              title={`Yıldız Gücü: ${selectedSpec.starPowerName}${selectedHasStarPower ? ' (AKTİF)' : ' (KİLİTLİ)'}`}
-              className={`flex h-7 w-7 skew-x-6 items-center justify-center rounded-lg border-2 border-black shadow ${
-                selectedHasStarPower ? 'bg-yellow-300 text-slate-950' : 'bg-slate-700/80 text-slate-400'
-              }`}
-            >
-              <Star className={`h-4 w-4 ${selectedHasStarPower ? 'fill-slate-950' : ''}`} />
-            </div>
-
-            {/* Purple Hypercharge Badge */}
-            <div
-              title={`Hiperşarj [C / SHIFT]: ${selectedSpec.hyperName}`}
-              className="flex h-7 w-7 skew-x-6 items-center justify-center rounded-lg border-2 border-black bg-gradient-to-b from-fuchsia-400 to-purple-600 text-white shadow"
-            >
-              <Sparkles className="h-4 w-4" />
-            </div>
-          </button>
-
-          {/* GIANT CLICKABLE HERO CHARACTER */}
-          <button
-            type="button"
-            onClick={() => setOverlay('hero_info')}
-            className="group relative flex flex-col items-center focus:outline-none"
-          >
-            {/* Floating Player Tag bubble like reference screenshot */}
-            <div className="mb-1 rounded-xl border-2 border-black bg-white/95 px-3 py-0.5 text-[11px] font-black text-slate-950 shadow-md">
-              {playerName || 'YıldızTR'} •{' '}
-              <span style={{ color: selectedRarity.border }}>{selectedSpec.name}</span>
-            </div>
-
-            <BrawlerCanvasPortrait
-              brawlerId={selectedSpec.id}
-              size={260}
-              className="transition-transform duration-200 group-hover:scale-105"
-            />
-          </button>
-
-          {/* Hero Name + Quick Upgrade Pill right under feet */}
-          <div className="mt-1 flex items-center gap-2">
-            <span className="text-2xl font-black tracking-wider text-amber-300 drop-shadow-[0_4px_0_#000]">
-              {selectedSpec.name}
+            <span className="font-mono-num text-sky-300">Sv. {selectedLevel}</span>
+            <span className="text-white/25">•</span>
+            <span className="flex items-center gap-1 font-mono-num text-amber-300">
+              <Trophy className="h-3.5 w-3.5 text-amber-400" />
+              {selectedBrawlerTrophies.toLocaleString('tr-TR')} Kupa
             </span>
-            {selectedLevel < 11 && (
-              <button
-                type="button"
-                onClick={() => {
-                  const res = upgradeBrawlerLevel(save, selectedSpec.id);
-                  onUpdateSave(res.save);
-                  showToast(res.msg);
+          </button>
+
+          {/* Animated High-Res PNG Hero Standing on Glowing Multi-Ring Pedestal */}
+          <div className="relative flex flex-col items-center">
+            <button
+              type="button"
+              onClick={() => openHeroDetail(selectedSpec.id)}
+              aria-label={`${selectedSpec.name} detaylarını aç`}
+              className="group relative z-10 -mb-7 focus:outline-none"
+            >
+              <BrawlerCanvasPortrait
+                brawlerId={selectedSpec.id}
+                size={268}
+                priority
+                showShadow={false}
+                className="transition-transform duration-200 group-hover:scale-[1.03]"
+              />
+            </button>
+
+            {/* Glowing Cyan-Gold Multi-Ring Circular Pedestal */}
+            <div className="relative flex w-72 flex-col items-center">
+              <div
+                className="h-14 w-72 rounded-[50%] border-2 border-sky-300/60 shadow-[0_0_38px_rgba(56,189,248,0.35),inset_0_0_24px_rgba(250,204,21,0.28)]"
+                style={{
+                  background:
+                    'radial-gradient(ellipse at 50% 45%, rgba(250, 204, 21, 0.35) 0%, rgba(56, 189, 248, 0.32) 48%, rgba(15, 23, 42, 0.92) 88%)',
                 }}
-                className={`flex -skew-x-6 items-center gap-1 rounded-xl border-2 border-black px-3 py-1 text-xs font-black shadow-[0_3px_0_#000] transition hover:brightness-110 ${
-                  save.gold >= selectedUpgradeCost
-                    ? 'bg-emerald-400 text-slate-950'
-                    : 'bg-[#1f2947] text-slate-300'
+              >
+                <div className="mx-auto mt-2.5 h-8 w-52 rounded-[50%] border border-amber-300/65 bg-gradient-to-r from-sky-400/20 via-amber-300/20 to-amber-400/25" />
+              </div>
+
+              {/* Hero Nameplate on Pedestal Rim */}
+              <div className="-mt-4 rounded-xl border border-white/15 bg-[#0e1733]/95 px-6 py-1 shadow-xl backdrop-blur-md">
+                <span className="font-display text-lg font-black tracking-[0.14em] text-white">
+                  {selectedSpec.name}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* 3 Circular Ability Slots Directly Below Pedestal (Aksesuar / Yıldız Gücü / Hiperşarj) */}
+          <div className="mt-3 flex items-center gap-5">
+            {/* Aksesuar */}
+            <button
+              type="button"
+              onClick={() => openHeroDetail(selectedSpec.id)}
+              title={`Aksesuar [Q]: ${selectedSpec.gadgetName} — ${selectedSpec.gadgetDesc}`}
+              className="group flex flex-col items-center gap-1"
+            >
+              <span className="flex h-11 w-11 items-center justify-center rounded-full border-2 border-emerald-300/80 bg-gradient-to-b from-emerald-400 to-emerald-600 text-slate-950 shadow-[0_0_16px_rgba(52,211,153,0.4)] transition group-hover:scale-110">
+                <Zap className="h-5 w-5 fill-slate-950" />
+              </span>
+              <span className="text-[10px] font-semibold text-slate-300">Aksesuar</span>
+            </button>
+
+            {/* Yıldız Gücü */}
+            <button
+              type="button"
+              onClick={() => openHeroDetail(selectedSpec.id)}
+              title={`Yıldız Gücü: ${selectedSpec.starPowerName}${
+                selectedHasStarPower
+                  ? ' (Aktif)'
+                  : ` (Kilitli — Sv.${STAR_POWER_FREE_LEVEL} veya ${STAR_POWER_COST_GOLD} Altın)`
+              }`}
+              className="group flex flex-col items-center gap-1"
+            >
+              <span
+                className={`relative flex h-11 w-11 items-center justify-center rounded-full border-2 transition group-hover:scale-110 ${
+                  selectedHasStarPower
+                    ? 'border-amber-200/90 bg-gradient-to-b from-yellow-300 to-amber-500 text-slate-950 shadow-[0_0_16px_rgba(250,204,21,0.45)]'
+                    : 'border-white/15 bg-[#152042] text-slate-400 opacity-75'
                 }`}
               >
-                <ArrowUpCircle className="h-3.5 w-3.5 skew-x-6" />
-                <span className="skew-x-6">YÜKSELT ({selectedUpgradeCost} 🪙)</span>
-              </button>
-            )}
+                <Star className={`h-5 w-5 ${selectedHasStarPower ? 'fill-slate-950' : ''}`} />
+                {!selectedHasStarPower && (
+                  <Lock className="absolute -bottom-0.5 -right-0.5 h-3.5 w-3.5 rounded-full bg-[#0b1228] p-0.5 text-amber-300" />
+                )}
+              </span>
+              <span className="text-[10px] font-semibold text-slate-300">Yıldız Gücü</span>
+            </button>
+
+            {/* Hiperşarj */}
+            <button
+              type="button"
+              onClick={() => openHeroDetail(selectedSpec.id)}
+              title={`Hiperşarj [C]: ${selectedSpec.hyperName} — ${selectedSpec.hyperDesc}`}
+              className="group flex flex-col items-center gap-1"
+            >
+              <span className="flex h-11 w-11 items-center justify-center rounded-full border-2 border-fuchsia-300/85 bg-gradient-to-b from-fuchsia-400 to-purple-600 text-white shadow-[0_0_18px_rgba(217,70,239,0.48)] transition group-hover:scale-110">
+                <Sparkles className="h-5 w-5" />
+              </span>
+              <span className="text-[10px] font-semibold text-slate-300">Hiperşarj</span>
+            </button>
           </div>
         </div>
 
-        {/* RIGHT VERTICAL SIDEBAR (LAN MULTIPLAYER + BOT DIFFICULTY + HERO INFO) */}
-        <div className="flex flex-col items-end gap-2.5">
-          {/* ÇOK OYUNCULU (LAN) */}
+        {/* Invisible Right Balance Spacer so Center Podium stays dead-center on wide screens */}
+        <div className="hidden w-44 lg:block xl:w-48" aria-hidden="true" />
+      </div>
+
+      {/* === 4. BOTTOM ACTION BAR (LEFT: PARTY STATUS | RIGHT: MODE CARD + GOLDEN OYNA — REF #1) === */}
+      <footer className="relative z-20 flex flex-wrap items-end justify-between gap-3 px-5 pb-4 pt-1">
+        {/* Bottom-Left: Ready Status + Create Team / Active MP Room Pill */}
+        <div className="flex items-center overflow-hidden rounded-2xl border border-white/12 bg-[#141D3B]/90 backdrop-blur-md">
+          <div className="flex items-center gap-2.5 px-3 py-2">
+            <div className="h-7 w-7 overflow-hidden rounded-full border border-white/15 bg-indigo-950">
+              <BrawlerCanvasPortrait
+                brawlerId={selectedSpec.id}
+                size={28}
+                variant="avatar"
+                animate={false}
+              />
+            </div>
+            <div className="text-xs">
+              <span className="font-bold text-white">{playerName || 'YıldızTR'}</span>
+              <span className="mx-1.5 text-white/25">•</span>
+              <span className="font-semibold text-emerald-400">
+                {mpRoom ? `Oda ${mpRoom.code}` : 'Hazır'}
+              </span>
+            </div>
+          </div>
           <button
             type="button"
             onClick={() => {
               onOpenMpTab();
               setOverlay('mp');
             }}
-            className="relative flex w-24 -skew-x-6 flex-col items-center rounded-xl border-3 border-black bg-gradient-to-b from-emerald-400 to-teal-600 py-2 text-slate-950 shadow-[0_5px_0_#000] transition hover:scale-105 active:translate-y-0.5"
+            className="flex items-center gap-1.5 border-l border-white/10 bg-white/5 px-3.5 py-2.5 text-xs font-semibold text-sky-200 transition hover:bg-white/12 hover:text-white"
           >
-            <Users className="h-6 w-6 skew-x-6" />
-            <span className="mt-0.5 skew-x-6 text-[10px] font-black leading-tight">
-              ÇOK OYUNCULU
-            </span>
-            <span className="skew-x-6 text-[9px] font-extrabold text-emerald-950">LAN / AĞ</span>
-            {mpPublicRooms.length > 0 && (
-              <span className="absolute -left-2 -top-2 flex h-5 w-5 skew-x-6 animate-bounce items-center justify-center rounded-full border-2 border-black bg-amber-300 text-[10px] font-black text-slate-950">
-                {mpPublicRooms.length}
-              </span>
-            )}
-          </button>
-
-          {/* BOT ZORLUĞU CYCLE */}
-          <button
-            type="button"
-            onClick={cycleDifficulty}
-            className="flex w-24 -skew-x-6 flex-col items-center rounded-xl border-3 border-black py-2 text-white shadow-[0_5px_0_#000] transition hover:scale-105 active:translate-y-0.5"
-            style={{ backgroundColor: diffMeta.bg }}
-          >
-            <Shield className="h-5 w-5 skew-x-6" style={{ color: diffMeta.color }} />
-            <span className="mt-0.5 skew-x-6 text-[9px] font-black text-white/80">BOT ZORLUĞU</span>
-            <span
-              className="skew-x-6 text-xs font-black tracking-wide"
-              style={{ color: diffMeta.color }}
-            >
-              {diffMeta.name}
-            </span>
-          </button>
-
-          {/* SAVAŞÇI DETAY */}
-          <button
-            type="button"
-            onClick={() => setOverlay('hero_info')}
-            className="flex w-24 -skew-x-6 flex-col items-center rounded-xl border-3 border-black bg-[#1c2b54] py-2 text-white shadow-[0_5px_0_#000] transition hover:scale-105 active:translate-y-0.5"
-          >
-            <Sparkles className="h-5 w-5 skew-x-6 text-amber-300" />
-            <span className="mt-0.5 skew-x-6 text-[10px] font-black">YETENEKLER</span>
+            <Plus className="h-3.5 w-3.5" />
+            <span>{mpRoom ? 'Odayı Aç' : 'Takım Oluştur'}</span>
           </button>
         </div>
-      </div>
 
-      {/* === 4. BOTTOM ACTION DOCK (LEFT: SUN PASS XP | RIGHT: MODE CARD + MASSIVE GOLDEN OYNA!) === */}
-      <div className="relative z-20 flex flex-wrap items-end justify-between gap-3 px-4 pb-3.5 pt-1">
-        {/* BOTTOM-LEFT: Iconic Yellow SUN PASS Ticket + XP Bar */}
-        <button
-          type="button"
-          onClick={() => setOverlay('quests')}
-          className="relative flex -skew-x-6 items-center gap-3 rounded-2xl border-4 border-black bg-gradient-to-b from-yellow-300 via-amber-400 to-orange-500 px-4 py-2 text-slate-950 shadow-[0_6px_0_#000] transition hover:brightness-108 active:translate-y-0.5"
-        >
-          <div className="flex h-11 w-11 skew-x-6 flex-col items-center justify-center rounded-xl border-2 border-black bg-slate-950 text-amber-300">
-            <Ticket className="h-4 w-4" />
-            <span className="font-mono text-xs font-black leading-none">{save.passTier ?? 1}</span>
-          </div>
-          <div className="skew-x-6 text-left">
-            <div className="text-xs font-black uppercase tracking-wide text-slate-950">
-              SUN PASS • KADEME {save.passTier ?? 1}
-            </div>
-            <div className="mt-1 flex items-center gap-2">
-              <div className="h-3 w-32 overflow-hidden rounded-full border-2 border-black bg-slate-950/80">
-                <div
-                  className="h-full bg-gradient-to-r from-emerald-400 to-lime-300 transition-all"
-                  style={{
-                    width: `${Math.min(100, ((save.passXp ?? 0) / SUN_PASS_TIER_XP) * 100)}%`,
-                  }}
-                />
-              </div>
-              <span className="font-mono text-[11px] font-black text-slate-950">
-                {save.passXp ?? 0}/{SUN_PASS_TIER_XP} XP
-              </span>
-            </div>
-          </div>
-          {(claimablePassTiers.length > 0 || claimableQuestsCount > 0) && (
-            <span className="absolute -right-2 -top-2 flex h-6 min-w-6 skew-x-6 animate-bounce items-center justify-center rounded-full border-2 border-black bg-rose-500 px-1 text-[11px] font-black text-white shadow">
-              {claimablePassTiers.length + claimableQuestsCount}
-            </span>
-          )}
-        </button>
-
-        {/* BOTTOM-RIGHT: Skewed Event/Mode Selector Card + Massive Golden OYNA Button */}
-        <div className="flex items-end gap-3">
-          {/* Event / Mode Selector Card */}
+        {/* Bottom-Right: Mode Selector Card + Big Glowing Golden OYNA Button */}
+        <div className="flex flex-wrap items-center gap-3">
+          {/* Mode Selector Card */}
           <button
             type="button"
             onClick={() => setOverlay('modes')}
-            className="group flex -skew-x-6 items-center gap-3 rounded-2xl border-4 border-black bg-[#192852]/95 px-4 py-2.5 text-left shadow-[0_6px_0_#000] transition hover:bg-[#233975] active:translate-y-0.5"
+            className="group flex items-center gap-3 rounded-2xl border border-white/12 bg-[#141D3B]/92 p-2 pr-3 text-left shadow-lg backdrop-blur-md transition hover:border-sky-400/45 hover:bg-[#1a264d]"
           >
             <div
-              className="flex h-12 w-12 skew-x-6 items-center justify-center rounded-xl border-2 border-black text-lg font-black text-slate-950 shadow"
-              style={{ backgroundColor: selectedModeMeta.color }}
+              className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl text-xl shadow-inner"
+              style={{
+                backgroundColor: `${selectedModeMeta.color}28`,
+                border: `1px solid ${selectedModeMeta.color}66`,
+              }}
             >
-              {save.selectedMode === 'showdown'
-                ? '☠'
-                : save.selectedMode === 'gem_grab'
-                  ? '💎'
-                  : save.selectedMode === 'brawl_ball'
-                    ? '⚽'
-                    : save.selectedMode === 'knockout'
-                      ? '🔥'
-                      : '💰'}
+              {getModeEmoji(save.selectedMode)}
             </div>
-            <div className="skew-x-6">
-              <div className="flex items-center gap-1.5">
-                <span
-                  className="rounded border border-black px-1.5 py-0.5 text-[9px] font-black text-slate-950"
-                  style={{ backgroundColor: selectedModeMeta.color }}
-                >
-                  {selectedModeMeta.badge}
-                </span>
-                <span className="text-[10px] font-bold text-sky-300">DEĞİŞTİR ▾</span>
-              </div>
-              <div className="text-lg font-black leading-tight tracking-wide text-white drop-shadow-[0_2px_0_#000]">
+            <div className="min-w-[138px]">
+              <div className="text-sm font-extrabold tracking-wide text-white">
                 {selectedModeMeta.name}
               </div>
-              <div className="text-[11px] font-bold text-amber-200">{selectedModeMeta.mapName}</div>
+              <div className="mt-0.5 text-[11px] font-medium text-slate-300">
+                {selectedModeMeta.mapName} • {selectedModeMeta.badge} •{' '}
+                <span style={{ color: diffMeta.color }}>{diffMeta.name}</span>
+              </div>
+            </div>
+            <div className="relative h-12 w-16 overflow-hidden rounded-xl border border-white/15">
+              <img
+                src={getModePreviewImage(save.selectedMode)}
+                alt={selectedModeMeta.mapName}
+                className="h-full w-full object-cover transition duration-200 group-hover:scale-105"
+              />
+              <div className="absolute inset-x-0 bottom-0 bg-slate-950/75 py-0.5 text-center text-[10px] font-bold text-white">
+                Seç
+              </div>
             </div>
           </button>
 
-          {/* MASSIVE ICONIC GOLDEN OYNA BUTTON WITH STARR DROP CORNER EMBLEM! */}
+          {/* Iconic Bright Golden OYNA CTA Button */}
           <button
             type="button"
             onClick={() =>
@@ -905,223 +846,160 @@ export const BrawlLobby: React.FC<BrawlLobbyProps> = ({
                 save.botDifficulty ?? 'normal',
               )
             }
-            className="relative flex -skew-x-6 items-center justify-center gap-2.5 rounded-2xl border-4 border-black bg-gradient-to-b from-yellow-300 via-amber-400 to-orange-500 px-10 py-4 text-3xl font-black uppercase tracking-[0.16em] text-slate-950 shadow-[0_7px_0_#000] transition hover:scale-[1.03] hover:brightness-110 active:translate-y-1"
+            className="group relative flex items-center justify-center gap-2.5 rounded-2xl border border-yellow-200/70 border-b-4 border-b-amber-700 bg-gradient-to-b from-yellow-300 via-amber-400 to-amber-500 px-10 py-3.5 font-display text-2xl font-black tracking-[0.14em] text-slate-950 shadow-[0_10px_28px_-4px_rgba(245,158,11,0.55)] transition hover:-translate-y-0.5 hover:brightness-108 active:translate-y-0.5"
           >
-            {/* Iconic Starr Drop Emblem perched on top-left corner of OYNA! */}
-            <span className="absolute -left-3 -top-3.5 flex h-9 w-9 skew-x-6 items-center justify-center rounded-full border-3 border-black bg-gradient-to-b from-yellow-200 to-amber-500 shadow-lg">
-              <Star className="h-5 w-5 fill-slate-950 text-slate-950" />
-            </span>
-            <Play className="h-7 w-7 skew-x-6 fill-slate-950" />
-            <span className="skew-x-6 drop-shadow-[0_2px_0_rgba(255,255,255,0.45)]">OYNA</span>
+            <span>OYNA</span>
+            <Play className="h-6 w-6 fill-slate-950 transition-transform group-hover:translate-x-0.5" />
+            <Sparkles className="pointer-events-none absolute -right-1.5 -top-1.5 h-5 w-5 text-yellow-200 drop-shadow-[0_0_8px_#fde047]" />
           </button>
         </div>
-      </div>
+      </footer>
 
-      {/* === 5. CLEAN OVERLAY DRAWERS / MODALS === */}
+      {/* === 5. UNIFIED COBALT-SLATE MODALS (7 MODALS + ACHIEVEMENTS) === */}
       {overlay && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#090d22]/84 p-4 backdrop-blur-md">
-          <div className="flex max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-3xl border-4 border-black bg-gradient-to-b from-[#172c6b] to-[#0c183d] text-white shadow-[0_12px_0_#000]">
-            {/* Modal Header */}
-            <div className="flex items-center justify-between border-b-4 border-black bg-[#0d1940] px-5 py-3">
-              <h2 className="text-xl font-black uppercase tracking-wider text-amber-300 drop-shadow-[0_2px_0_#000]">
-                {overlay === 'brawlers' && `SAVAŞÇILAR (${save.unlockedBrawlers.length}/8)`}
-                {overlay === 'road' && 'KUPA YOLU ÖDÜLLERİ'}
-                {overlay === 'quests' && 'GÖREVLER & SUN PASS'}
-                {overlay === 'shop' && 'MAĞAZA & YILDIZ HEDİYESİ'}
-                {overlay === 'modes' && 'OYUN MODU VE HARİTA SEÇ'}
-                {overlay === 'mp' && 'ÇOK OYUNCULU (LAN / AYNI AĞ)'}
-                {overlay === 'hero_info' && `${selectedSpec.name} — DETAY & YÜKSELTME`}
-              </h2>
+        <div
+          className="fixed inset-0 z-40 flex items-center justify-center bg-[#040816]/80 p-4 backdrop-blur-md"
+          onClick={() => setOverlay(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-3xl border border-white/12 bg-gradient-to-b from-[#151F3D] to-[#0D152B] text-white shadow-[0_24px_64px_rgba(0,0,0,0.65)]"
+          >
+            {/* Unified Modal Header */}
+            <div className="flex items-center justify-between border-b border-white/10 bg-[#0F172A]/85 px-6 py-4">
+              <div>
+                <h2 className="font-display text-lg font-extrabold tracking-wide text-white">
+                  {overlay === 'brawlers' && `Savaşçılar (${save.unlockedBrawlers.length}/8)`}
+                  {overlay === 'road' && 'Kupa Yolu Ödülleri'}
+                  {overlay === 'quests' && 'Görevler & Sun Pass'}
+                  {overlay === 'shop' && 'Mağaza & Yıldız Hediyesi'}
+                  {overlay === 'modes' && 'Oyun Modu & Bot Zorluğu'}
+                  {overlay === 'mp' && 'Çok Oyunculu Odası'}
+                  {overlay === 'hero_info' && `${detailSpec.name} — ${detailSpec.title}`}
+                  {overlay === 'achievements' &&
+                    `Sun Brawl Başarımları (${save.unlockedAchievements.length}/${BRAWL_ACHIEVEMENTS.length})`}
+                </h2>
+                <p className="text-xs text-slate-400">
+                  {overlay === 'brawlers' && 'Savaşçı seç, Altın ile güçlendir veya yeni savaşçılar aç.'}
+                  {overlay === 'road' && `Toplam ${save.trophies.toLocaleString('tr-TR')} Kupa • Ödülleri tek tıkla topla.`}
+                  {overlay === 'quests' && 'Günlük görevleri tamamla, Sun Pass kademelerini topla.'}
+                  {overlay === 'shop' && 'Yıldız Hediyelerini aç veya Elmaslarla ekstra hediye al.'}
+                  {overlay === 'modes' && '5 farklı arena modu ve 3 kademeli taktik bot zorluğu.'}
+                  {overlay === 'mp' && 'Arkadaşlarınla aynı ağda veya internet üzerinden canlı oda kur.'}
+                  {overlay === 'hero_info' && `${detailSpec.role} • Kademe ${detailRank} • ${detailTrophies} Kupa`}
+                  {overlay === 'achievements' && 'Maç kazanarak ve hedefleri tamamlayarak tüm rozetleri aç.'}
+                </p>
+              </div>
               <button
                 type="button"
                 onClick={() => setOverlay(null)}
-                className="flex items-center gap-1 rounded-xl border-2 border-black bg-rose-500 px-3.5 py-1.5 text-xs font-black text-white shadow-[0_3px_0_#000] hover:bg-rose-400"
+                aria-label="Kapat"
+                className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/10 bg-white/5 text-slate-300 transition hover:bg-white/12 hover:text-white"
               >
-                <X className="h-4 w-4" /> KAPAT
+                <X className="h-4 w-4" />
               </button>
             </div>
 
-            {/* Modal Body */}
-            <div className="min-h-0 flex-1 overflow-y-auto p-5">
-              {/* --- OVERLAY: MODE PICKER --- */}
+            {/* Modal Scrollable Body */}
+            <div className="min-h-0 flex-1 overflow-y-auto p-6">
+              {/* --- MODAL 1: MODE SELECTION + 3-WAY BOT DIFFICULTY SEGMENT --- */}
               {overlay === 'modes' && (
-                <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-                  {(['showdown', 'gem_grab', 'brawl_ball', 'knockout', 'heist'] as BrawlMode[]).map((mId) => {
-                    const m = MODE_META[mId];
-                    const active = save.selectedMode === mId;
-                    const floorPreview =
-                      mId === 'showdown' || mId === 'knockout'
-                        ? '/assets/sun-brawl/maps/canyon_floor.jpg'
-                        : mId === 'gem_grab' || mId === 'heist'
-                          ? '/assets/sun-brawl/maps/mine_floor.jpg'
-                          : '/assets/sun-brawl/maps/stadium_floor.jpg';
-                    return (
-                      <button
-                        key={mId}
-                        type="button"
-                        onClick={() => {
-                          const next = { ...save, selectedMode: mId };
-                          saveBrawlData(next);
-                          onUpdateSave(next);
-                          setOverlay(null);
-                          showToast(`${m.name} (${m.mapName}) seçildi!`);
-                        }}
-                        className={`group flex flex-col overflow-hidden rounded-2xl border-4 text-left shadow-xl transition hover:scale-[1.02] ${
-                          active ? 'border-amber-300 bg-[#1e3d94]' : 'border-black bg-[#102052]'
-                        }`}
-                      >
-                        <div
-                          className="relative flex h-28 items-end justify-between bg-cover bg-center p-3"
-                          style={{ backgroundImage: `url(${floorPreview})` }}
-                        >
-                          <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/25 to-transparent" />
-                          <span
-                            className="relative z-10 -skew-x-6 rounded border-2 border-black px-2 py-0.5 text-[10px] font-black text-slate-950"
-                            style={{ backgroundColor: m.color }}
-                          >
-                            <span className="inline-block skew-x-6">{m.badge}</span>
-                          </span>
-                          {active && (
-                            <span className="relative z-10 rounded-full border-2 border-black bg-amber-400 px-2.5 py-0.5 text-[10px] font-black text-slate-950">
-                              SEÇİLİ ✓
-                            </span>
-                          )}
-                        </div>
-                        <div className="p-4">
-                          <div className="text-xl font-black text-white drop-shadow-[0_2px_0_#000]">
-                            {m.name}
-                          </div>
-                          <div className="text-xs font-black text-amber-300">{m.mapName}</div>
-                          <p className="mt-2 text-xs text-blue-100/90">{m.desc}</p>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-
-              {/* --- OVERLAY: HERO DETAIL & QUICK UPGRADE --- */}
-              {overlay === 'hero_info' && (
-                <div className="grid grid-cols-1 items-center gap-6 md:grid-cols-12">
-                  <div className="flex flex-col items-center md:col-span-5">
-                    <BrawlerCanvasPortrait brawlerId={selectedSpec.id} size={230} />
-                    <span
-                      className="mt-2 -skew-x-6 rounded-lg border-2 border-black px-3 py-0.5 text-xs font-black uppercase text-slate-950"
-                      style={{ backgroundColor: selectedRarity.border }}
-                    >
-                      <span className="inline-block skew-x-6">
-                        {selectedRarity.name} • {selectedSpec.role}
-                      </span>
-                    </span>
-                  </div>
-                  <div className="space-y-3 md:col-span-7">
-                    <div className="grid grid-cols-3 gap-2.5 text-center">
-                      <div className="rounded-xl border-2 border-black bg-[#0d1a42] p-3">
-                        <div className="text-[10px] font-bold text-blue-300">GÜÇ SEVİYESİ</div>
-                        <div className="font-mono text-2xl font-black text-fuchsia-300">
-                          Sv. {selectedLevel}
-                        </div>
+                <div className="space-y-5">
+                  {/* Bot Difficulty Segmented Control (Moved neatly out of Lobby!) */}
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/10 bg-[#0F172A]/85 p-3.5">
+                    <div>
+                      <div className="text-xs font-bold uppercase tracking-wider text-slate-300">
+                        Bot Zorluğu (Solo &amp; Doldurma)
                       </div>
-                      <div className="rounded-xl border-2 border-black bg-[#0d1a42] p-3">
-                        <div className="text-[10px] font-bold text-blue-300">CAN</div>
-                        <div className="font-mono text-2xl font-black text-emerald-300">
-                          {scaleStatByLevel(selectedSpec.baseHp, selectedLevel)}
-                        </div>
-                      </div>
-                      <div className="rounded-xl border-2 border-black bg-[#0d1a42] p-3">
-                        <div className="text-[10px] font-bold text-blue-300">HASAR</div>
-                        <div className="font-mono text-2xl font-black text-amber-300">
-                          {scaleStatByLevel(selectedSpec.baseDamage, selectedLevel)}
-                        </div>
-                      </div>
+                      <div className="text-xs text-slate-400">{diffMeta.desc}</div>
                     </div>
-
-                    <div className="rounded-2xl border-2 border-black bg-[#0d1a42] p-3 text-xs">
-                      <div className="font-black text-amber-300">
-                        🔥 SÜPER [Sağ Tık / E]: {selectedSpec.superName}
-                      </div>
-                      <p className="mt-1 text-blue-100">{selectedSpec.superDesc}</p>
-                    </div>
-                    <div className="rounded-2xl border-2 border-black bg-[#0d1a42] p-3 text-xs">
-                      <div className="font-black text-emerald-300">
-                        ⚡ AKSESUAR [Q / F]: {selectedSpec.gadgetName}
-                      </div>
-                      <p className="mt-1 text-blue-100">{selectedSpec.gadgetDesc}</p>
-                    </div>
-                    <div className="rounded-2xl border-2 border-fuchsia-500/70 bg-gradient-to-r from-[#28104a] to-[#141740] p-3 text-xs">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-black text-fuchsia-300">
-                          ⚡ HİPERŞARJ [C / SHIFT]: {selectedSpec.hyperName}
-                        </span>
-                        <span className="rounded bg-fuchsia-500/30 px-2 py-0.5 text-[10px] font-black text-fuchsia-200">
-                          AÇIK ✓
-                        </span>
-                      </div>
-                      <p className="mt-1 text-fuchsia-100/90">
-                        {selectedSpec.hyperDesc} (+%22 Hız, +%20 Hasar, +%18 Kalkan!)
-                      </p>
-                    </div>
-                    <div className="rounded-2xl border-2 border-amber-400/70 bg-[#141d46] p-3 text-xs">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-black text-yellow-300">
-                          ★ YILDIZ GÜCÜ: {selectedSpec.starPowerName}
-                        </span>
-                        {selectedHasStarPower ? (
-                          <span className="rounded bg-emerald-400/25 px-2 py-0.5 text-[10px] font-black text-emerald-300">
-                            AKTİF ✓
-                          </span>
-                        ) : (
+                    <div className="flex rounded-xl border border-white/10 bg-[#090F22] p-1">
+                      {DIFF_ORDER.map((d) => {
+                        const active = (save.botDifficulty ?? 'normal') === d;
+                        return (
                           <button
+                            key={d}
+                            type="button"
+                            onClick={() => setDifficulty(d)}
+                            className={`rounded-lg px-4 py-1.5 text-xs font-bold transition ${
+                              active
+                                ? 'bg-white/15 text-white shadow'
+                                : 'text-slate-400 hover:text-slate-200'
+                            }`}
+                            style={active ? { color: DIFF_META[d].color } : undefined}
+                          >
+                            {DIFF_META[d].name}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* 5 Mode Cards */}
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+                    {(['showdown', 'gem_grab', 'brawl_ball', 'knockout', 'heist'] as BrawlMode[]).map(
+                      (mId) => {
+                        const m = MODE_META[mId];
+                        const active = save.selectedMode === mId;
+                        return (
+                          <button
+                            key={mId}
                             type="button"
                             onClick={() => {
-                              const res = unlockStarPower(save, selectedSpec.id);
-                              onUpdateSave(res.save);
-                              showToast(res.msg);
+                              const next = { ...save, selectedMode: mId };
+                              saveBrawlData(next);
+                              onUpdateSave(next);
+                              setOverlay(null);
+                              showToast(`${m.name} (${m.mapName}) seçildi!`);
                             }}
-                            className="rounded-lg border-2 border-black bg-amber-400 px-2.5 py-0.5 text-[10px] font-black text-slate-950 hover:brightness-110"
+                            className={`group flex flex-col overflow-hidden rounded-2xl border text-left transition hover:-translate-y-0.5 ${
+                              active
+                                ? 'border-amber-400/80 bg-[#1c2b56] shadow-[0_0_24px_rgba(250,204,21,0.16)]'
+                                : 'border-white/10 bg-[#101a38] hover:border-white/25'
+                            }`}
                           >
-                            {selectedLevel >= STAR_POWER_FREE_LEVEL
-                              ? 'ÜCRETSİZ AÇ!'
-                              : `AÇ (${STAR_POWER_COST_GOLD} 🪙 / Sv.${STAR_POWER_FREE_LEVEL})`}
+                            <div
+                              className="relative flex h-28 items-end justify-between bg-cover bg-center p-3"
+                              style={{ backgroundImage: `url(${getModePreviewImage(mId)})` }}
+                            >
+                              <div className="absolute inset-0 bg-gradient-to-t from-[#0D152B] via-[#0D152B]/40 to-transparent" />
+                              <span
+                                className="relative z-10 rounded-lg px-2 py-0.5 text-[10px] font-extrabold text-slate-950"
+                                style={{ backgroundColor: m.color }}
+                              >
+                                {m.badge}
+                              </span>
+                              {active && (
+                                <span className="relative z-10 flex items-center gap-1 rounded-full bg-amber-400 px-2.5 py-0.5 text-[10px] font-extrabold text-slate-950">
+                                  <Check className="h-3 w-3" /> Seçili
+                                </span>
+                              )}
+                            </div>
+                            <div className="p-4">
+                              <div className="flex items-center gap-2">
+                                <span className="text-lg">{getModeEmoji(mId)}</span>
+                                <span className="font-display text-base font-extrabold text-white">
+                                  {m.name}
+                                </span>
+                              </div>
+                              <div className="mt-0.5 text-xs font-semibold text-amber-300">
+                                {m.mapName}
+                              </div>
+                              <p className="mt-2 text-xs leading-relaxed text-slate-300">
+                                {m.desc}
+                              </p>
+                            </div>
                           </button>
-                        )}
-                      </div>
-                      <p className="mt-1 text-blue-100">{selectedSpec.starPowerDesc}</p>
-                    </div>
-                    <div className="rounded-xl border border-white/10 bg-black/35 px-3 py-2 text-[11px] font-bold text-sky-200">
-                      İpucu: <strong className="text-amber-300">Kısa Tık</strong> = Oto-Nişan •{' '}
-                      <strong className="text-emerald-300">Basılı Tut</strong> = Manuel Nişan •{' '}
-                      <strong className="text-fuchsia-300">[C / SHIFT]</strong> = Hiperşarj
-                    </div>
-
-                    <div className="flex gap-2.5 pt-1">
-                      <button
-                        type="button"
-                        onClick={() => setOverlay('brawlers')}
-                        className="flex-1 rounded-2xl border-3 border-black bg-sky-400 py-3 text-xs font-black uppercase text-slate-950 shadow-[0_4px_0_#000]"
-                      >
-                        SAVAŞÇI DEĞİŞTİR
-                      </button>
-                      {selectedLevel < 11 && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const res = upgradeBrawlerLevel(save, selectedSpec.id);
-                            onUpdateSave(res.save);
-                            showToast(res.msg);
-                          }}
-                          className="flex flex-1 items-center justify-center gap-1.5 rounded-2xl border-3 border-black bg-emerald-400 py-3 text-xs font-black uppercase text-slate-950 shadow-[0_4px_0_#000]"
-                        >
-                          <ArrowUpCircle className="h-4 w-4" />
-                          YÜKSELT ({selectedUpgradeCost} 🪙)
-                        </button>
-                      )}
-                    </div>
+                        );
+                      },
+                    )}
                   </div>
                 </div>
               )}
 
-              {/* --- OVERLAY: BRAWLERS ROSTER --- */}
+              {/* --- MODAL 2: BRAWLERS ROSTER (4x2 GRID WITH RARITY STRIPS & NEW PNGS) --- */}
               {overlay === 'brawlers' && (
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
                   {BRAWLER_LIST.map((b) => {
@@ -1134,47 +1012,68 @@ export const BrawlLobby: React.FC<BrawlLobbyProps> = ({
                     return (
                       <div
                         key={b.id}
-                        className={`flex flex-col justify-between rounded-2xl border-4 p-3.5 shadow-xl ${
-                          selected ? 'border-amber-300 bg-[#1e3d94]' : 'border-black bg-[#0f1f4d]'
+                        className={`relative flex flex-col justify-between overflow-hidden rounded-2xl border p-3.5 transition ${
+                          selected
+                            ? 'border-amber-400/80 bg-[#1a2954] shadow-[0_0_24px_rgba(250,204,21,0.16)]'
+                            : 'border-white/10 bg-[#101a38] hover:border-white/25'
                         }`}
                       >
+                        {/* Top rarity accent strip */}
+                        <div
+                          className="absolute inset-x-0 top-0 h-1"
+                          style={{ backgroundColor: rar.border }}
+                        />
+
                         <div>
-                          <div className="flex items-center justify-between">
+                          <div className="flex items-center justify-between pt-0.5">
                             <span
-                              className="rounded border border-black px-2 py-0.5 text-[10px] font-black uppercase text-slate-950"
-                              style={{ backgroundColor: rar.border }}
+                              className="rounded-md px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide"
+                              style={{ backgroundColor: rar.bg, color: rar.color }}
                             >
                               {rar.name}
                             </span>
                             {unlocked ? (
-                              <span className="font-mono text-xs font-black text-amber-300">
+                              <span className="font-mono-num text-[11px] font-bold text-amber-300">
                                 Sv.{lv} • 🏆{bTr}
                               </span>
                             ) : (
-                              <Lock className="h-4 w-4 text-slate-400" />
+                              <Lock className="h-3.5 w-3.5 text-slate-400" />
                             )}
                           </div>
-                          <div className="my-2 flex justify-center">
+
+                          <button
+                            type="button"
+                            onClick={() => openHeroDetail(b.id)}
+                            className="my-2 flex w-full justify-center focus:outline-none"
+                          >
                             <BrawlerCanvasPortrait
                               brawlerId={b.id}
-                              size={128}
+                              size={132}
                               animate={selected}
                               className={unlocked ? '' : 'opacity-45 grayscale'}
                             />
-                          </div>
+                          </button>
+
                           <div className="text-center">
-                            <div className="text-lg font-black text-white">{b.name}</div>
-                            <div className="text-[11px] font-bold text-sky-300">{b.role}</div>
-                          </div>
-                          <div className="mt-2 space-y-1 rounded-xl bg-black/35 p-2 text-[10px] text-blue-100">
-                            <div>
-                              <strong className="text-amber-300">Süper:</strong> {b.superName}
+                            <div className="font-display text-base font-extrabold text-white">
+                              {b.name}
                             </div>
-                            <div>
-                              <strong className="text-emerald-300">Aksesuar:</strong> {b.gadgetName}
-                            </div>
+                            <div className="text-[11px] font-medium text-sky-300">{b.role}</div>
                           </div>
+
+                          {/* Level progress bar */}
+                          {unlocked && (
+                            <div className="mt-2.5">
+                              <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-900/90">
+                                <div
+                                  className="h-full rounded-full bg-gradient-to-r from-sky-400 to-fuchsia-400"
+                                  style={{ width: `${Math.round((lv / 11) * 100)}%` }}
+                                />
+                              </div>
+                            </div>
+                          )}
                         </div>
+
                         <div className="mt-3 flex gap-1.5">
                           {unlocked ? (
                             <>
@@ -1187,25 +1086,33 @@ export const BrawlLobby: React.FC<BrawlLobbyProps> = ({
                                   setOverlay(null);
                                   showToast(`${b.name} seçildi!`);
                                 }}
-                                className={`flex-1 rounded-xl border-2 border-black py-2 text-xs font-black ${
+                                className={`flex-1 rounded-xl py-2 text-xs font-bold transition ${
                                   selected
                                     ? 'bg-amber-400 text-slate-950'
-                                    : 'bg-sky-400 text-slate-950 hover:brightness-110'
+                                    : 'bg-sky-500 text-slate-950 hover:bg-sky-400'
                                 }`}
                               >
-                                {selected ? 'SEÇİLİ ✓' : 'SEÇ'}
+                                {selected ? 'Seçili ✓' : 'Seç'}
                               </button>
-                              {lv < 11 && (
+                              <button
+                                type="button"
+                                onClick={() => openHeroDetail(b.id)}
+                                className="rounded-xl border border-white/12 bg-white/5 px-2.5 py-2 text-xs font-semibold text-slate-200 hover:bg-white/12"
+                              >
+                                Detay
+                              </button>
+                              {lv < 11 && save.gold >= upgCost && (
                                 <button
                                   type="button"
+                                  title={`Seviye ${lv + 1} Yükselt (${upgCost} Altın)`}
                                   onClick={() => {
                                     const res = upgradeBrawlerLevel(save, b.id);
                                     onUpdateSave(res.save);
                                     showToast(res.msg);
                                   }}
-                                  className="rounded-xl border-2 border-black bg-emerald-400 px-2.5 py-2 text-[11px] font-black text-slate-950"
+                                  className="rounded-xl bg-emerald-400 px-2 py-2 text-slate-950 hover:bg-emerald-300"
                                 >
-                                  +{upgCost}🪙
+                                  <ArrowUpCircle className="h-4 w-4" />
                                 </button>
                               )}
                             </>
@@ -1217,9 +1124,9 @@ export const BrawlLobby: React.FC<BrawlLobbyProps> = ({
                                 onUpdateSave(res.save);
                                 showToast(res.msg);
                               }}
-                              className="w-full rounded-xl border-2 border-black bg-amber-400 py-2 text-xs font-black text-slate-950"
+                              className="w-full rounded-xl bg-amber-400 py-2 text-xs font-bold text-slate-950 transition hover:bg-amber-300"
                             >
-                              AÇ ({b.unlockCostGold} 🪙 / {b.unlockTrophies} 🏆)
+                              Aç ({b.unlockCostGold} Altın)
                             </button>
                           )}
                         </div>
@@ -1229,88 +1136,379 @@ export const BrawlLobby: React.FC<BrawlLobbyProps> = ({
                 </div>
               )}
 
-              {/* --- OVERLAY: TROPHY ROAD --- */}
-              {overlay === 'road' && (
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                  {TROPHY_ROAD.map((ms) => {
-                    const reached = save.trophies >= ms.trophies;
-                    const claimed = save.claimedMilestones.includes(ms.trophies);
-                    return (
-                      <div
-                        key={ms.trophies}
-                        className={`flex items-center justify-between rounded-2xl border-4 p-4 shadow-lg ${
-                          claimed
-                            ? 'border-emerald-500/40 bg-[#0b193d]/80 opacity-75'
-                            : reached
-                              ? 'border-amber-300 bg-[#1a3787]'
-                              : 'border-black bg-[#0e1e4b]'
-                        }`}
-                      >
-                        <div>
-                          <div className="flex items-center gap-1.5 font-mono text-xs font-black text-amber-300">
-                            <Trophy className="h-3.5 w-3.5" /> {ms.trophies} KUPA
+              {/* --- MODAL 3: HERO DETAIL & UPGRADE (LEFT PNG + STAT BARS | RIGHT ABILITIES) --- */}
+              {overlay === 'hero_info' && (
+                <div className="grid grid-cols-1 items-start gap-6 md:grid-cols-12">
+                  {/* Left: Large PNG + 4 Clean Stat Bars */}
+                  <div className="flex flex-col items-center rounded-2xl border border-white/10 bg-[#0F172A]/85 p-5 md:col-span-5">
+                    <span
+                      className="rounded-full px-3 py-0.5 text-[11px] font-bold uppercase tracking-wider"
+                      style={{ backgroundColor: detailRarity.bg, color: detailRarity.color }}
+                    >
+                      {detailRarity.name} • {detailSpec.role}
+                    </span>
+
+                    <div className="my-2">
+                      <BrawlerCanvasPortrait brawlerId={detailSpec.id} size={220} />
+                    </div>
+
+                    <div className="font-display text-2xl font-black tracking-wider text-white">
+                      {detailSpec.name}
+                    </div>
+                    <div className="text-xs text-slate-400">
+                      Güç Sv. {detailLevel}/11 • 🏆 {detailTrophies} Kupa
+                    </div>
+
+                    {/* 4 Stat Progress Bars */}
+                    <div className="mt-4 w-full space-y-2.5">
+                      {[
+                        {
+                          label: 'Can',
+                          val: scaleStatByLevel(detailSpec.baseHp, detailLevel),
+                          pct: Math.min(100, (detailSpec.baseHp / 6500) * 100),
+                          col: '#4ade80',
+                        },
+                        {
+                          label: 'Hasar',
+                          val: scaleStatByLevel(detailSpec.baseDamage, detailLevel),
+                          pct: Math.min(100, (detailSpec.baseDamage / 1800) * 100),
+                          col: '#fbbf24',
+                        },
+                        {
+                          label: 'Menzil',
+                          val: detailSpec.range,
+                          pct: Math.min(100, (detailSpec.range / 520) * 100),
+                          col: '#38bdf8',
+                        },
+                        {
+                          label: 'Hız',
+                          val: detailSpec.speed,
+                          pct: Math.min(100, (detailSpec.speed / 290) * 100),
+                          col: '#c084fc',
+                        },
+                      ].map((s) => (
+                        <div key={s.label}>
+                          <div className="flex justify-between text-xs">
+                            <span className="font-semibold text-slate-300">{s.label}</span>
+                            <span className="font-mono-num font-bold text-white">{s.val}</span>
                           </div>
-                          <div className="mt-1 text-sm font-black text-white">{ms.label}</div>
+                          <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                            <div
+                              className="h-full rounded-full"
+                              style={{ width: `${s.pct}%`, backgroundColor: s.col }}
+                            />
+                          </div>
                         </div>
-                        {claimed ? (
-                          <span className="rounded-lg bg-emerald-500/20 px-3 py-1.5 text-xs font-black text-emerald-300">
-                            ALINDI ✓
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Right: Abilities + Upgrade CTA */}
+                  <div className="space-y-3 md:col-span-7">
+                    <div className="rounded-2xl border border-amber-400/25 bg-[#101a38] p-3.5">
+                      <div className="flex items-center gap-2 text-xs font-bold text-amber-300">
+                        <Flame className="h-4 w-4" /> SÜPER [Sağ Tık / E] — {detailSpec.superName}
+                      </div>
+                      <p className="mt-1 text-xs leading-relaxed text-slate-300">
+                        {detailSpec.superDesc}
+                      </p>
+                    </div>
+
+                    <div className="rounded-2xl border border-emerald-400/25 bg-[#101a38] p-3.5">
+                      <div className="flex items-center gap-2 text-xs font-bold text-emerald-300">
+                        <Zap className="h-4 w-4" /> AKSESUAR [Q / F] — {detailSpec.gadgetName}
+                      </div>
+                      <p className="mt-1 text-xs leading-relaxed text-slate-300">
+                        {detailSpec.gadgetDesc}
+                      </p>
+                    </div>
+
+                    <div className="rounded-2xl border border-amber-300/30 bg-[#101a38] p-3.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-xs font-bold text-yellow-300">
+                          <Star className="h-4 w-4" /> YILDIZ GÜCÜ — {detailSpec.starPowerName}
+                        </div>
+                        {detailHasStarPower ? (
+                          <span className="rounded-full bg-emerald-500/20 px-2.5 py-0.5 text-[10px] font-bold text-emerald-300">
+                            Aktif ✓
                           </span>
-                        ) : reached ? (
+                        ) : detailUnlocked ? (
                           <button
                             type="button"
-                            onClick={() => claimMilestone(ms.trophies)}
-                            className="rounded-xl border-2 border-black bg-amber-400 px-3.5 py-2 text-xs font-black text-slate-950 hover:brightness-110"
+                            onClick={() => {
+                              const res = unlockStarPower(save, detailSpec.id);
+                              onUpdateSave(res.save);
+                              showToast(res.msg);
+                            }}
+                            className="rounded-lg bg-amber-400 px-3 py-1 text-[11px] font-bold text-slate-950 hover:bg-amber-300"
                           >
-                            AL!
+                            {detailLevel >= STAR_POWER_FREE_LEVEL
+                              ? 'Ücretsiz Aç'
+                              : `Aç (${STAR_POWER_COST_GOLD} Altın)`}
                           </button>
                         ) : (
-                          <Lock className="h-4 w-4 text-slate-500" />
+                          <span className="text-[10px] text-slate-400">Önce Savaşçıyı Aç</span>
                         )}
                       </div>
-                    );
-                  })}
+                      <p className="mt-1 text-xs leading-relaxed text-slate-300">
+                        {detailSpec.starPowerDesc}
+                      </p>
+                    </div>
+
+                    <div className="rounded-2xl border border-fuchsia-400/30 bg-gradient-to-r from-[#231445] to-[#111b3b] p-3.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-xs font-bold text-fuchsia-300">
+                          <Sparkles className="h-4 w-4" /> HİPERŞARJ [C / Shift] —{' '}
+                          {detailSpec.hyperName}
+                        </div>
+                        <span className="rounded-full bg-fuchsia-500/20 px-2.5 py-0.5 text-[10px] font-bold text-fuchsia-200">
+                          Hazır
+                        </span>
+                      </div>
+                      <p className="mt-1 text-xs leading-relaxed text-fuchsia-100/85">
+                        {detailSpec.hyperDesc} (+%22 Hız, +%20 Hasar, +%18 Kalkan)
+                      </p>
+                    </div>
+
+                    <div className="rounded-xl border border-white/8 bg-[#0B1228]/80 px-3.5 py-2.5 text-[11px] text-slate-300">
+                      <strong className="text-sky-300">Kontroller:</strong> WASD Hareket • Kısa Sol
+                      Tık = Oto-Nişan • Basılı Tut = Manuel Nişan • Sağ Tık / E = Süper • Q =
+                      Aksesuar • C = Hiperşarj • 1-4 = Rozetler
+                    </div>
+
+                    <div className="flex flex-wrap gap-2.5 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setOverlay('brawlers')}
+                        className="flex-1 rounded-xl border border-white/12 bg-white/8 py-2.5 text-xs font-bold text-white transition hover:bg-white/14"
+                      >
+                        Tüm Savaşçılar
+                      </button>
+                      {detailUnlocked ? (
+                        detailLevel < 11 ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const res = upgradeBrawlerLevel(save, detailSpec.id);
+                              onUpdateSave(res.save);
+                              showToast(res.msg);
+                            }}
+                            className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-400 py-2.5 text-xs font-extrabold text-slate-950 transition hover:bg-emerald-300"
+                          >
+                            <ArrowUpCircle className="h-4 w-4" />
+                            Seviye {detailLevel + 1} ({detailUpgradeCost} Altın)
+                          </button>
+                        ) : (
+                          <div className="flex flex-1 items-center justify-center rounded-xl border border-amber-400/40 bg-amber-400/15 py-2.5 text-xs font-bold text-amber-300">
+                            Maksimum Seviye (Sv. 11) ★
+                          </div>
+                        )
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const res = unlockBrawlerWithGold(save, detailSpec.id);
+                            onUpdateSave(res.save);
+                            showToast(res.msg);
+                          }}
+                          className="flex-1 rounded-xl bg-amber-400 py-2.5 text-xs font-extrabold text-slate-950 hover:bg-amber-300"
+                        >
+                          Savaşçıyı Aç ({detailSpec.unlockCostGold} Altın)
+                        </button>
+                      )}
+                    </div>
+                  </div>
                 </div>
               )}
 
-              {/* --- OVERLAY: QUESTS & SUN PASS --- */}
+              {/* --- MODAL 4: TROPHY ROAD (HORIZONTAL SCROLLABLE MILESTONE TRACK) --- */}
+              {overlay === 'road' && (
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between rounded-2xl border border-white/10 bg-[#0F172A]/85 px-4 py-3">
+                    <div className="flex items-center gap-2.5">
+                      <Trophy className="h-5 w-5 text-amber-400" />
+                      <span className="font-mono-num text-sm font-bold text-white">
+                        {save.trophies.toLocaleString('tr-TR')} Toplam Kupa
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          roadScrollRef.current?.scrollBy({ left: -320, behavior: 'smooth' })
+                        }
+                        aria-label="Sola Kaydır"
+                        className="rounded-lg border border-white/10 bg-white/5 p-1.5 text-slate-300 hover:bg-white/12 hover:text-white"
+                      >
+                        <ChevronLeft className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          roadScrollRef.current?.scrollBy({ left: 320, behavior: 'smooth' })
+                        }
+                        aria-label="Sağa Kaydır"
+                        className="rounded-lg border border-white/10 bg-white/5 p-1.5 text-slate-300 hover:bg-white/12 hover:text-white"
+                      >
+                        <ChevronRight className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div
+                    ref={roadScrollRef}
+                    className="flex gap-3.5 overflow-x-auto pb-3 pt-1"
+                  >
+                    {TROPHY_ROAD.map((ms) => {
+                      const reached = save.trophies >= ms.trophies;
+                      const claimed = save.claimedMilestones.includes(ms.trophies);
+                      return (
+                        <div
+                          key={ms.trophies}
+                          className={`flex w-52 shrink-0 flex-col justify-between rounded-2xl border p-4 transition ${
+                            claimed
+                              ? 'border-emerald-500/30 bg-[#0d1730]/80 opacity-75'
+                              : reached
+                                ? 'border-amber-400/80 bg-[#1a2b59] shadow-[0_0_24px_rgba(250,204,21,0.16)]'
+                                : 'border-white/10 bg-[#101a38]'
+                          }`}
+                        >
+                          <div>
+                            <div className="flex items-center justify-between">
+                              <span className="flex items-center gap-1 rounded-full bg-black/35 px-2.5 py-0.5 font-mono-num text-xs font-bold text-amber-300">
+                                <Trophy className="h-3 w-3" /> {ms.trophies}
+                              </span>
+                              {claimed ? (
+                                <Check className="h-4 w-4 text-emerald-400" />
+                              ) : !reached ? (
+                                <Lock className="h-3.5 w-3.5 text-slate-500" />
+                              ) : null}
+                            </div>
+
+                            <div className="my-4 flex h-24 items-center justify-center">
+                              {ms.rewardType === 'brawler' && ms.brawlerId ? (
+                                <BrawlerCanvasPortrait
+                                  brawlerId={ms.brawlerId}
+                                  size={96}
+                                  animate={reached && !claimed}
+                                  showShadow={false}
+                                />
+                              ) : ms.rewardType === 'starr_drop' ? (
+                                <div className="flex h-16 w-16 items-center justify-center rounded-2xl border border-amber-400/40 bg-amber-400/15 text-amber-300">
+                                  <Star className="h-8 w-8 fill-amber-300" />
+                                </div>
+                              ) : (
+                                <div className="flex h-16 w-16 items-center justify-center rounded-2xl border border-yellow-400/40 bg-yellow-400/15 text-yellow-300">
+                                  <Coins className="h-8 w-8" />
+                                </div>
+                              )}
+                            </div>
+
+                            <div className="text-center text-sm font-bold text-white">
+                              {ms.label}
+                            </div>
+                          </div>
+
+                          <div className="mt-4">
+                            {claimed ? (
+                              <div className="rounded-xl bg-emerald-500/15 py-2 text-center text-xs font-bold text-emerald-300">
+                                Alındı ✓
+                              </div>
+                            ) : reached ? (
+                              <button
+                                type="button"
+                                onClick={() => claimMilestone(ms.trophies)}
+                                className="w-full rounded-xl bg-amber-400 py-2 text-xs font-extrabold text-slate-950 transition hover:bg-amber-300"
+                              >
+                                Topla
+                              </button>
+                            ) : (
+                              <div className="rounded-xl bg-white/5 py-2 text-center font-mono-num text-[11px] font-semibold text-slate-400">
+                                {ms.trophies - save.trophies} Kupa kaldı
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* --- MODAL 5: QUESTS & SUN PASS (CLEAN 2-TAB VIEW) --- */}
               {overlay === 'quests' && (
-                <div className="space-y-6">
-                  {/* Active Quests */}
-                  <div>
-                    <h3 className="mb-3 flex items-center gap-2 text-sm font-black uppercase tracking-wider text-sky-300">
-                      <ClipboardList className="h-4 w-4" /> GÜNLÜK ARENA GÖREVLERİ
-                    </h3>
-                    <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-                      {(save.quests ?? []).map((q) => {
+                <div className="space-y-5">
+                  {/* Tab Switcher */}
+                  <div className="flex items-center gap-2 border-b border-white/10 pb-3">
+                    <button
+                      type="button"
+                      onClick={() => setQuestsTab('quests')}
+                      className={`flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition ${
+                        questsTab === 'quests'
+                          ? 'bg-sky-500 text-slate-950'
+                          : 'bg-white/5 text-slate-300 hover:bg-white/10'
+                      }`}
+                    >
+                      <ClipboardList className="h-4 w-4" />
+                      Günlük Görevler
+                      {readyQuestsCount > 0 && (
+                        <span className="rounded-full bg-slate-950/30 px-1.5 py-0.5 font-mono-num text-[10px]">
+                          {readyQuestsCount}
+                        </span>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setQuestsTab('pass')}
+                      className={`flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition ${
+                        questsTab === 'pass'
+                          ? 'bg-gradient-to-r from-amber-400 to-fuchsia-400 text-slate-950'
+                          : 'bg-white/5 text-slate-300 hover:bg-white/10'
+                      }`}
+                    >
+                      <Ticket className="h-4 w-4" />
+                      Sun Pass (Kademe {save.passTier ?? 1})
+                      {claimablePassTiers.length > 0 && (
+                        <span className="rounded-full bg-slate-950/30 px-1.5 py-0.5 font-mono-num text-[10px]">
+                          {claimablePassTiers.length}
+                        </span>
+                      )}
+                    </button>
+                  </div>
+
+                  {questsTab === 'quests' ? (
+                    <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+                      {questsList.map((q) => {
                         const pct = Math.min(100, Math.round((q.progress / q.target) * 100));
                         const ready = q.progress >= q.target;
                         return (
                           <div
                             key={q.id}
-                            className={`flex flex-col justify-between rounded-2xl border-4 p-4 ${
-                              ready ? 'border-amber-300 bg-[#1c3a8a]' : 'border-black bg-[#0e1d4a]'
+                            className={`flex flex-col justify-between rounded-2xl border p-4 ${
+                              ready
+                                ? 'border-amber-400/75 bg-[#1a2b59]'
+                                : 'border-white/10 bg-[#101a38]'
                             }`}
                           >
                             <div>
-                              <div className="text-sm font-black text-white">{q.title}</div>
-                              <div className="mt-2 h-3 w-full overflow-hidden rounded-full border-2 border-black bg-black/50">
+                              <div className="text-sm font-bold text-white">{q.title}</div>
+                              <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-slate-900">
                                 <div
-                                  className="h-full bg-gradient-to-r from-amber-400 to-emerald-400 transition-all"
+                                  className="h-full rounded-full bg-gradient-to-r from-sky-400 to-emerald-400 transition-all"
                                   style={{ width: `${pct}%` }}
                                 />
                               </div>
-                              <div className="mt-1 flex justify-between font-mono text-[11px] font-bold text-blue-200">
+                              <div className="mt-1.5 flex justify-between font-mono-num text-[11px] text-slate-300">
                                 <span>
                                   {q.progress.toLocaleString('tr-TR')} /{' '}
                                   {q.target.toLocaleString('tr-TR')}
                                 </span>
-                                <span>{pct}%</span>
+                                <span>%{pct}</span>
                               </div>
                             </div>
-                            <div className="mt-3 flex items-center justify-between">
-                              <span className="text-xs font-black text-amber-300">
-                                +{q.rewardGold} 🪙 • +{q.rewardXp} XP
+                            <div className="mt-4 flex items-center justify-between border-t border-white/8 pt-3">
+                              <span className="font-mono-num text-xs font-bold text-amber-300">
+                                +{q.rewardGold} Altın • +{q.rewardXp} XP
                               </span>
                               {ready ? (
                                 <button
@@ -1320,89 +1518,106 @@ export const BrawlLobby: React.FC<BrawlLobbyProps> = ({
                                     onUpdateSave(res.save);
                                     showToast(res.msg);
                                   }}
-                                  className="rounded-xl border-2 border-black bg-amber-400 px-3.5 py-1.5 text-xs font-black text-slate-950"
+                                  className="rounded-xl bg-amber-400 px-3.5 py-1.5 text-xs font-extrabold text-slate-950 hover:bg-amber-300"
                                 >
-                                  ÖDÜLÜ AL!
+                                  Topla
                                 </button>
                               ) : (
-                                <span className="text-[10px] font-bold text-slate-400">
-                                  DEVAM EDİYOR
-                                </span>
+                                <span className="text-[11px] text-slate-400">Devam ediyor</span>
                               )}
                             </div>
                           </div>
                         );
                       })}
                     </div>
-                  </div>
-
-                  {/* Sun Pass Tiers */}
-                  <div>
-                    <h3 className="mb-3 flex items-center gap-2 text-sm font-black uppercase tracking-wider text-amber-300">
-                      <Ticket className="h-4 w-4" /> SUN PASS ÖDÜL YOLU (KADEME {save.passTier ?? 1})
-                    </h3>
-                    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-6">
-                      {Array.from({ length: 12 }, (_, i) => i + 1).map((tier) => {
-                        const rw = getSunPassTierReward(tier);
-                        const unlocked = (save.passTier ?? 1) >= tier;
-                        const claimed = (save.claimedPassTiers ?? []).includes(tier);
-                        return (
-                          <div
-                            key={tier}
-                            className={`flex flex-col items-center justify-between rounded-2xl border-3 p-3 text-center ${
-                              claimed
-                                ? 'border-emerald-500/40 bg-[#0a1636] opacity-70'
-                                : unlocked
-                                  ? 'border-amber-300 bg-[#1e3d94]'
-                                  : 'border-black bg-[#0e1d4a]'
-                            }`}
-                          >
-                            <span className="rounded bg-black/50 px-2 py-0.5 font-mono text-[10px] font-black text-amber-300">
-                              KADEME {tier}
-                            </span>
-                            <div className="my-2 text-2xl">
-                              {rw.type === 'starr_drop' ? '★' : rw.type === 'gems' ? '💎' : '🪙'}
-                            </div>
-                            <div className="text-[11px] font-black text-white">{rw.label}</div>
-                            {claimed ? (
-                              <span className="mt-2 text-[10px] font-black text-emerald-300">
-                                ALINDI ✓
-                              </span>
-                            ) : unlocked ? (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const res = claimSunPassTier(save, tier);
-                                  onUpdateSave(res.save);
-                                  showToast(res.msg);
-                                }}
-                                className="mt-2 w-full rounded-lg border-2 border-black bg-amber-400 py-1 text-[10px] font-black text-slate-950"
-                              >
-                                AL!
-                              </button>
-                            ) : (
-                              <Lock className="mt-2 h-3.5 w-3.5 text-slate-500" />
-                            )}
+                  ) : (
+                    <div className="space-y-4">
+                      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-fuchsia-400/25 bg-[#101a38] p-4">
+                        <div>
+                          <div className="text-sm font-bold text-white">
+                            Sun Pass — Kademe {save.passTier ?? 1}
                           </div>
-                        );
-                      })}
+                          <div className="text-xs text-slate-400">
+                            Sonraki kademe için {SUN_PASS_TIER_XP - (save.passXp ?? 0)} XP kaldı
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-3">
+                          <div className="h-2.5 w-44 overflow-hidden rounded-full bg-slate-900">
+                            <div
+                              className="h-full rounded-full bg-gradient-to-r from-amber-300 via-fuchsia-400 to-sky-400"
+                              style={{ width: `${passPct}%` }}
+                            />
+                          </div>
+                          <span className="font-mono-num text-xs font-bold text-amber-300">
+                            {save.passXp ?? 0}/{SUN_PASS_TIER_XP} XP
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-6">
+                        {Array.from({ length: 12 }, (_, i) => i + 1).map((tier) => {
+                          const rw = getSunPassTierReward(tier);
+                          const unlocked = (save.passTier ?? 1) >= tier;
+                          const claimed = (save.claimedPassTiers ?? []).includes(tier);
+                          return (
+                            <div
+                              key={tier}
+                              className={`flex flex-col items-center justify-between rounded-2xl border p-3.5 text-center ${
+                                claimed
+                                  ? 'border-emerald-500/30 bg-[#0d1730]/80 opacity-75'
+                                  : unlocked
+                                    ? 'border-amber-400/80 bg-[#1a2b59]'
+                                    : 'border-white/10 bg-[#101a38]'
+                              }`}
+                            >
+                              <span className="rounded-md bg-white/8 px-2 py-0.5 font-mono-num text-[10px] font-bold text-amber-300">
+                                K.{tier}
+                              </span>
+                              <div className="my-2.5 text-2xl">
+                                {rw.type === 'starr_drop' ? '★' : rw.type === 'gems' ? '💎' : '🪙'}
+                              </div>
+                              <div className="text-xs font-bold text-white">{rw.label}</div>
+                              {claimed ? (
+                                <span className="mt-3 text-[11px] font-bold text-emerald-300">
+                                  Alındı ✓
+                                </span>
+                              ) : unlocked ? (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const res = claimSunPassTier(save, tier);
+                                    onUpdateSave(res.save);
+                                    showToast(res.msg);
+                                  }}
+                                  className="mt-3 w-full rounded-xl bg-amber-400 py-1.5 text-[11px] font-extrabold text-slate-950 hover:bg-amber-300"
+                                >
+                                  Topla
+                                </button>
+                              ) : (
+                                <Lock className="mt-3 h-3.5 w-3.5 text-slate-500" />
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
                     </div>
-                  </div>
+                  )}
                 </div>
               )}
 
-              {/* --- OVERLAY: SHOP & STARR DROPS --- */}
+              {/* --- MODAL 6: SHOP & STARR DROPS --- */}
               {overlay === 'shop' && (
                 <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                  {/* Pending Starr Drops Box */}
-                  <div className="flex flex-col items-center justify-between rounded-3xl border-4 border-amber-300 bg-gradient-to-b from-[#2e1659] to-[#131d47] p-6 text-center shadow-xl">
-                    <Gift className="h-14 w-14 text-amber-300" />
-                    <div className="mt-2 text-2xl font-black text-amber-300">
-                      BEKLEYEN YILDIZ HEDİYESİ ({save.pendingStarrDrops})
+                  <div className="flex flex-col items-center justify-between rounded-2xl border border-amber-400/40 bg-gradient-to-b from-[#231947] to-[#101a38] p-6 text-center">
+                    <div className="flex h-16 w-16 items-center justify-center rounded-2xl border border-amber-300/40 bg-amber-400/15 text-amber-300">
+                      <Gift className="h-9 w-9" />
                     </div>
-                    <p className="mt-1 text-xs text-blue-200">
-                      4 dokunuşta Ender'den Efsanevi'ye yükselt: Altın, Elmas, Ücretsiz Seviye Atla
-                      veya Yeni Savaşçı kazan!
+                    <div className="mt-3 font-display text-xl font-extrabold text-amber-300">
+                      Bekleyen Yıldız Hediyesi ({save.pendingStarrDrops})
+                    </div>
+                    <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
+                      4 dokunuşta Ender'den Efsanevi'ye yükselt: Altın, Elmas, ücretsiz Güç
+                      Seviyesi veya yeni bir Savaşçı kazan!
                     </p>
                     <button
                       type="button"
@@ -1411,21 +1626,25 @@ export const BrawlLobby: React.FC<BrawlLobbyProps> = ({
                         setOverlay(null);
                         setStarrOpen(true);
                       }}
-                      className="mt-5 w-full rounded-2xl border-3 border-black bg-gradient-to-r from-fuchsia-400 via-amber-400 to-yellow-300 py-3.5 text-sm font-black uppercase text-slate-950 shadow-[0_5px_0_#000] disabled:opacity-40"
+                      className="mt-5 w-full rounded-xl bg-gradient-to-r from-amber-300 via-yellow-400 to-amber-500 py-3 text-xs font-extrabold uppercase tracking-wider text-slate-950 shadow-lg transition hover:brightness-110 disabled:opacity-40"
                     >
-                      {save.pendingStarrDrops > 0 ? 'HEMEN AÇ!' : 'BEKLEYEN HEDİYE YOK'}
+                      {save.pendingStarrDrops > 0 ? 'Hemen Aç!' : 'Bekleyen Hediye Yok'}
                     </button>
                   </div>
 
-                  {/* Buy Extra Starr Drop with Gems */}
-                  <div className="flex flex-col items-center justify-between rounded-3xl border-4 border-emerald-400 bg-gradient-to-b from-[#0f3847] to-[#111e47] p-6 text-center shadow-xl">
-                    <Gem className="h-14 w-14 text-emerald-300" />
-                    <div className="mt-2 text-2xl font-black text-emerald-300">
-                      EKSTRA YILDIZ HEDİYESİ
+                  <div className="flex flex-col items-center justify-between rounded-2xl border border-emerald-400/35 bg-gradient-to-b from-[#112f42] to-[#101a38] p-6 text-center">
+                    <div className="flex h-16 w-16 items-center justify-center rounded-2xl border border-emerald-300/40 bg-emerald-400/15 text-emerald-300">
+                      <Gem className="h-9 w-9" />
                     </div>
-                    <p className="mt-1 text-xs text-blue-200">
-                      Biriktirdiğin Elmaslarla (Mevcut: {save.gems ?? 0} 💎) anında yeni bir Yıldız
-                      Hediyesi al ve aç!
+                    <div className="mt-3 font-display text-xl font-extrabold text-emerald-300">
+                      Ekstra Yıldız Hediyesi
+                    </div>
+                    <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
+                      Mevcut bakiyen:{' '}
+                      <strong className="font-mono-num text-emerald-200">
+                        {(save.gems ?? 0).toLocaleString('tr-TR')} Elmas
+                      </strong>
+                      . 25 Elmas karşılığında anında yeni bir Yıldız Hediyesi aç!
                     </p>
                     <button
                       type="button"
@@ -1438,84 +1657,84 @@ export const BrawlLobby: React.FC<BrawlLobbyProps> = ({
                           setStarrOpen(true);
                         }
                       }}
-                      className="mt-5 w-full rounded-2xl border-3 border-black bg-emerald-400 py-3.5 text-sm font-black uppercase text-slate-950 shadow-[0_5px_0_#000]"
+                      className="mt-5 w-full rounded-xl bg-emerald-400 py-3 text-xs font-extrabold uppercase tracking-wider text-slate-950 shadow-lg transition hover:bg-emerald-300"
                     >
-                      SATIN AL &amp; AÇ (25 💎)
+                      Satın Al &amp; Aç (25 Elmas)
                     </button>
                   </div>
                 </div>
               )}
 
-              {/* --- OVERLAY: LAN MULTIPLAYER --- */}
+              {/* --- MODAL 7: MULTIPLAYER ROOM (COBALT-SLATE UNIFIED, 100% FEATURES PRESERVED) --- */}
               {overlay === 'mp' && (
                 <div className="space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border-3 border-black bg-[#0d1c47] px-4 py-3">
-                    <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/10 bg-[#0F172A]/85 px-4 py-3">
+                    <div className="flex flex-wrap items-center gap-2.5">
                       <MpPingBadge pingMs={mpPingMs} connected={mpConnected} />
-                      <span className="text-xs font-black">
+                      <span className="text-xs font-semibold text-slate-200">
                         {mpConnected
-                          ? 'SUN BRAWL v5.0 MP Hazır • Eşit Sv.11 + Yıldız Gücü + Hiperşarj'
+                          ? 'Çok Oyunculu Hazır • Eşit Sv.11 + Yıldız Gücü + Hiperşarj'
                           : 'Sunucuya bağlanılıyor...'}
                       </span>
                     </div>
                     {mpLocalHost && (
-                      <span className="rounded-lg bg-black/45 px-2.5 py-1 font-mono text-[11px] text-amber-200">
+                      <span className="rounded-lg border border-white/10 bg-black/30 px-2.5 py-1 font-mono-num text-[11px] text-amber-200">
                         Bu PC: {mpLocalHost}
                       </span>
                     )}
                   </div>
 
                   {mpError && (
-                    <div className="rounded-xl border-2 border-rose-500 bg-rose-500/25 px-4 py-2 text-xs font-black text-rose-100">
+                    <div className="rounded-xl border border-rose-500/45 bg-rose-500/15 px-4 py-2.5 text-xs font-semibold text-rose-200">
                       {mpError}
                     </div>
                   )}
 
                   {!mpRoom ? (
                     <div className="space-y-4">
-                      <div className="rounded-2xl border-4 border-emerald-400 bg-[#0d1c47] p-4">
+                      <div className="rounded-2xl border border-emerald-400/30 bg-[#101a38] p-4">
                         <div className="flex items-center justify-between">
                           <div className="flex items-center gap-2">
                             <Globe className="h-4 w-4 text-emerald-400" />
-                            <span className="text-sm font-black text-emerald-300">
-                              Açık Odalar (Yerel &amp; Aynı Ağ) ({mpPublicRooms.length})
+                            <span className="text-sm font-bold text-emerald-300">
+                              Açık Odalar ({mpPublicRooms.length})
                             </span>
                           </div>
                           <button
                             type="button"
                             disabled={!mpConnected}
                             onClick={() => mpClient.requestRoomsList()}
-                            className="flex items-center gap-1 rounded-lg bg-white/10 px-2.5 py-1 text-xs font-bold hover:bg-white/20"
+                            className="flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-xs font-semibold text-slate-200 hover:bg-white/12"
                           >
                             <RefreshCw className="h-3 w-3" /> Yenile
                           </button>
                         </div>
+
                         {mpPublicRooms.length === 0 ? (
-                          <div className="mt-3 rounded-xl bg-black/30 p-3 text-center text-xs text-blue-200/80">
-                            Aynı ağda açık SUN BRAWL odası yok — aşağıdan oda kur veya kod/IP ile
-                            katıl!
+                          <div className="mt-3 rounded-xl bg-black/25 p-3.5 text-center text-xs text-slate-400">
+                            Şu an açık SUN BRAWL odası yok — aşağıdan yeni oda kur veya kodla katıl.
                           </div>
                         ) : (
-                          <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                          <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                             {mpPublicRooms.map((r) => (
                               <div
                                 key={`${r.hostIp}:${r.port}:${r.code}`}
-                                className="flex items-center justify-between rounded-xl border-2 border-black bg-[#152861] px-3.5 py-2.5"
+                                className="flex items-center justify-between rounded-xl border border-white/10 bg-[#0F172A]/85 px-3.5 py-2.5"
                               >
                                 <div>
                                   <div className="flex items-center gap-1.5">
-                                    <span className="font-mono text-sm font-black text-amber-300">
+                                    <span className="font-mono-num text-sm font-bold text-amber-300">
                                       {r.code}
                                     </span>
                                     {r.hasPassword && <Lock className="h-3 w-3 text-amber-400" />}
-                                    <span className="rounded bg-emerald-400/20 px-1.5 py-0.5 text-[9px] font-black text-emerald-300">
-                                      {r.isLocal ? 'Bu PC' : 'LAN'}
+                                    <span className="rounded bg-emerald-400/15 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">
+                                      {r.isLocal ? 'Bu PC' : 'Ağ'}
                                     </span>
                                   </div>
-                                  <div className="text-xs font-bold">
-                                    {r.hostName} • <span className="text-blue-200">{r.label}</span>
+                                  <div className="text-xs font-semibold text-white">
+                                    {r.hostName} • <span className="text-slate-300">{r.label}</span>
                                   </div>
-                                  <div className="text-[10px] text-blue-300">
+                                  <div className="text-[11px] text-slate-400">
                                     {r.playerCount}/{r.maxPlayers} Oyuncu{' '}
                                     {!r.isLocal && `• ${r.hostIp}`}
                                   </div>
@@ -1534,8 +1753,8 @@ export const BrawlLobby: React.FC<BrawlLobbyProps> = ({
                                         true,
                                       )
                                     }
-                                    title="Canlı Seyirci Olarak İzle"
-                                    className="rounded-xl border-2 border-black bg-sky-400 px-2.5 py-1.5 text-xs font-black text-slate-950"
+                                    title="Seyirci Olarak İzle"
+                                    className="rounded-xl border border-white/12 bg-sky-500/20 p-2 text-sky-300 hover:bg-sky-500/30"
                                   >
                                     <Eye className="h-3.5 w-3.5" />
                                   </button>
@@ -1552,7 +1771,7 @@ export const BrawlLobby: React.FC<BrawlLobbyProps> = ({
                                         false,
                                       )
                                     }
-                                    className="rounded-xl border-2 border-black bg-emerald-400 px-3.5 py-1.5 text-xs font-black text-slate-950"
+                                    className="rounded-xl bg-emerald-400 px-3.5 py-1.5 text-xs font-bold text-slate-950 hover:bg-emerald-300"
                                   >
                                     {r.inGame ? 'Geri Dön' : 'Katıl'}
                                   </button>
@@ -1564,16 +1783,17 @@ export const BrawlLobby: React.FC<BrawlLobbyProps> = ({
                       </div>
 
                       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                        <div className="flex flex-col justify-between rounded-2xl border-4 border-amber-400 bg-[#0d1c47] p-5">
+                        <div className="flex flex-col justify-between rounded-2xl border border-amber-400/30 bg-[#101a38] p-5">
                           <div>
-                            <h3 className="flex items-center gap-2 text-lg font-black text-amber-300">
-                              <Crown className="h-5 w-5" /> Yeni Oda Kur
+                            <h3 className="flex items-center gap-2 text-base font-bold text-amber-300">
+                              <Crown className="h-4 w-4" /> Yeni Oda Kur
                             </h3>
-                            <p className="mt-1 text-xs text-blue-200">
-                              Arkadaşlarınla 2–10 kişilik Hesaplaşma, Elmas Kapmaca, Savaş Topu, Nakavt veya Soygun oyna!
+                            <p className="mt-1 text-xs text-slate-300">
+                              2–10 kişilik Hesaplaşma, Elmas Kapmaca, Savaş Topu, Nakavt veya Soygun
+                              odası oluştur.
                             </p>
                             <div className="mt-3">
-                              <label className="block text-[10px] font-bold uppercase text-amber-200">
+                              <label className="block text-[11px] font-semibold text-slate-300">
                                 Oda Şifresi (Opsiyonel)
                               </label>
                               <input
@@ -1582,7 +1802,7 @@ export const BrawlLobby: React.FC<BrawlLobbyProps> = ({
                                 value={createPassword}
                                 onChange={(e) => setCreatePassword(e.target.value)}
                                 placeholder="Herkese açık için boş bırak"
-                                className="mt-1 w-full rounded-lg border-2 border-black bg-[#081230] px-2.5 py-1.5 text-xs text-white"
+                                className="mt-1 w-full rounded-xl border border-white/12 bg-[#0B1228] px-3 py-2 text-xs text-white focus:border-amber-400 focus:outline-none"
                               />
                             </div>
                           </div>
@@ -1600,15 +1820,15 @@ export const BrawlLobby: React.FC<BrawlLobbyProps> = ({
                                 },
                               )
                             }
-                            className="mt-4 w-full rounded-2xl border-2 border-black border-b-4 bg-amber-400 py-3 text-sm font-black uppercase text-slate-950 disabled:opacity-40"
+                            className="mt-4 w-full rounded-xl bg-amber-400 py-2.5 text-xs font-extrabold uppercase tracking-wider text-slate-950 hover:bg-amber-300 disabled:opacity-40"
                           >
-                            ODA KUR
+                            Oda Kur
                           </button>
                         </div>
 
-                        <div className="space-y-3 rounded-2xl border-4 border-sky-400 bg-[#0d1c47] p-5">
-                          <h3 className="flex items-center gap-2 text-lg font-black text-sky-300">
-                            <Users className="h-5 w-5" /> Oda Koduyla Katıl
+                        <div className="space-y-3 rounded-2xl border border-sky-400/30 bg-[#101a38] p-5">
+                          <h3 className="flex items-center gap-2 text-base font-bold text-sky-300">
+                            <Users className="h-4 w-4" /> Oda Koduyla Katıl
                           </h3>
                           <div className="flex gap-2">
                             <input
@@ -1617,7 +1837,7 @@ export const BrawlLobby: React.FC<BrawlLobbyProps> = ({
                               value={joinCode}
                               onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
                               placeholder="A7K2"
-                              className="flex-1 rounded-xl border-2 border-black bg-[#081230] px-3 py-2 text-center font-mono text-xl font-black tracking-[0.3em] text-amber-200 uppercase"
+                              className="flex-1 rounded-xl border border-white/12 bg-[#0B1228] px-3 py-2 text-center font-mono-num text-lg font-bold tracking-[0.25em] text-amber-200 uppercase focus:border-sky-400 focus:outline-none"
                             />
                             <button
                               type="button"
@@ -1632,9 +1852,9 @@ export const BrawlLobby: React.FC<BrawlLobbyProps> = ({
                                   false,
                                 )
                               }
-                              className="rounded-xl border-2 border-black bg-sky-400 px-4 py-2 text-xs font-black text-slate-950 disabled:opacity-40"
+                              className="rounded-xl bg-sky-400 px-4 py-2 text-xs font-extrabold text-slate-950 hover:bg-sky-300 disabled:opacity-40"
                             >
-                              KATIL
+                              Katıl
                             </button>
                             <button
                               type="button"
@@ -1650,7 +1870,7 @@ export const BrawlLobby: React.FC<BrawlLobbyProps> = ({
                                 )
                               }
                               title="Seyirci Olarak İzle"
-                              className="rounded-xl border-2 border-black bg-indigo-400 px-3 py-2 text-xs font-black text-slate-950 disabled:opacity-40"
+                              className="rounded-xl border border-white/12 bg-white/8 px-3 py-2 text-sky-300 hover:bg-white/15 disabled:opacity-40"
                             >
                               <Eye className="h-4 w-4" />
                             </button>
@@ -1661,11 +1881,11 @@ export const BrawlLobby: React.FC<BrawlLobbyProps> = ({
                             value={joinPassword}
                             onChange={(e) => setJoinPassword(e.target.value)}
                             placeholder="Oda Şifresi (varsa)"
-                            className="w-full rounded-lg border-2 border-black bg-[#081230] px-2.5 py-1.5 text-xs text-white"
+                            className="w-full rounded-xl border border-white/12 bg-[#0B1228] px-3 py-2 text-xs text-white focus:border-sky-400 focus:outline-none"
                           />
                           <div>
-                            <label className="block text-[10px] font-bold uppercase text-blue-200">
-                              Host IP veya Uzak Tünel URL (Opsiyonel)
+                            <label className="block text-[11px] font-semibold text-slate-400">
+                              Sunucu IP / Adres (Opsiyonel)
                             </label>
                             <div className="mt-1 flex gap-1.5">
                               <input
@@ -1673,12 +1893,12 @@ export const BrawlLobby: React.FC<BrawlLobbyProps> = ({
                                 value={serverHostInput}
                                 onChange={(e) => setServerHostInput(e.target.value)}
                                 placeholder="192.168.1.42:5173 veya https://..."
-                                className="min-w-0 flex-1 rounded-lg border-2 border-black bg-[#081230] px-2.5 py-1.5 font-mono text-xs text-white"
+                                className="min-w-0 flex-1 rounded-xl border border-white/12 bg-[#0B1228] px-3 py-1.5 font-mono-num text-xs text-white"
                               />
                               <button
                                 type="button"
                                 onClick={() => mpClient.setServerHost(serverHostInput)}
-                                className="rounded-lg bg-sky-500/25 px-3 py-1.5 text-xs font-black text-sky-200"
+                                className="rounded-xl border border-sky-400/30 bg-sky-500/20 px-3 py-1.5 text-xs font-bold text-sky-200 hover:bg-sky-500/30"
                               >
                                 {serverHostInput.trim() ? 'Bağlan' : 'Yerel'}
                               </button>
@@ -1688,14 +1908,14 @@ export const BrawlLobby: React.FC<BrawlLobbyProps> = ({
                       </div>
                     </div>
                   ) : (
-                    <div className="space-y-4 rounded-2xl border-4 border-amber-400 bg-[#0d1c47] p-5">
+                    <div className="space-y-4 rounded-2xl border border-amber-400/35 bg-[#101a38] p-5">
                       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
                         <div>
-                          <div className="text-[10px] font-black uppercase text-amber-300">
-                            ODA KODU
+                          <div className="text-[10px] font-bold uppercase tracking-wider text-amber-300">
+                            Oda Kodu
                           </div>
                           <div className="flex items-center gap-2">
-                            <span className="font-mono text-3xl font-black tracking-[0.25em] text-amber-200">
+                            <span className="font-mono-num text-3xl font-black tracking-[0.22em] text-amber-200">
                               {mpRoom.code}
                             </span>
                             <button
@@ -1705,7 +1925,7 @@ export const BrawlLobby: React.FC<BrawlLobbyProps> = ({
                                 setCopiedCode(true);
                                 setTimeout(() => setCopiedCode(false), 1500);
                               }}
-                              className="flex items-center gap-1 rounded-lg bg-white/10 px-2.5 py-1 text-xs font-bold"
+                              className="flex items-center gap-1 rounded-lg border border-white/10 bg-white/8 px-2.5 py-1 text-xs font-semibold hover:bg-white/15"
                             >
                               {copiedCode ? (
                                 <Check className="h-3.5 w-3.5 text-emerald-400" />
@@ -1716,8 +1936,9 @@ export const BrawlLobby: React.FC<BrawlLobbyProps> = ({
                             </button>
                           </div>
                           {mpLocalHost && (
-                            <div className="mt-1 flex items-center gap-2 font-mono text-[11px] text-blue-200">
-                              Ağ IP: <strong className="text-emerald-300">{mpLocalHost}</strong>
+                            <div className="mt-1 flex items-center gap-2 font-mono-num text-[11px] text-slate-300">
+                              Ağ Adresi:{' '}
+                              <strong className="text-emerald-300">{mpLocalHost}</strong>
                               <button
                                 type="button"
                                 onClick={() => {
@@ -1725,9 +1946,9 @@ export const BrawlLobby: React.FC<BrawlLobbyProps> = ({
                                   setCopiedIp(true);
                                   setTimeout(() => setCopiedIp(false), 1500);
                                 }}
-                                className="rounded bg-white/10 px-2 py-0.5 text-[10px]"
+                                className="rounded bg-white/10 px-2 py-0.5 text-[10px] hover:bg-white/15"
                               >
-                                {copiedIp ? 'Kopyalandı' : 'IP Kopyala'}
+                                {copiedIp ? 'Kopyalandı' : 'Kopyala'}
                               </button>
                             </div>
                           )}
@@ -1735,7 +1956,7 @@ export const BrawlLobby: React.FC<BrawlLobbyProps> = ({
                         <button
                           type="button"
                           onClick={() => mpClient.leaveRoom()}
-                          className="flex items-center gap-1.5 rounded-xl bg-rose-500/20 px-3 py-2 text-xs font-black text-rose-200"
+                          className="flex items-center gap-1.5 rounded-xl border border-rose-500/30 bg-rose-500/15 px-3 py-2 text-xs font-bold text-rose-200 hover:bg-rose-500/25"
                         >
                           <LogOut className="h-4 w-4" /> Odadan Ayrıl
                         </button>
@@ -1750,64 +1971,66 @@ export const BrawlLobby: React.FC<BrawlLobbyProps> = ({
                       />
 
                       {mpIsSpectator && (
-                        <div className="rounded-xl border-2 border-sky-400 bg-sky-500/20 px-3 py-2 text-xs font-black text-sky-200">
-                          👁️ Seyirci modundasın — maç başladığında arenayı canlı izleyebileceksin!
+                        <div className="rounded-xl border border-sky-400/40 bg-sky-500/15 px-3.5 py-2 text-xs font-semibold text-sky-200">
+                          Seyirci modundasın — maç başladığında arenayı canlı izleyebileceksin.
                         </div>
                       )}
 
                       <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-                        <div className="rounded-xl bg-black/25 p-3">
-                          <div className="text-[10px] font-black uppercase text-blue-200">Mod &amp; Botlar</div>
-                          <div className="mt-1.5 grid grid-cols-3 gap-1">
-                            {(['showdown', 'gem_grab', 'brawl_ball', 'knockout', 'heist'] as BrawlMode[]).map((m) => (
-                              <button
-                                key={m}
-                                type="button"
-                                disabled={!isHost}
-                                onClick={() => mpClient.updateSettings({ mode: m })}
-                                className={`rounded-lg py-1.5 text-[10px] font-black ${
-                                  mpRoom.mode === m
-                                    ? 'bg-amber-400 text-slate-950'
-                                    : 'bg-white/10 text-blue-200'
-                                }`}
-                              >
-                                {MODE_META[m].name.slice(0, 8)}
-                              </button>
-                            ))}
+                        <div className="rounded-xl border border-white/8 bg-[#0B1228]/70 p-3">
+                          <div className="text-[11px] font-bold text-slate-300">Mod &amp; Botlar</div>
+                          <div className="mt-2 grid grid-cols-3 gap-1">
+                            {(['showdown', 'gem_grab', 'brawl_ball', 'knockout', 'heist'] as BrawlMode[]).map(
+                              (m) => (
+                                <button
+                                  key={m}
+                                  type="button"
+                                  disabled={!isHost}
+                                  onClick={() => mpClient.updateSettings({ mode: m })}
+                                  className={`rounded-lg py-1.5 text-[10px] font-bold transition ${
+                                    mpRoom.mode === m
+                                      ? 'bg-amber-400 text-slate-950'
+                                      : 'bg-white/8 text-slate-300 hover:bg-white/14'
+                                  }`}
+                                >
+                                  {MODE_META[m].name.slice(0, 8)}
+                                </button>
+                              ),
+                            )}
                           </div>
                           <div className="mt-2 flex items-center gap-1">
-                            {(['easy', 'normal', 'hard'] as BrawlDifficulty[]).map((d) => (
+                            {DIFF_ORDER.map((d) => (
                               <button
                                 key={d}
                                 type="button"
                                 disabled={!isHost}
                                 onClick={() => mpClient.updateSettings({ botDifficulty: d })}
-                                className={`flex-1 rounded py-1 text-[9px] font-black ${
+                                className={`flex-1 rounded-lg py-1 text-[10px] font-bold ${
                                   (mpRoom.botDifficulty ?? 'normal') === d
                                     ? 'bg-emerald-400 text-slate-950'
-                                    : 'bg-white/10 text-blue-200'
+                                    : 'bg-white/8 text-slate-300'
                                 }`}
                               >
-                                Bot: {DIFF_META[d].name}
+                                {DIFF_META[d].name}
                               </button>
                             ))}
                           </div>
                         </div>
 
-                        <div className="rounded-xl bg-black/25 p-3">
-                          <div className="text-[10px] font-black uppercase text-blue-200">
+                        <div className="rounded-xl border border-white/8 bg-[#0B1228]/70 p-3">
+                          <div className="text-[11px] font-bold text-slate-300">
                             Savaşçın (Eşit Sv.11)
                           </div>
-                          <div className="mt-1.5 grid grid-cols-4 gap-1">
+                          <div className="mt-2 grid grid-cols-4 gap-1">
                             {BRAWLER_LIST.map((b) => (
                               <button
                                 key={b.id}
                                 type="button"
                                 onClick={() => mpClient.updateMember({ brawlerId: b.id })}
-                                className={`rounded py-1 text-[10px] font-black ${
+                                className={`rounded-lg py-1 text-[10px] font-bold ${
                                   myMpMember?.brawlerId === b.id
                                     ? 'bg-emerald-400 text-slate-950'
-                                    : 'bg-white/10 text-blue-100'
+                                    : 'bg-white/8 text-slate-200 hover:bg-white/14'
                                 }`}
                               >
                                 {b.name.slice(0, 4)}
@@ -1815,14 +2038,14 @@ export const BrawlLobby: React.FC<BrawlLobbyProps> = ({
                             ))}
                           </div>
                           {mpRoom.mode !== 'showdown' && (
-                            <div className="mt-1.5 flex gap-1">
+                            <div className="mt-2 flex gap-1.5">
                               <button
                                 type="button"
                                 onClick={() => mpClient.updateMember({ team: 'blue' })}
-                                className={`flex-1 rounded py-1 text-[10px] font-black ${
+                                className={`flex-1 rounded-lg py-1 text-[10px] font-bold ${
                                   myMpMember?.team === 'blue'
                                     ? 'bg-sky-400 text-slate-950'
-                                    : 'bg-white/10'
+                                    : 'bg-white/8 text-slate-300'
                                 }`}
                               >
                                 Mavi Takım
@@ -1830,10 +2053,10 @@ export const BrawlLobby: React.FC<BrawlLobbyProps> = ({
                               <button
                                 type="button"
                                 onClick={() => mpClient.updateMember({ team: 'red' })}
-                                className={`flex-1 rounded py-1 text-[10px] font-black ${
+                                className={`flex-1 rounded-lg py-1 text-[10px] font-bold ${
                                   myMpMember?.team === 'red'
                                     ? 'bg-rose-500 text-white'
-                                    : 'bg-white/10'
+                                    : 'bg-white/8 text-slate-300'
                                 }`}
                               >
                                 Kırmızı Takım
@@ -1842,29 +2065,29 @@ export const BrawlLobby: React.FC<BrawlLobbyProps> = ({
                           )}
                         </div>
 
-                        <div className="flex flex-col justify-between rounded-xl bg-black/25 p-3">
-                          <div className="text-[10px] font-black uppercase text-blue-200">
+                        <div className="flex flex-col justify-between rounded-xl border border-white/8 bg-[#0B1228]/70 p-3">
+                          <div className="text-[11px] font-bold text-slate-300">
                             Oyuncular ({mpRoom.players.length})
                           </div>
                           {isHost ? (
                             <button
                               type="button"
                               onClick={() => mpClient.startMatch()}
-                              className="mt-2 w-full rounded-xl border-2 border-black border-b-4 bg-amber-400 py-2.5 text-xs font-black uppercase text-slate-950"
+                              className="mt-2 w-full rounded-xl bg-amber-400 py-2.5 text-xs font-extrabold uppercase tracking-wider text-slate-950 hover:bg-amber-300"
                             >
-                              MAÇI BAŞLAT!
+                              Maçı Başlat
                             </button>
                           ) : (
                             <button
                               type="button"
                               onClick={() => mpClient.updateMember({ ready: !myMpMember?.ready })}
-                              className={`mt-2 w-full rounded-xl py-2.5 text-xs font-black uppercase ${
+                              className={`mt-2 w-full rounded-xl py-2.5 text-xs font-extrabold uppercase ${
                                 myMpMember?.ready
                                   ? 'bg-emerald-400 text-slate-950'
-                                  : 'bg-white/15 text-white'
+                                  : 'bg-white/12 text-white hover:bg-white/18'
                               }`}
                             >
-                              {myMpMember?.ready ? 'HAZIRSIN ✓' : 'HAZIR OL'}
+                              {myMpMember?.ready ? 'Hazırsın ✓' : 'Hazır Ol'}
                             </button>
                           )}
                         </div>
@@ -1874,7 +2097,7 @@ export const BrawlLobby: React.FC<BrawlLobbyProps> = ({
                         {mpRoom.players.map((p) => (
                           <div
                             key={p.id}
-                            className="flex items-center justify-between rounded-xl border-2 border-black bg-[#152861] px-3 py-2 text-xs"
+                            className="flex items-center justify-between rounded-xl border border-white/10 bg-[#0F172A]/85 px-3 py-2 text-xs"
                           >
                             <div className="flex items-center gap-2">
                               {mpRoom.mode !== 'showdown' &&
@@ -1883,17 +2106,18 @@ export const BrawlLobby: React.FC<BrawlLobbyProps> = ({
                                 ) : (
                                   <Swords className="h-4 w-4 text-rose-400" />
                                 ))}
-                              <span className="font-black text-white">
+                              <span className="font-bold text-white">
                                 {p.name} {p.id === mpRoom.hostId && '👑'}
                               </span>
                             </div>
                             <div className="flex items-center gap-2">
-                              <span className="flex items-center gap-1 font-black text-amber-300">
-                                <Zap className="h-3.5 w-3.5" /> {BRAWLERS[p.brawlerId]?.name ?? p.brawlerId}
+                              <span className="flex items-center gap-1 font-semibold text-amber-300">
+                                <Zap className="h-3.5 w-3.5" />{' '}
+                                {BRAWLERS[p.brawlerId]?.name ?? p.brawlerId}
                               </span>
                               {p.ready && (
-                                <span className="rounded bg-emerald-400/20 px-1.5 py-0.5 text-[9px] font-black text-emerald-300">
-                                  HAZIR
+                                <span className="rounded bg-emerald-400/20 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">
+                                  Hazır
                                 </span>
                               )}
                               {isHost && p.id !== mpPlayerId && (
@@ -1901,7 +2125,7 @@ export const BrawlLobby: React.FC<BrawlLobbyProps> = ({
                                   type="button"
                                   onClick={() => mpClient.kickPlayer(p.id)}
                                   title="Oyuncuyu Odadan Çıkar"
-                                  className="rounded bg-rose-500/25 p-1 text-rose-300 hover:bg-rose-500 hover:text-white"
+                                  className="rounded-lg bg-rose-500/20 p-1 text-rose-300 hover:bg-rose-500 hover:text-white"
                                 >
                                   <UserMinus className="h-3.5 w-3.5" />
                                 </button>
@@ -1915,10 +2139,48 @@ export const BrawlLobby: React.FC<BrawlLobbyProps> = ({
                         messages={mpChat}
                         onSend={(text) => mpClient.sendChat(text)}
                         onEmote={(em) => mpClient.sendEmote(em)}
-                        quickEmotes={['Hazırım! 👍', 'Savaş başlasın! 🔥', 'Takım değişelim 🔄', 'GG! ⭐']}
+                        quickEmotes={[
+                          'Hazırım! 👍',
+                          'Savaş başlasın! 🔥',
+                          'Takım değişelim 🔄',
+                          'GG! ⭐',
+                        ]}
                       />
                     </div>
                   )}
+                </div>
+              )}
+
+              {/* --- MODAL 8: ACHIEVEMENTS --- */}
+              {overlay === 'achievements' && (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  {BRAWL_ACHIEVEMENTS.map((ach) => {
+                    const done = save.unlockedAchievements.includes(ach.id);
+                    return (
+                      <div
+                        key={ach.id}
+                        className={`flex items-center gap-3.5 rounded-2xl border p-4 ${
+                          done
+                            ? 'border-amber-400/45 bg-[#1a2952]'
+                            : 'border-white/8 bg-[#101a38]/75 opacity-75'
+                        }`}
+                      >
+                        <div
+                          className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${
+                            done
+                              ? 'bg-amber-400/20 text-amber-300'
+                              : 'bg-white/6 text-slate-500'
+                          }`}
+                        >
+                          {done ? <Award className="h-5 w-5" /> : <Lock className="h-4 w-4" />}
+                        </div>
+                        <div>
+                          <div className="text-sm font-bold text-white">{ach.name}</div>
+                          <div className="text-xs text-slate-400">{ach.desc}</div>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </div>

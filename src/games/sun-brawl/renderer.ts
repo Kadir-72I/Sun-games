@@ -944,19 +944,19 @@ function drawProAimTelegraph(
   const isGadget = aim.kind === 'gadget';
 
   const strokeCol = isCancel
-    ? 'rgba(244, 63, 94, 0.95)'
+    ? 'rgba(244, 63, 94, 0.92)'
     : isSuper
-      ? 'rgba(250, 204, 21, 0.95)'
+      ? 'rgba(250, 204, 21, 0.92)'
       : isGadget
-        ? 'rgba(52, 211, 153, 0.95)'
-        : 'rgba(255, 255, 255, 0.90)';
+        ? 'rgba(52, 211, 153, 0.92)'
+        : 'rgba(125, 211, 252, 0.88)';
   const fillCol = isCancel
-    ? 'rgba(244, 63, 94, 0.28)'
+    ? 'rgba(244, 63, 94, 0.24)'
     : isSuper
-      ? 'rgba(250, 204, 21, 0.26)'
+      ? 'rgba(250, 204, 21, 0.22)'
       : isGadget
-        ? 'rgba(52, 211, 153, 0.25)'
-        : 'rgba(56, 189, 248, 0.22)';
+        ? 'rgba(52, 211, 153, 0.22)'
+        : 'rgba(56, 189, 248, 0.20)';
 
   ctx.save();
 
@@ -1123,33 +1123,46 @@ function drawBrawlMinimap(
   viewH: number,
 ): void {
   const local = sim.getLocalFighter();
-  const mw = 136;
-  const mh = Math.round((sim.worldHeight / sim.worldWidth) * mw);
-  const mx = 14;
-  const my = viewH - mh - 56;
+  const mw = 132;
+  const mh = Math.max(84, Math.min(132, Math.round((sim.worldHeight / sim.worldWidth) * mw)));
+  const mx = 16;
+  const my = viewH - mh - 16;
   const sx = mw / sim.worldWidth;
   const sy = mh / sim.worldHeight;
 
   ctx.save();
-  ctx.fillStyle = 'rgba(10, 20, 56, 0.82)';
-  ctx.strokeStyle = 'rgba(255,255,255,0.35)';
-  ctx.lineWidth = 2;
-  roundRect(ctx, mx - 3, my - 3, mw + 6, mh + 6, 10);
+  // Clean frosted dark cobalt frame (matching reference #2 bottom-left radar)
+  ctx.fillStyle = 'rgba(11, 18, 40, 0.82)';
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.26)';
+  ctx.lineWidth = 1.5;
+  roundRect(ctx, mx - 5, my - 5, mw + 10, mh + 10, 14);
   ctx.fill();
   ctx.stroke();
 
-  // Walls & bushes
+  // Inner clipped map canvas
+  ctx.save();
+  roundRect(ctx, mx, my, mw, mh, 10);
+  ctx.clip();
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.65)';
+  ctx.fillRect(mx, my, mw, mh);
+
+  // Walls, bushes & objectives
   const tw = TILE_SIZE * sx;
   const th = TILE_SIZE * sy;
   for (let r = 0; r < sim.map.rows; r++) {
     for (let c = 0; c < sim.map.cols; c++) {
       const k = sim.getTile(c, r);
       if (k === 'wall' || k === 'steel') {
-        ctx.fillStyle = k === 'steel' ? '#475569' : '#d97706';
-        ctx.fillRect(mx + c * tw, my + r * th, tw + 0.4, th + 0.4);
+        ctx.fillStyle = k === 'steel' ? 'rgba(148, 163, 184, 0.45)' : 'rgba(148, 163, 184, 0.28)';
+        ctx.fillRect(mx + c * tw, my + r * th, tw + 0.5, th + 0.5);
       } else if (k === 'bush') {
-        ctx.fillStyle = 'rgba(34,197,94,0.45)';
-        ctx.fillRect(mx + c * tw, my + r * th, tw + 0.4, th + 0.4);
+        ctx.fillStyle = 'rgba(34, 197, 94, 0.32)';
+        ctx.fillRect(mx + c * tw, my + r * th, tw + 0.5, th + 0.5);
+      } else if (k === 'gem_mine') {
+        ctx.fillStyle = '#c084fc';
+        ctx.beginPath();
+        ctx.arc(mx + (c + 0.5) * tw, my + (r + 0.5) * th, 4.2, 0, Math.PI * 2);
+        ctx.fill();
       }
     }
   }
@@ -1184,8 +1197,10 @@ function drawBrawlMinimap(
     ctx.fill();
   }
   for (const pk of sim.pickups) {
-    ctx.fillStyle = pk.kind === 'gem' ? '#c084fc' : '#4ade80';
-    ctx.fillRect(mx + pk.x * sx - 1.5, my + pk.y * sy - 1.5, 3, 3);
+    ctx.fillStyle = pk.kind === 'gem' ? '#e879f9' : '#4ade80';
+    ctx.beginPath();
+    ctx.arc(mx + pk.x * sx, my + pk.y * sy, pk.kind === 'gem' ? 2.2 : 1.7, 0, Math.PI * 2);
+    ctx.fill();
   }
 
   // Fighters
@@ -1195,12 +1210,23 @@ function drawBrawlMinimap(
     if (!ally && f.inBush && f.revealedTimer <= 0 && local && Math.hypot(f.x - local.x, f.y - local.y) > TILE_SIZE * 3.3) {
       continue;
     }
-    ctx.fillStyle = f.isPlayer ? '#fde047' : ally ? '#38bdf8' : '#fb7185';
-    ctx.beginPath();
-    ctx.arc(mx + f.x * sx, my + f.y * sy, f.isPlayer ? 4 : 3, 0, Math.PI * 2);
-    ctx.fill();
+    if (f.isPlayer) {
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(mx + f.x * sx, my + f.y * sy, 4.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#38bdf8';
+      ctx.beginPath();
+      ctx.arc(mx + f.x * sx, my + f.y * sy, 2.8, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.fillStyle = ally ? '#38bdf8' : '#f43f5e';
+      ctx.beginPath();
+      ctx.arc(mx + f.x * sx, my + f.y * sy, 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
-
+  ctx.restore();
   ctx.restore();
 }
 
@@ -1211,48 +1237,53 @@ function drawFighterOverhead(
   timeSec: number,
 ): void {
   const bx = f.x;
-  const by = f.y - f.jumpZ - 58;
+  const by = f.y - f.jumpZ - 56;
 
-  ctx.font = '900 11px sans-serif';
+  // Clean crisp name label
+  ctx.font = '800 10.5px Inter, system-ui, sans-serif';
   ctx.textAlign = 'center';
-  ctx.lineWidth = 3.5;
-  ctx.strokeStyle = '#0f172a';
-  ctx.strokeText(f.name, bx, by - 12);
-  ctx.fillStyle = f.isPlayer ? '#fde047' : isAlly ? '#7dd3fc' : '#fda4af';
-  ctx.fillText(f.name, bx, by - 12);
+  ctx.lineWidth = 2.6;
+  ctx.strokeStyle = 'rgba(11, 18, 40, 0.88)';
+  ctx.strokeText(f.name, bx, by - 11);
+  ctx.fillStyle = f.isPlayer ? '#e0f2fe' : isAlly ? '#93c5fd' : '#fda4af';
+  ctx.fillText(f.name, bx, by - 11);
 
-  // HP Bar with Classic Brawl Stars White Damage Trail!
-  const bw = 56;
-  ctx.fillStyle = '#0f172a';
-  roundRect(ctx, bx - bw * 0.5 - 2, by - 7, bw + 4, 13, 4);
+  // Clean HP Bar with Smooth White Damage Trail (Green for local/ally, Red for enemy)
+  const bw = f.isPlayer ? 60 : 54;
+  ctx.fillStyle = 'rgba(11, 18, 40, 0.88)';
+  roundRect(ctx, bx - bw * 0.5 - 1.5, by - 6.5, bw + 3, 11.5, 4);
   ctx.fill();
 
   const trailFrac = Math.max(0, Math.min(1, f.displayHp / Math.max(1, f.maxHp)));
   const hpFrac = Math.max(0, Math.min(1, f.hp / Math.max(1, f.maxHp)));
   if (trailFrac > hpFrac) {
     ctx.fillStyle = '#ffffff';
-    roundRect(ctx, bx - bw * 0.5, by - 5, bw * trailFrac, 9, 3);
+    roundRect(ctx, bx - bw * 0.5, by - 5, bw * trailFrac, 8.5, 3);
     ctx.fill();
   }
-  ctx.fillStyle = f.isPlayer ? '#4ade80' : isAlly ? '#38bdf8' : '#f43f5e';
-  roundRect(ctx, bx - bw * 0.5, by - 5, bw * hpFrac, 9, 3);
+  ctx.fillStyle = f.isPlayer ? '#22c55e' : isAlly ? '#38bdf8' : '#ef4444';
+  roundRect(ctx, bx - bw * 0.5, by - 5, bw * hpFrac, 8.5, 3);
   ctx.fill();
 
-  ctx.font = '900 9.5px sans-serif';
+  ctx.font = '800 8.5px "JetBrains Mono", monospace';
   ctx.fillStyle = '#ffffff';
-  ctx.fillText(`${Math.ceil(f.hp)}`, bx, by + 2.5);
+  ctx.fillText(
+    f.isPlayer ? `${Math.ceil(f.hp)}/${Math.ceil(f.maxHp)}` : `${Math.ceil(f.hp)}`,
+    bx,
+    by + 2,
+  );
 
-  // 3-Bar Orange Ammo Gauge
+  // Crisp 3-Bar Orange Ammo Gauge directly beneath local player's HP bar
   if (f.isPlayer) {
-    const segW = 16;
+    const segW = 18;
     for (let i = 0; i < 3; i++) {
-      const sx = bx - 26 + i * 18;
+      const sx = bx - 29 + i * 20;
       const fill = Math.max(0, Math.min(1, f.ammo - i));
-      ctx.fillStyle = '#0f172a';
-      roundRect(ctx, sx, by + 7, segW, 5.5, 2);
+      ctx.fillStyle = 'rgba(11, 18, 40, 0.88)';
+      roundRect(ctx, sx, by + 6.5, segW, 5, 2);
       ctx.fill();
-      ctx.fillStyle = fill >= 1 ? '#f97316' : '#fdba74';
-      roundRect(ctx, sx + 1, by + 8, (segW - 2) * fill, 3.5, 1);
+      ctx.fillStyle = fill >= 1 ? '#f59e0b' : '#fdba74';
+      roundRect(ctx, sx + 1, by + 7.5, (segW - 2) * fill, 3, 1);
       ctx.fill();
     }
   }
@@ -1262,15 +1293,15 @@ function drawFighterOverhead(
     const isGem = f.gems > 0;
     const val = isGem ? f.gems : f.powerCubes;
     ctx.fillStyle = isGem ? '#a855f7' : '#22c55e';
-    ctx.strokeStyle = '#0f172a';
-    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = 'rgba(11, 18, 40, 0.9)';
+    ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.arc(bx + 37, by - 2, 11.5, 0, Math.PI * 2);
+    ctx.arc(bx + bw * 0.5 + 11, by - 1, 10.5, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = '#ffffff';
-    ctx.font = '900 11px sans-serif';
-    ctx.fillText(`${val}`, bx + 37, by + 2);
+    ctx.font = '800 10px "JetBrains Mono", monospace';
+    ctx.fillText(`${val}`, bx + bw * 0.5 + 11, by + 2.5);
   }
 
   // Bouncy Brawl Stars Emote Pin Speech Bubble!

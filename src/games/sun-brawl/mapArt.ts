@@ -292,25 +292,61 @@ export function drawAutoTiledWalls(
 
   const wallPalette = (kind: TileKind) => {
     if (kind === 'steel') {
-      return { topA: '#7c8ea6', topB: '#52637a', front: '#273449', detail: '#cbd5e1', trim: '#94a3b8' };
+      return {
+        topA: '#7d8fa8',
+        topB: '#596b84',
+        front: '#2c394f',
+        detail: '#cbd5e1',
+        edge: '#1e293b',
+      };
     }
     if (map.id === 'crystal_mine') {
-      return { topA: '#9353d3', topB: '#6d28d9', front: '#3b1768', detail: '#d8b4fe', trim: '#a855f7' };
+      return {
+        topA: '#948fb0',
+        topB: '#736d91',
+        front: '#494464',
+        detail: '#d8b4fe',
+        edge: '#2d2942',
+      };
     }
     if (map.id === 'super_stadium') {
-      return { topA: '#f59e0b', topB: '#d97706', front: '#85350c', detail: '#fde68a', trim: '#fbbf24' };
+      return {
+        topA: '#f59e0b',
+        topB: '#d97706',
+        front: '#85350c',
+        detail: '#fde68a',
+        edge: '#451a03',
+      };
     }
     if (map.id === 'heist_vault') {
-      return { topA: '#64748b', topB: '#475569', front: '#1e293b', detail: '#facc15', trim: '#94a3b8' };
+      return {
+        topA: '#64748b',
+        topB: '#475569',
+        front: '#1e293b',
+        detail: '#facc15',
+        edge: '#182030',
+      };
     }
     if (map.id === 'knockout_ruins') {
-      return { topA: '#d99b52', topB: '#b47431', front: '#6c3f17', detail: '#fef08a', trim: '#eab308' };
+      return {
+        topA: '#d99b52',
+        topB: '#b47431',
+        front: '#6c3f17',
+        detail: '#fef08a',
+        edge: '#45230b',
+      };
     }
-    return { topA: '#e08e36', topB: '#b8621c', front: '#743610', detail: '#fde68a', trim: '#f59e0b' };
+    return {
+      topA: '#e08e36',
+      topB: '#b8621c',
+      front: '#743610',
+      detail: '#fde68a',
+      edge: '#451e09',
+    };
   };
 
   // Pass 1: Soft directional ground shadows (bottom-right)
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
+  ctx.fillStyle = 'rgba(12, 18, 34, 0.26)';
   for (let r = minR; r <= maxR; r++) {
     for (let c = minC; c <= maxC; c++) {
       const k = getTile(c, r);
@@ -319,8 +355,8 @@ export function drawAutoTiledWalls(
       const ty = r * TILE_SIZE;
       const hasE = isSameWall(c + 1, r, k);
       const hasS = isSameWall(c, r + 1, k);
-      if (!hasS) ctx.fillRect(tx + 4, ty + TILE_SIZE, TILE_SIZE + (hasE ? 0 : 4), 10);
-      if (!hasE) ctx.fillRect(tx + TILE_SIZE, ty + 4, 8, TILE_SIZE - 4);
+      if (!hasS) ctx.fillRect(tx + 4, ty + TILE_SIZE, TILE_SIZE + (hasE ? 0 : 4), 9);
+      if (!hasE) ctx.fillRect(tx + TILE_SIZE, ty + 4, 7, TILE_SIZE - 4);
     }
   }
 
@@ -347,14 +383,14 @@ export function drawAutoTiledWalls(
         ctx.fillRect(tx + 12, ty + TILE_SIZE - 7, 5, 4);
         ctx.fillRect(tx + TILE_SIZE - 17, ty + TILE_SIZE - 7, 5, 4);
       } else {
-        ctx.fillStyle = 'rgba(0, 0, 0, 0.22)';
-        ctx.fillRect(tx, ty + TILE_SIZE - extrudeH * 0.5, TILE_SIZE, 2);
-        ctx.fillRect(tx + TILE_SIZE * 0.5, ty + TILE_SIZE - extrudeH, 2, extrudeH * 0.5);
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.16)';
+        ctx.fillRect(tx, ty + TILE_SIZE - extrudeH * 0.5, TILE_SIZE, 1.8);
+        ctx.fillRect(tx + TILE_SIZE * 0.5, ty + TILE_SIZE - extrudeH, 1.8, extrudeH * 0.5);
       }
 
-      // Clean outer bottom / side outlines
-      ctx.strokeStyle = '#0f172a';
-      ctx.lineWidth = 3;
+      // Soft shaded outer bottom / side contour (never thick black!)
+      ctx.strokeStyle = pal.edge;
+      ctx.lineWidth = 1.85;
       ctx.beginPath();
       ctx.moveTo(tx, ty + TILE_SIZE);
       ctx.lineTo(tx + TILE_SIZE, ty + TILE_SIZE);
@@ -391,8 +427,8 @@ export function drawAutoTiledWalls(
 
       // Sunlit top bevel highlight on northern exposed edge
       if (!hasN) {
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.28)';
-        ctx.fillRect(tx + (hasW ? 0 : 3), ty + 2, TILE_SIZE - (hasW ? 0 : 3) - (hasE ? 0 : 3), 6);
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.24)';
+        ctx.fillRect(tx + (hasW ? 0 : 2), ty + 2, TILE_SIZE - (hasW ? 0 : 2) - (hasE ? 0 : 2), 5);
       }
 
       // Subtle material texture inside top cap
@@ -409,7 +445,7 @@ export function drawAutoTiledWalls(
           ctx.fill();
         }
       } else if (map.id === 'crystal_mine' && hash2d(c, r) % 4 === 0) {
-        ctx.fillStyle = 'rgba(233, 213, 255, 0.45)';
+        ctx.fillStyle = 'rgba(216, 180, 254, 0.35)';
         ctx.beginPath();
         ctx.moveTo(tx + 24, ty + 14);
         ctx.lineTo(tx + 34, ty + 24);
@@ -422,9 +458,9 @@ export function drawAutoTiledWalls(
         ctx.fillRect(tx + 6, ty + TILE_SIZE - 8, TILE_SIZE - 12, 4);
       }
 
-      // Outer perimeter crisp outline ONLY on exposed edges!
-      ctx.strokeStyle = '#0f172a';
-      ctx.lineWidth = 3;
+      // Soft shaded outer perimeter contour ONLY on exposed edges
+      ctx.strokeStyle = pal.edge;
+      ctx.lineWidth = 1.85;
       ctx.beginPath();
       if (!hasN) {
         ctx.moveTo(tx, ty);
@@ -448,7 +484,8 @@ export function drawAutoTiledWalls(
 }
 
 /**
- * Living Shimmering Water with neighbor-aware coastal foam trim and drifting reflections!
+ * Natural Shoreline Shimmering Water — zero black outlines, warm sandy/rocky edge bank,
+ * smooth depth gradient, and gently drifting white-turquoise caustic surface ripples!
  */
 export function drawAnimatedWater(
   ctx: CanvasRenderingContext2D,
@@ -469,33 +506,68 @@ export function drawAnimatedWater(
       const hasW = getTile(c - 1, r) === 'water';
       const hasE = getTile(c + 1, r) === 'water';
 
-      // Deep ocean-blue base
+      // Soft sandy/rocky shoreline recess bevel (replaces harsh dark edges)
+      const insetN = hasN ? 0 : 4;
+      const insetS = hasS ? 0 : 4;
+      const insetW = hasW ? 0 : 4;
+      const insetE = hasE ? 0 : 4;
+      if (!hasN || !hasS || !hasW || !hasE) {
+        ctx.fillStyle = 'rgba(180, 152, 112, 0.55)';
+        rRect(ctx, tx - 0.5, ty - 0.5, TILE_SIZE + 1, TILE_SIZE + 1, 8);
+        ctx.fill();
+      }
+
+      // Rich turquoise-to-deep-cerulean depth gradient
       const wg = ctx.createLinearGradient(tx, ty, tx, ty + TILE_SIZE);
-      wg.addColorStop(0, '#0284c7');
+      wg.addColorStop(0, '#0ea5e9');
+      wg.addColorStop(0.5, '#0284c7');
       wg.addColorStop(1, '#0369a1');
       ctx.fillStyle = wg;
-      ctx.fillRect(tx - 0.5, ty - 0.5, TILE_SIZE + 1, TILE_SIZE + 1);
-
-      // Bright coastal shoreline foam along land borders
-      ctx.fillStyle = 'rgba(186, 230, 253, 0.55)';
-      if (!hasN) ctx.fillRect(tx, ty, TILE_SIZE, 5);
-      if (!hasS) ctx.fillRect(tx, ty + TILE_SIZE - 4, TILE_SIZE, 4);
-      if (!hasW) ctx.fillRect(tx, ty, 5, TILE_SIZE);
-      if (!hasE) ctx.fillRect(tx + TILE_SIZE - 5, ty, 5, TILE_SIZE);
-
-      // Drifting surface water shimmer
-      const drift = Math.sin(timeSec * 2.8 + c * 1.1 + r * 0.7) * 6;
-      ctx.fillStyle = 'rgba(224, 242, 254, 0.45)';
-      rRect(ctx, tx + 10 + drift, ty + 16, 22, 4, 2);
+      rRect(
+        ctx,
+        tx + insetW - 0.5,
+        ty + insetN - 0.5,
+        TILE_SIZE - insetW - insetE + 1,
+        TILE_SIZE - insetN - insetS + 1,
+        hasN || hasS || hasW || hasE ? 4 : 9,
+      );
       ctx.fill();
-      rRect(ctx, tx + 18 - drift, ty + 36, 18, 3.5, 2);
+
+      // Gentle translucent turquoise shoreline lap foam
+      const lap = Math.sin(timeSec * 2.4 + c * 0.9 + r * 0.7) * 1.4;
+      ctx.fillStyle = 'rgba(186, 230, 253, 0.45)';
+      if (!hasN) {
+        rRect(ctx, tx + insetW + 2, ty + insetN + 1.5 + lap * 0.4, TILE_SIZE - insetW - insetE - 4, 3.2, 2);
+        ctx.fill();
+      }
+      if (!hasS) {
+        rRect(ctx, tx + insetW + 2, ty + TILE_SIZE - insetS - 4.5 - lap * 0.4, TILE_SIZE - insetW - insetE - 4, 2.8, 2);
+        ctx.fill();
+      }
+      if (!hasW) {
+        rRect(ctx, tx + insetW + 1.5, ty + insetN + 2, 3, TILE_SIZE - insetN - insetS - 4, 2);
+        ctx.fill();
+      }
+      if (!hasE) {
+        rRect(ctx, tx + TILE_SIZE - insetE - 4.5, ty + insetN + 2, 3, TILE_SIZE - insetN - insetS - 4, 2);
+        ctx.fill();
+      }
+
+      // Slow drifting white-turquoise surface reflection highlights
+      const drift = Math.sin(timeSec * 1.8 + c * 1.2 + r * 0.85) * 6;
+      ctx.fillStyle = 'rgba(224, 242, 254, 0.36)';
+      rRect(ctx, tx + 11 + drift, ty + 15, 19, 3, 1.5);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(165, 243, 252, 0.3)';
+      rRect(ctx, tx + 19 - drift, ty + 35, 15, 2.5, 1.25);
       ctx.fill();
     }
   }
 }
 
 /**
- * Neighbor-blended swaying multi-tone bushes!
+ * Lush 3-Tone Soft-Merged Swaying Bushes — ZERO black strokes!
+ * Soft ground contact shadow + seamlessly merged leaf tufts + sunlit top highlights + gentle sway!
  */
 export function drawMergedBushes(
   ctx: CanvasRenderingContext2D,
@@ -509,10 +581,14 @@ export function drawMergedBushes(
   maxR: number,
   timeSec: number,
 ): void {
-  const darkCol = map.id === 'crystal_mine' ? '#14532d' : '#166534';
-  const midCol = map.id === 'crystal_mine' ? '#15803d' : '#22c55e';
-  const hiCol = map.id === 'crystal_mine' ? '#4ade80' : '#86efac';
+  const shadowBed = map.id === 'crystal_mine' ? '#14532d' : '#166534';
+  const midCol = map.id === 'crystal_mine' ? '#228b46' : '#2ea84f';
+  const topCol = map.id === 'crystal_mine' ? '#45c267' : '#55d46e';
+  const hiCol = map.id === 'crystal_mine' ? '#86efac' : '#a7f3b5';
 
+  // Pass 1: Soft ground contact shadows under the whole bush cluster
+  ctx.save();
+  ctx.fillStyle = 'rgba(8, 22, 16, 0.30)';
   for (let r = minR; r <= maxR; r++) {
     for (let c = minC; c <= maxC; c++) {
       if (getTile(c, r) !== 'bush') continue;
@@ -520,41 +596,64 @@ export function drawMergedBushes(
       const ty = (r + 0.5) * TILE_SIZE;
       const nearLocal =
         localX !== null && localY !== null && Math.hypot(localX - tx, localY - ty) < TILE_SIZE * 2.15;
-      const sway = Math.sin(timeSec * 2.6 + c * 0.85 + r * 0.65) * 2.8;
+      ctx.globalAlpha = nearLocal ? 0.16 : 0.34;
+      ctx.beginPath();
+      ctx.ellipse(tx + 2, ty + 11, 27, 17, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+
+  // Pass 2: Seamless 3-tone swaying rounded foliage mounds (no harsh black outlines!)
+  for (let r = minR; r <= maxR; r++) {
+    for (let c = minC; c <= maxC; c++) {
+      if (getTile(c, r) !== 'bush') continue;
+      const tx = (c + 0.5) * TILE_SIZE;
+      const ty = (r + 0.5) * TILE_SIZE;
+      const nearLocal =
+        localX !== null && localY !== null && Math.hypot(localX - tx, localY - ty) < TILE_SIZE * 2.15;
+      const sway = Math.sin(timeSec * 2.3 + c * 0.9 + r * 0.7) * 2.4;
       const hasN = getTile(c, r - 1) === 'bush';
       const hasS = getTile(c, r + 1) === 'bush';
       const hasW = getTile(c - 1, r) === 'bush';
       const hasE = getTile(c + 1, r) === 'bush';
 
       ctx.save();
-      ctx.globalAlpha = nearLocal ? 0.36 : 0.96;
+      ctx.globalAlpha = nearLocal ? 0.4 : 0.96;
 
-      // Ground dark foliage bed (merges seamlessly into neighbor bush tiles!)
-      ctx.fillStyle = darkCol;
+      // Deep shaded lower foliage bed (merges seamlessly into adjacent bush tiles)
+      ctx.fillStyle = shadowBed;
       ctx.beginPath();
-      ctx.arc(tx, ty + 4, 25, 0, Math.PI * 2);
-      if (hasE) ctx.arc(tx + 22, ty + 4, 18, 0, Math.PI * 2);
-      if (hasS) ctx.arc(tx, ty + 22, 18, 0, Math.PI * 2);
+      ctx.arc(tx, ty + 5, 25, 0, Math.PI * 2);
+      ctx.arc(tx - 13, ty + 3, 16, 0, Math.PI * 2);
+      ctx.arc(tx + 13, ty + 3, 16, 0, Math.PI * 2);
+      if (hasE) ctx.arc(tx + 24, ty + 4, 19, 0, Math.PI * 2);
+      if (hasS) ctx.arc(tx, ty + 24, 19, 0, Math.PI * 2);
       ctx.fill();
 
-      // Mid swaying canopy clusters
+      // Rich emerald mid-canopy rounded tufts
       ctx.fillStyle = midCol;
-      ctx.strokeStyle = '#052e16';
-      ctx.lineWidth = 2.6;
       ctx.beginPath();
-      ctx.arc(tx - 11 + sway * 0.7, ty - 2, 17, 0, Math.PI * 2);
-      ctx.arc(tx + 11 + sway * 0.7, ty - 2, 17, 0, Math.PI * 2);
-      ctx.arc(tx + sway, ty - 12, 19, 0, Math.PI * 2);
-      if (hasW) ctx.arc(tx - 24 + sway * 0.5, ty - 5, 14, 0, Math.PI * 2);
-      if (hasN) ctx.arc(tx + sway * 0.5, ty - 24, 14, 0, Math.PI * 2);
+      ctx.arc(tx - 11 + sway * 0.65, ty - 2, 16.5, 0, Math.PI * 2);
+      ctx.arc(tx + 11 + sway * 0.65, ty - 2, 16.5, 0, Math.PI * 2);
+      ctx.arc(tx + sway * 0.85, ty - 10, 18.5, 0, Math.PI * 2);
+      if (hasW) ctx.arc(tx - 24 + sway * 0.5, ty - 4, 15, 0, Math.PI * 2);
+      if (hasN) ctx.arc(tx + sway * 0.5, ty - 23, 15, 0, Math.PI * 2);
       ctx.fill();
-      ctx.stroke();
 
-      // Sunlit wind-ruffled top leaf tips
+      // Upper vibrant leaf crown tufts
+      ctx.fillStyle = topCol;
+      ctx.beginPath();
+      ctx.arc(tx - 7 + sway * 0.95, ty - 11, 10.5, 0, Math.PI * 2);
+      ctx.arc(tx + 8 + sway * 0.95, ty - 8, 9.5, 0, Math.PI * 2);
+      ctx.arc(tx + sway, ty - 16, 8.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Subtle sunlit leaf blade highlights along top rim
       ctx.fillStyle = hiCol;
       ctx.beginPath();
-      ctx.arc(tx - 5 + sway * 1.15, ty - 16, 7.5, 0, Math.PI * 2);
-      ctx.arc(tx + 10 + sway * 1.15, ty - 7, 5.5, 0, Math.PI * 2);
+      ctx.ellipse(tx - 6 + sway * 1.15, ty - 15, 5.2, 2.6, -0.35, 0, Math.PI * 2);
+      ctx.ellipse(tx + 7 + sway * 1.15, ty - 12, 4.4, 2.2, 0.3, 0, Math.PI * 2);
       ctx.fill();
 
       ctx.restore();

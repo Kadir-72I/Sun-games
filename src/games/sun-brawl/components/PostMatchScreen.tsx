@@ -3,12 +3,12 @@ import {
   ArrowRight,
   Coins,
   Crosshair,
+  Crown,
   Flame,
   Gift,
   RotateCcw,
   Skull,
   Sparkles,
-  Star,
   ThumbsUp,
   Ticket,
   Trophy,
@@ -50,12 +50,12 @@ export const PostMatchScreen: React.FC<PostMatchScreenProps> = ({
   const [animGold, setAnimGold] = useState(0);
   const [animXp, setAnimXp] = useState(0);
 
-  // Smooth count-up animations when entering Stage 2!
+  // Smooth count-up animations on Stage 2
   useEffect(() => {
     if (stage !== 'rewards') return;
     let raf = 0;
     const start = performance.now();
-    const dur = 750;
+    const dur = 760;
     const tick = (now: number) => {
       const p = Math.min(1, (now - start) / dur);
       const ease = 1 - Math.pow(1 - p, 3);
@@ -75,7 +75,6 @@ export const PostMatchScreen: React.FC<PostMatchScreenProps> = ({
     setKudosMap((prev) => ({ ...prev, [id]: (prev[id] ?? 0) + 1 }));
   };
 
-  // Partition players into Left (Blue / Top 3) and Right (Red / Rivals)
   let leftGroup: FighterMatchStat[] = [];
   let rightGroup: FighterMatchStat[] = [];
   let leftTitle = 'MAVİ TAKIM';
@@ -115,76 +114,66 @@ export const PostMatchScreen: React.FC<PostMatchScreenProps> = ({
     const liked = Boolean(givenKudos[st.id]);
 
     return (
-      <div
-        key={st.id}
-        className="relative flex flex-col items-center"
-      >
-        {/* Golden MVP Spotlight Column behind Yıldız Oyuncu! */}
+      <div key={st.id} className="relative flex flex-col items-center">
+        {/* Golden MVP Spotlight behind Star Player */}
         {st.isMvp && (
-          <div className="pointer-events-none absolute -inset-x-1 -top-4 bottom-2 rounded-2xl bg-gradient-to-b from-yellow-300/45 via-amber-400/20 to-transparent blur-[1px]" />
+          <div className="pointer-events-none absolute -inset-x-1 -top-3 bottom-1 rounded-3xl bg-gradient-to-b from-amber-300/22 via-amber-400/10 to-transparent" />
         )}
 
-        {/* Rank Pill for Showdown */}
+        {/* Showdown Rank Pill */}
         {st.rank !== undefined && (
           <span
-            className={`relative z-10 mb-0.5 rounded-md border-2 border-black px-2 py-0.5 font-mono text-[10px] font-black shadow ${
+            className={`relative z-10 mb-1 rounded-full px-2.5 py-0.5 font-mono-num text-[10px] font-extrabold ${
               st.rank === 1
                 ? 'bg-amber-400 text-slate-950'
                 : st.rank <= 3
-                  ? 'bg-sky-300 text-slate-950'
-                  : 'bg-slate-800 text-slate-200'
+                  ? 'bg-sky-400 text-slate-950'
+                  : 'bg-white/12 text-slate-200'
             }`}
           >
             #{st.rank}
           </span>
         )}
 
-        {/* Animated Brawler Portrait (existing PNG untouched, Victory Dance or Defeat Slump!) */}
+        {/* Animated High-Res PNG Portrait */}
         <div className="relative z-10">
-          <BrawlerCanvasPortrait
-            brawlerId={st.brawlerId}
-            size={112}
-            mood={mood}
-          />
+          <BrawlerCanvasPortrait brawlerId={st.brawlerId} size={124} mood={mood} />
           {st.isMvp && (
-            <div className="absolute -bottom-1 left-1/2 -translate-x-1/2 whitespace-nowrap -skew-x-6 rounded-md border-2 border-black bg-gradient-to-r from-yellow-300 via-amber-400 to-yellow-300 px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wide text-slate-950 shadow-[0_3px_0_#000]">
-              <span className="inline-flex skew-x-6 items-center gap-1">
-                <Star className="h-3 w-3 fill-slate-950" /> YILDIZ OYUNCU
-              </span>
+            <div className="absolute -bottom-1 left-1/2 flex -translate-x-1/2 items-center gap-1 whitespace-nowrap rounded-full border border-yellow-200/70 bg-gradient-to-r from-yellow-300 via-amber-400 to-yellow-300 px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wide text-slate-950 shadow-lg">
+              <Crown className="h-3 w-3 fill-slate-950" /> Yıldız Oyuncu
             </div>
           )}
         </div>
 
-        {/* Stat Box (Exact Brawl Stars Style!) */}
+        {/* Clean Cobalt-Slate Stat Card */}
         <div
-          className={`relative z-10 mt-2 w-full min-w-[138px] max-w-[168px] rounded-xl border-3 p-2 text-left shadow-[0_5px_0_rgba(0,0,0,0.55)] ${
+          className={`relative z-10 mt-2.5 w-full min-w-[138px] max-w-[172px] rounded-2xl border p-2.5 text-left backdrop-blur-md ${
             st.isMvp
-              ? 'border-amber-300 bg-[#0b1536]/92'
+              ? 'border-amber-300/65 bg-[#152248]/95 shadow-[0_0_24px_rgba(250,204,21,0.18)]'
               : side === 'blue'
-                ? 'border-[#102b73] bg-[#0b235c]/88'
-                : 'border-[#6b1111] bg-[#4f0d0d]/88'
+                ? 'border-sky-400/25 bg-[#101c3d]/90'
+                : 'border-rose-400/25 bg-[#2a1324]/90'
           }`}
         >
-          {/* Name + Kudos Button */}
-          <div className="flex items-start justify-between gap-1 border-b border-white/15 pb-1">
+          <div className="flex items-start justify-between gap-1 border-b border-white/10 pb-1.5">
             <div className="min-w-0">
               <div
-                className={`truncate text-xs font-black leading-tight ${
+                className={`truncate text-xs font-bold leading-tight ${
                   st.isPlayer ? 'text-amber-300' : 'text-white'
                 }`}
               >
                 {st.name} {st.isPlayer ? '★' : ''}
               </div>
-              <div className="truncate text-[9px] font-bold text-white/65">{spec.name}</div>
+              <div className="truncate text-[10px] text-slate-400">{spec.name}</div>
             </div>
             <button
               type="button"
               onClick={() => handleKudos(st.id)}
               title="Beğeni (Kudos) Ver"
-              className={`flex shrink-0 items-center gap-0.5 rounded-full border-2 border-black px-1.5 py-0.5 text-[10px] font-black transition ${
+              className={`flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold transition ${
                 liked
-                  ? 'scale-110 bg-amber-400 text-slate-950 shadow-[0_0_12px_#facc15]'
-                  : 'bg-sky-500/85 text-white hover:bg-sky-400'
+                  ? 'border-amber-300 bg-amber-400 text-slate-950 shadow-[0_0_12px_rgba(250,204,21,0.6)]'
+                  : 'border-white/15 bg-white/8 text-slate-200 hover:bg-sky-400 hover:text-slate-950'
               }`}
             >
               <ThumbsUp className="h-3 w-3" />
@@ -192,21 +181,19 @@ export const PostMatchScreen: React.FC<PostMatchScreenProps> = ({
             </button>
           </div>
 
-          {/* Kills & Deaths Row */}
-          <div className="mt-1.5 flex items-center justify-between font-mono text-xs font-black">
-            <span className="flex items-center gap-1 text-emerald-300" title="Alaşağı Etme">
+          <div className="mt-2 flex items-center justify-between font-mono-num text-xs font-bold">
+            <span className="flex items-center gap-1 text-emerald-300" title="Alaşağı">
               <Crosshair className="h-3.5 w-3.5 text-sky-300" />
               {st.kills}
             </span>
-            <span className="flex items-center gap-1 text-rose-200" title="Ölüm">
-              <Skull className="h-3.5 w-3.5 text-white" />
+            <span className="flex items-center gap-1 text-rose-300" title="Ölüm">
+              <Skull className="h-3.5 w-3.5 text-slate-300" />
               {st.deaths}
             </span>
           </div>
 
-          {/* Damage Row */}
           <div
-            className="mt-1 flex items-center justify-center gap-1 rounded-lg bg-black/35 py-0.5 font-mono text-xs font-black text-amber-200"
+            className="mt-1.5 flex items-center justify-center gap-1 rounded-xl bg-black/28 py-1 font-mono-num text-xs font-bold text-amber-200"
             title="Verilen Hasar"
           >
             <Flame className="h-3.5 w-3.5 text-amber-400" />
@@ -214,9 +201,8 @@ export const PostMatchScreen: React.FC<PostMatchScreenProps> = ({
           </div>
         </div>
 
-        {/* Highlight Tag ("En çok alaşağı" / "En çok hasar") */}
         {st.highlightTag && (
-          <div className="relative z-10 mt-1 text-center text-[11px] font-black tracking-wide text-amber-300 drop-shadow-[0_2px_0_#000]">
+          <div className="relative z-10 mt-1 text-center text-[11px] font-bold text-amber-300">
             {st.highlightTag}
           </div>
         )}
@@ -224,122 +210,111 @@ export const PostMatchScreen: React.FC<PostMatchScreenProps> = ({
     );
   };
 
-  // === STAGE 1: DIAGONAL BLUE vs RED STATS & YILDIZ OYUNCU (MVP) ===
+  // === STAGE 1: MODERN COBALT 3v3 / SHOWDOWN PODIUM ===
   if (stage === 'stats') {
     return (
-      <div className="fixed inset-0 z-40 flex flex-col overflow-hidden bg-[#1547b5] text-white select-none">
-        {/* Diagonal Red Right Half (Exact Brawl Stars Split!) */}
-        <div
-          className="pointer-events-none absolute inset-0 bg-gradient-to-br from-[#dc2626] via-[#c41c1c] to-[#8f1111]"
-          style={{ clipPath: 'polygon(53% 0, 100% 0, 100% 100%, 47% 100%)' }}
-        />
-        {/* Crisp Angled Slash Border */}
-        <div
-          className="pointer-events-none absolute inset-0 bg-black/35"
-          style={{ clipPath: 'polygon(52.4% 0, 53.6% 0, 47.6% 100%, 46.4% 100%)' }}
-        />
+      <div
+        className="fixed inset-0 z-40 flex flex-col overflow-hidden text-white select-none"
+        style={{
+          background:
+            'radial-gradient(ellipse 90% 75% at 50% 35%, #16285a 0%, #0e1836 55%, #070c1c 100%)',
+        }}
+      >
+        {/* Subtle Blue vs Red Ambient Split Glow */}
+        <div className="pointer-events-none absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-sky-500/12 to-transparent" />
+        <div className="pointer-events-none absolute inset-y-0 right-0 w-1/2 bg-gradient-to-l from-rose-500/14 to-transparent" />
 
-        {/* Top Header */}
-        <div className="relative z-10 flex items-center justify-between px-6 pt-4">
+        {/* Header */}
+        <header className="relative z-10 flex flex-wrap items-center justify-between gap-3 border-b border-white/10 bg-[#0B1228]/70 px-6 py-4 backdrop-blur-md">
           <div>
             <h1
-              className={`-skew-x-6 text-4xl font-black italic tracking-wide drop-shadow-[0_5px_0_#000] ${
-                result.won ? 'text-amber-300' : 'text-rose-200'
+              className={`font-display text-3xl font-black tracking-wide sm:text-4xl ${
+                result.won ? 'text-amber-300' : 'text-rose-300'
               }`}
             >
               {result.headline}
             </h1>
-            <div className="mt-0.5 text-xs font-extrabold uppercase tracking-wider text-white/90 drop-shadow-[0_2px_0_#000]">
+            <div className="mt-0.5 text-xs font-semibold text-slate-300">
               {MODE_META[result.mode].name} • {result.subline}
             </div>
           </div>
-          <div className="-skew-x-6 rounded-xl border-3 border-black bg-black/55 px-4 py-1.5 text-xs font-black text-amber-300 shadow-[0_4px_0_#000]">
-            <span className="inline-block skew-x-6">MAÇ İSTATİSTİKLERİ &amp; MVP</span>
+          <div className="rounded-full border border-white/12 bg-white/6 px-4 py-1.5 text-xs font-bold text-amber-200">
+            Maç Podyumu &amp; Yıldız Oyuncu
           </div>
-        </div>
+        </header>
 
-        {/* Center Split Columns */}
-        <div className="relative z-10 grid min-h-0 flex-1 grid-cols-1 items-center gap-6 overflow-y-auto px-5 py-3 lg:grid-cols-2">
-          {/* LEFT: BLUE TEAM / TOP 3 */}
+        {/* Podium Columns */}
+        <div className="relative z-10 grid min-h-0 flex-1 grid-cols-1 items-center gap-6 overflow-y-auto px-6 py-4 lg:grid-cols-2">
           <div className="flex flex-col items-center">
-            <div className="mb-3 -skew-x-6 rounded-xl border-3 border-black bg-[#0d276b] px-4 py-1 text-xs font-black uppercase tracking-widest text-sky-300 shadow-[0_4px_0_#000]">
-              <span className="inline-block skew-x-6">
-                {leftTitle} {leftWon ? '🏆' : ''}
-              </span>
+            <div className="mb-3 rounded-full border border-sky-400/35 bg-sky-500/15 px-4 py-1 text-xs font-extrabold tracking-widest text-sky-300">
+              {leftTitle} {leftWon ? '🏆' : ''}
             </div>
-            <div className="grid w-full grid-cols-3 gap-2.5 sm:gap-3">
+            <div className="grid w-full grid-cols-3 gap-3">
               {leftGroup.map((st) => renderPlayerCard(st, 'blue', leftWon))}
             </div>
           </div>
 
-          {/* RIGHT: RED TEAM / RIVALS */}
           <div className="flex flex-col items-center">
-            <div className="mb-3 -skew-x-6 rounded-xl border-3 border-black bg-[#660e0e] px-4 py-1 text-xs font-black uppercase tracking-widest text-rose-200 shadow-[0_4px_0_#000]">
-              <span className="inline-block skew-x-6">
-                {rightTitle} {rightWon ? '🏆' : ''}
-              </span>
+            <div className="mb-3 rounded-full border border-rose-400/35 bg-rose-500/15 px-4 py-1 text-xs font-extrabold tracking-widest text-rose-300">
+              {rightTitle} {rightWon ? '🏆' : ''}
             </div>
-            <div className="grid w-full grid-cols-3 gap-2.5 sm:gap-3">
+            <div className="grid w-full grid-cols-3 gap-3">
               {rightGroup.map((st) => renderPlayerCard(st, 'red', rightWon))}
             </div>
           </div>
         </div>
 
-        {/* Bottom Continue Dock */}
-        <div className="relative z-10 flex items-center justify-between px-6 pb-5 pt-2">
-          <div className="hidden rounded-xl border-2 border-black/70 bg-black/45 px-3.5 py-1.5 text-xs font-bold text-white/90 sm:block">
-            İpucu: Beğendiğin oyunculara <strong className="text-amber-300">👍 Beğeni</strong> gönderebilirsin!
+        {/* Footer Continue */}
+        <footer className="relative z-10 flex items-center justify-between border-t border-white/10 bg-[#0B1228]/70 px-6 py-4 backdrop-blur-md">
+          <div className="hidden text-xs text-slate-300 sm:block">
+            Beğendiğin oyunculara <strong className="text-amber-300">👍 Kudos</strong> gönderebilirsin.
           </div>
           <button
             type="button"
             onClick={() => setStage('rewards')}
-            className="ml-auto flex -skew-x-6 items-center gap-2 rounded-2xl border-4 border-black bg-gradient-to-b from-yellow-300 via-amber-400 to-orange-500 px-9 py-3.5 text-lg font-black uppercase tracking-wider text-slate-950 shadow-[0_6px_0_#000] transition hover:brightness-110 active:translate-y-0.5"
+            className="ml-auto flex items-center gap-2 rounded-2xl border border-yellow-200/70 border-b-4 border-b-amber-700 bg-gradient-to-b from-yellow-300 via-amber-400 to-amber-500 px-8 py-3 font-display text-base font-black uppercase tracking-wider text-slate-950 shadow-[0_10px_24px_-4px_rgba(245,158,11,0.5)] transition hover:-translate-y-0.5 hover:brightness-108 active:translate-y-0.5"
           >
-            <span className="skew-x-6">DEVAM ET</span>
-            <ArrowRight className="h-5 w-5 skew-x-6" />
+            <span>Devam Et</span>
+            <ArrowRight className="h-5 w-5" />
           </button>
-        </div>
+        </footer>
       </div>
     );
   }
 
-  // === STAGE 2: KAZANDIN! / KAYBETTİN! TROPHY & REWARD CELEBRATION ===
+  // === STAGE 2: REWARDS, SUN PASS PROGRESSION & MP REMATCH ===
   const brawlerSpec = BRAWLERS[result.brawlerId];
   const brawlerTrophies = save.brawlerTrophies[result.brawlerId] ?? 0;
   const brawlerRank = getBrawlerRank(brawlerTrophies);
   const nextMilestone =
     TROPHY_ROAD.find((m) => save.trophies < m.trophies) ?? TROPHY_ROAD[TROPHY_ROAD.length - 1];
   const isLocalMvp = result.playerStats.some((s) => s.isPlayer && s.isMvp);
+  const passPct = Math.min(100, Math.round(((save.passXp ?? 0) / SUN_PASS_TIER_XP) * 100));
 
   return (
     <div
-      className={`fixed inset-0 z-40 flex flex-col justify-between overflow-hidden text-white select-none ${
-        result.won
-          ? 'bg-gradient-to-br from-[#2563eb] via-[#1d4ed8] to-[#1e3a8a]'
-          : 'bg-gradient-to-br from-[#9f1239] via-[#7f1d1d] to-[#3b0a18]'
-      }`}
+      className="fixed inset-0 z-40 flex flex-col justify-between overflow-hidden text-white select-none"
+      style={{
+        background: result.won
+          ? 'radial-gradient(ellipse 85% 70% at 50% 42%, #1a3373 0%, #0f1b3f 55%, #070d1e 100%)'
+          : 'radial-gradient(ellipse 85% 70% at 50% 42%, #47162b 0%, #1d1024 55%, #090b18 100%)',
+      }}
     >
-      {/* Diagonal Brawl Stripes Backdrop */}
-      <div
-        className="pointer-events-none absolute inset-0 opacity-20"
-        style={{
-          backgroundImage:
-            'repeating-linear-gradient(-22deg, rgba(255,255,255,0.22) 0px, rgba(255,255,255,0.22) 26px, transparent 26px, transparent 74px)',
-        }}
-      />
-
-      {/* TOP BAR: Kazandın!/Kaybettin! + Trophy Bars */}
-      <div className="relative z-10 flex flex-wrap items-start justify-between gap-4 px-6 pt-5">
-        {/* Top-Left: Giant Headline + Brawler Trophy Progress */}
+      {/* Top Rewards Header */}
+      <header className="relative z-10 flex flex-wrap items-start justify-between gap-4 border-b border-white/10 bg-[#0B1228]/65 px-6 py-4 backdrop-blur-md">
         <div>
-          <h1 className="-skew-x-6 text-5xl font-black italic tracking-wide text-white drop-shadow-[0_6px_0_#000]">
+          <h1
+            className={`font-display text-4xl font-black tracking-wide ${
+              result.won ? 'text-amber-300' : 'text-rose-300'
+            }`}
+          >
             {result.headline}
           </h1>
-          <div className="mt-2 flex items-center gap-3">
-            <div className="flex -skew-x-6 items-center gap-1.5 rounded-xl border-3 border-black bg-black/60 px-3.5 py-1.5 shadow-[0_4px_0_#000]">
-              <Trophy className="h-5 w-5 skew-x-6 fill-amber-400 text-amber-300" />
+          <div className="mt-2 flex flex-wrap items-center gap-2.5">
+            <div className="flex items-center gap-1.5 rounded-xl border border-white/12 bg-[#141D3B]/90 px-3 py-1">
+              <Trophy className="h-4 w-4 text-amber-400" />
               <span
-                className={`skew-x-6 font-mono text-xl font-black ${
+                className={`font-mono-num text-lg font-black ${
                   result.trophiesDelta >= 0 ? 'text-emerald-300' : 'text-rose-400'
                 }`}
               >
@@ -347,80 +322,80 @@ export const PostMatchScreen: React.FC<PostMatchScreenProps> = ({
               </span>
             </div>
 
-            <div className="flex -skew-x-6 items-center gap-2 rounded-xl border-3 border-black bg-[#101c42]/90 px-3.5 py-1.5 shadow-[0_4px_0_#000]">
-              <span className="skew-x-6 rounded bg-fuchsia-600 px-1.5 py-0.5 font-mono text-[10px] font-black text-white">
-                KADEME {brawlerRank}
+            <div className="flex items-center gap-2 rounded-xl border border-white/12 bg-[#141D3B]/90 px-3 py-1.5 text-xs">
+              <span className="rounded bg-fuchsia-500/25 px-1.5 py-0.5 font-mono-num font-bold text-fuchsia-200">
+                Kademe {brawlerRank}
               </span>
-              <span className="skew-x-6 font-mono text-sm font-black text-amber-300">
+              <span className="font-mono-num font-bold text-amber-300">
                 🏆 {brawlerTrophies}
               </span>
             </div>
           </div>
         </div>
 
-        {/* Top-Right: Total Trophies + Gold + Sun Pass XP */}
         <div className="flex flex-col items-end gap-2">
-          <div className="flex -skew-x-6 items-center gap-3 rounded-2xl border-3 border-black bg-[#0d1940]/92 px-4 py-2 shadow-[0_5px_0_#000]">
-            <div className="skew-x-6 text-right">
-              <div className="text-[10px] font-black uppercase text-sky-300">KUPA YOLU</div>
-              <div className="font-mono text-base font-black text-amber-300">
+          <div className="flex items-center gap-4 rounded-2xl border border-white/12 bg-[#141D3B]/90 px-4 py-2">
+            <div className="text-right">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                Kupa Yolu
+              </div>
+              <div className="font-mono-num text-sm font-bold text-amber-300">
                 🏆 {save.trophies} / {nextMilestone.trophies}
               </div>
             </div>
-            <div className="h-10 w-0.5 skew-x-6 bg-white/15" />
-            <div className="skew-x-6 text-right">
-              <div className="text-[10px] font-black uppercase text-amber-200">KAZANILAN</div>
-              <div className="flex items-center gap-2 font-mono text-base font-black">
+            <div className="h-8 w-px bg-white/12" />
+            <div className="text-right">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                Kazanılan
+              </div>
+              <div className="flex items-center gap-3 font-mono-num text-sm font-bold">
                 <span className="flex items-center gap-1 text-amber-300">
-                  <Coins className="h-4 w-4" /> +{animGold}
+                  <Coins className="h-3.5 w-3.5" /> +{animGold}
                 </span>
                 <span className="flex items-center gap-1 text-emerald-300">
-                  <Ticket className="h-4 w-4" /> +{animXp} XP
+                  <Ticket className="h-3.5 w-3.5" /> +{animXp} XP
                 </span>
               </div>
             </div>
           </div>
 
-          {/* Sun Pass Progress Pill */}
-          <div className="flex -skew-x-6 items-center gap-2 rounded-xl border-2 border-black bg-black/55 px-3 py-1 text-xs font-black">
-            <span className="skew-x-6 text-amber-300">SUN PASS Sv.{save.passTier ?? 1}</span>
-            <div className="h-2.5 w-28 skew-x-6 overflow-hidden rounded-full border border-black bg-slate-900">
+          <div className="flex items-center gap-2.5 rounded-full border border-white/10 bg-[#0F172A]/85 px-3.5 py-1 text-xs">
+            <span className="font-bold text-fuchsia-300">Sun Pass K.{save.passTier ?? 1}</span>
+            <div className="h-2 w-28 overflow-hidden rounded-full bg-slate-800">
               <div
-                className="h-full bg-gradient-to-r from-emerald-400 to-lime-300 transition-all"
-                style={{
-                  width: `${Math.min(100, ((save.passXp ?? 0) / SUN_PASS_TIER_XP) * 100)}%`,
-                }}
+                className="h-full rounded-full bg-gradient-to-r from-amber-300 to-emerald-400 transition-all"
+                style={{ width: `${passPct}%` }}
               />
             </div>
-            <span className="skew-x-6 font-mono text-[10px] text-white">
+            <span className="font-mono-num text-[11px] text-slate-300">
               {save.passXp ?? 0}/{SUN_PASS_TIER_XP}
             </span>
           </div>
         </div>
-      </div>
+      </header>
 
-      {/* CENTER HERO CELEBRATION / DEFEAT STAGE */}
+      {/* Center Hero Celebration / Defeat */}
       <div className="relative z-10 flex flex-1 flex-col items-center justify-center px-4">
         {isLocalMvp && (
-          <div className="mb-1 -skew-x-6 animate-bounce rounded-xl border-3 border-black bg-gradient-to-r from-yellow-300 via-amber-400 to-yellow-300 px-4 py-1 text-sm font-black uppercase text-slate-950 shadow-[0_5px_0_#000]">
-            <span className="inline-flex skew-x-6 items-center gap-1.5">
-              <Sparkles className="h-4 w-4" /> MAÇIN YILDIZ OYUNCUSU (MVP)!
-            </span>
+          <div className="mb-2 flex items-center gap-1.5 rounded-full border border-yellow-200/60 bg-gradient-to-r from-yellow-300 via-amber-400 to-yellow-300 px-4 py-1 text-xs font-extrabold uppercase tracking-wider text-slate-950 shadow-lg">
+            <Sparkles className="h-3.5 w-3.5" /> Maçın Yıldız Oyuncusu (MVP)
           </div>
         )}
+
         <BrawlerCanvasPortrait
           brawlerId={result.brawlerId}
-          size={265}
+          size={255}
           mood={result.won ? 'victory' : 'defeat'}
         />
-        <div className="mt-1 text-3xl font-black tracking-wider text-amber-300 drop-shadow-[0_4px_0_#000]">
+
+        <div className="mt-2 font-display text-3xl font-black tracking-wider text-white">
           {brawlerSpec.name}
         </div>
-        <div className="mt-0.5 flex items-center gap-3 text-xs font-black text-white/90 drop-shadow-[0_2px_0_#000]">
+        <div className="mt-1 flex items-center gap-3 font-mono-num text-xs font-semibold text-slate-300">
           <span>Alaşağı: {result.kills}</span>
-          <span>•</span>
+          <span className="text-white/25">•</span>
           <span>Ölüm: {result.deaths}</span>
-          <span>•</span>
+          <span className="text-white/25">•</span>
           <span>Hasar: {result.damageDealt.toLocaleString('tr-TR')}</span>
         </div>
 
@@ -428,22 +403,22 @@ export const PostMatchScreen: React.FC<PostMatchScreenProps> = ({
           <button
             type="button"
             onClick={onOpenStarrDrop}
-            className="mt-4 flex -skew-x-6 animate-pulse items-center gap-2 rounded-2xl border-4 border-black bg-gradient-to-r from-fuchsia-400 via-amber-300 to-yellow-400 px-6 py-3 text-sm font-black uppercase text-slate-950 shadow-[0_6px_0_#000] transition hover:scale-105"
+            className="mt-4 flex animate-pulse items-center gap-2 rounded-2xl border border-yellow-200/60 bg-gradient-to-r from-fuchsia-500 via-amber-400 to-yellow-300 px-6 py-2.5 text-xs font-extrabold uppercase tracking-wider text-slate-950 shadow-[0_0_28px_rgba(250,204,21,0.45)] transition hover:scale-105"
           >
-            <Gift className="h-5 w-5 skew-x-6" />
-            <span className="skew-x-6">YILDIZ HEDİYESİ KAZANDIN — HEMEN AÇ!</span>
+            <Gift className="h-4 w-4" />
+            Yıldız Hediyesi Kazandın — Hemen Aç!
           </button>
         )}
       </div>
 
-      {/* BOTTOM BAR: Exact Brawl Stars Yellow TEKRAR OYNA + Blue ÇIKIŞ */}
-      <div className="relative z-10 flex items-center justify-between gap-3 px-6 pb-5">
+      {/* Bottom Action Bar */}
+      <footer className="relative z-10 flex flex-wrap items-center justify-between gap-3 border-t border-white/10 bg-[#0B1228]/70 px-6 py-4 backdrop-blur-md">
         <button
           type="button"
           onClick={() => setStage('stats')}
-          className="-skew-x-6 rounded-xl border-3 border-black bg-black/50 px-4 py-2.5 text-xs font-black text-white shadow-[0_4px_0_#000] hover:bg-black/70"
+          className="rounded-xl border border-white/12 bg-white/8 px-4 py-2.5 text-xs font-bold text-slate-200 transition hover:bg-white/14"
         >
-          <span className="inline-block skew-x-6">← İSTATİSTİKLER</span>
+          ← Podyuma Dön
         </button>
 
         <div className="flex items-center gap-3">
@@ -451,10 +426,10 @@ export const PostMatchScreen: React.FC<PostMatchScreenProps> = ({
             <button
               type="button"
               onClick={onReplay}
-              className="flex -skew-x-6 items-center gap-2 rounded-2xl border-4 border-black bg-gradient-to-b from-yellow-300 via-amber-400 to-orange-500 px-7 py-3.5 text-lg font-black uppercase tracking-wider text-slate-950 shadow-[0_6px_0_#000] transition hover:brightness-110 active:translate-y-0.5"
+              className="flex items-center gap-2 rounded-2xl border border-yellow-200/70 border-b-4 border-b-amber-700 bg-gradient-to-b from-yellow-300 via-amber-400 to-amber-500 px-7 py-3 font-display text-base font-black uppercase tracking-wider text-slate-950 shadow-[0_10px_24px_-4px_rgba(245,158,11,0.5)] transition hover:-translate-y-0.5 hover:brightness-108 active:translate-y-0.5"
             >
-              <RotateCcw className="h-5 w-5 skew-x-6" />
-              <span className="skew-x-6">TEKRAR OYNA</span>
+              <RotateCcw className="h-4 w-4" />
+              <span>Tekrar Oyna</span>
             </button>
           ) : (
             !isSpectator && (
@@ -462,17 +437,17 @@ export const PostMatchScreen: React.FC<PostMatchScreenProps> = ({
                 type="button"
                 onClick={onReplay}
                 disabled={hasVotedRematch}
-                className={`flex -skew-x-6 items-center gap-2 rounded-2xl border-4 border-black px-7 py-3.5 text-base font-black uppercase tracking-wider shadow-[0_6px_0_#000] transition ${
+                className={`flex items-center gap-2 rounded-2xl border px-6 py-3 font-display text-sm font-black uppercase tracking-wider transition ${
                   hasVotedRematch
-                    ? 'bg-emerald-500 text-slate-950 opacity-90'
-                    : 'bg-gradient-to-b from-emerald-300 via-emerald-400 to-green-500 text-slate-950 hover:brightness-110 active:translate-y-0.5'
+                    ? 'border-emerald-300/60 bg-emerald-500/25 text-emerald-200'
+                    : 'border-emerald-200/60 border-b-4 border-b-emerald-700 bg-gradient-to-b from-emerald-300 to-emerald-500 text-slate-950 hover:-translate-y-0.5 hover:brightness-108'
                 }`}
               >
-                <RotateCcw className="h-5 w-5 skew-x-6" />
-                <span className="skew-x-6">
+                <RotateCcw className="h-4 w-4" />
+                <span>
                   {hasVotedRematch
-                    ? `RÖVANŞ OYU VERİLDİ ✓ (${rematchVotes}/${Math.max(1, rematchTotal)})`
-                    : `RÖVANŞ İSTE (${rematchVotes}/${Math.max(1, rematchTotal)})`}
+                    ? `Rövanş Oyu Verildi ✓ (${rematchVotes}/${Math.max(1, rematchTotal)})`
+                    : `Rövanş İste (${rematchVotes}/${Math.max(1, rematchTotal)})`}
                 </span>
               </button>
             )
@@ -480,12 +455,12 @@ export const PostMatchScreen: React.FC<PostMatchScreenProps> = ({
           <button
             type="button"
             onClick={onExit}
-            className="flex -skew-x-6 items-center gap-2 rounded-2xl border-4 border-black bg-gradient-to-b from-sky-400 to-blue-600 px-8 py-3.5 text-lg font-black uppercase tracking-wider text-white shadow-[0_6px_0_#000] transition hover:brightness-110 active:translate-y-0.5"
+            className="rounded-2xl border border-white/15 bg-[#192852] px-7 py-3 font-display text-base font-extrabold uppercase tracking-wider text-white transition hover:bg-[#233770]"
           >
-            <span className="skew-x-6 drop-shadow-[0_2px_0_#000]">ÇIKIŞ</span>
+            Lobiye Dön
           </button>
         </div>
-      </div>
+      </footer>
     </div>
   );
 };
