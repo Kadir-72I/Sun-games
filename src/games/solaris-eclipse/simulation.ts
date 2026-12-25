@@ -464,6 +464,7 @@ export class SolarisSimulation {
   private timeScale = 1;
   private timeScaleTimer = 0;
   private bossIntroFocusTimer = 0;
+  private bossRecentDmg = 0;
   private pendingArcherSparks: { timer: number; count: number; damage: number; angle: number } | null = null;
   private orbitalClearCd = 0;
   private critVortexCd = 0;
@@ -1096,6 +1097,11 @@ export class SolarisSimulation {
     }
     if (this.orbitalClearCd > 0) this.orbitalClearCd = Math.max(0, this.orbitalClearCd - dt);
     if (this.critVortexCd > 0) this.critVortexCd = Math.max(0, this.critVortexCd - dt);
+    if (this.bossRecentDmg > 0) {
+      const boss = this.enemies.find((e) => e.kind === 'boss');
+      const decayPerSec = boss ? boss.maxHp * 0.045 : 300;
+      this.bossRecentDmg = Math.max(0, this.bossRecentDmg - decayPerSec * dt);
+    }
 
     for (const ob of this.arenaObstacles) {
       if (ob.hitFlash > 0) ob.hitFlash = Math.max(0, ob.hitFlash - realDt * 6);
@@ -1379,7 +1385,12 @@ export class SolarisSimulation {
     const guaranteedCritBonus = p.guaranteedCrit ? 1.0 : 0;
     if (p.guaranteedCrit) p.guaranteedCrit = false;
 
-    solarisAudio.playHeroPrimary(this.hero.id);
+    const isChargedArcher = this.hero.id === 'archer' && p.focusStacks >= 5;
+    if (isChargedArcher) {
+      solarisAudio.playShoot('bowCharged');
+    } else {
+      solarisAudio.playHeroPrimary(this.hero.id);
+    }
 
     if (this.hero.id === 'paladin' || this.hero.id === 'berserker') {
       const isBersek = this.hero.id === 'berserker';
@@ -1515,7 +1526,6 @@ export class SolarisSimulation {
       // Lyra Passive (Yıldız Odağı): at 5 stacks, fire colossal armor-piercing Starbeam!
       if (p.focusStacks >= 5) {
         p.focusStacks = 0;
-        solarisAudio.playSniperShot();
         this.camera.addTrauma(0.24);
         this.vfx.shockwave(p.x, p.y, 90, '#38bdf8', 0.25, 4);
         this.vfx.floatingText(p.x, p.y - 30, 'YILDIZ IŞINI!', '#7dd3fc', true, 16);
@@ -1949,7 +1959,7 @@ export class SolarisSimulation {
           kind: 'homing',
         });
       }
-      solarisAudio.playShoot(1240);
+      solarisAudio.playShoot('auto');
     }
   }
 
@@ -2280,7 +2290,7 @@ export class SolarisSimulation {
         this.homingTimer = homing.evolved ? 0.9 : Math.max(0.95, 1.85 - homing.level * 0.15);
         const count = homing.evolved ? 6 : 1 + homing.level;
         const hDmg = (homing.evolved ? 48 : 22 + homing.level * 7) * dmgMult;
-        solarisAudio.playShoot(860);
+        solarisAudio.playShoot('auto');
         for (let i = 0; i < count; i++) {
           const a = p.aimAngle + (i - (count - 1) / 2) * 0.34;
           this.projectiles.push({
@@ -2375,7 +2385,7 @@ export class SolarisSimulation {
             evolved: bh.evolved,
             swallowBullets: bh.level >= 3 || bh.evolved,
           });
-          solarisAudio.playShoot(180);
+          solarisAudio.playShoot('plasma');
         }
       }
     }
@@ -2873,10 +2883,11 @@ export class SolarisSimulation {
 
   private spawnBoss(bossType: 'malakor' | 'azrath' | 'noctis', scale: number, angleOffset = 0): void {
     const meta = {
-      malakor: { name: 'MALAKOR', title: 'Karanlık Rahip', hp: 5800, color: '#a855f7', core: '#fde047', speed: 120 },
-      azrath: { name: 'AZRATH', title: 'Güneş Yutan', hp: 8400, color: '#f97316', core: '#fef08a', speed: 136 },
-      noctis: { name: 'NOCTIS', title: 'Tutulma Hükümdarı', hp: 12400, color: '#e879f9', core: '#fbbf24', speed: 132 },
+      malakor: { name: 'MALAKOR', title: 'Karanlık Rahip', hp: 6400, color: '#a855f7', core: '#fde047', speed: 120 },
+      azrath: { name: 'AZRATH', title: 'Güneş Yutan', hp: 9200, color: '#f97316', core: '#fef08a', speed: 136 },
+      noctis: { name: 'NOCTIS', title: 'Tutulma Hükümdarı', hp: 13500, color: '#e879f9', core: '#fbbf24', speed: 132 },
     }[bossType];
+    this.bossRecentDmg = 0;
 
     // Spawn at clearly visible distance (~315 px) and safely outside stone pillars!
     const ang = Math.atan2(-this.player.y, -this.player.x) + angleOffset;
@@ -3429,7 +3440,7 @@ export class SolarisSimulation {
             kind: 'bossOrb',
           });
         }
-        solarisAudio.playShoot(260);
+        solarisAudio.playShoot('plasma');
         this.vfx.shockwave(boss.x, boss.y, 140, boss.color, 0.3, 4);
         boss.attackTimer = 2.3 * phaseSpeed;
       }
@@ -4170,8 +4181,27 @@ export class SolarisSimulation {
       effectiveRaw *= 0.7;
     }
 
+    // Boss-only innate armor + per-hit soft cap (4.8% maxHP, excess at 30%) + burst DPS cushion!
+    // Normal enemies & elites remain 100% untouched.
+    if (e.kind === 'boss') {
+      effectiveRaw *= 0.84;
+    }
+
     const isCrit = !blockedByFrontShield && Math.random() < clamp(this.getCritChance() + bonusCrit, 0, 0.96);
     let finalDmg = Math.max(1, Math.round(effectiveRaw * (isCrit ? this.getCritMultiplier() : 1)));
+
+    if (e.kind === 'boss') {
+      const perHitSoftCap = Math.max(45, Math.round(e.maxHp * 0.048));
+      if (finalDmg > perHitSoftCap) {
+        finalDmg = Math.round(perHitSoftCap + (finalDmg - perHitSoftCap) * 0.3);
+      }
+      // Smooth burst DPS cushion if multiple hits stack in the same second (>9.5% maxHP)
+      const burstWindow = e.maxHp * 0.095;
+      if (this.bossRecentDmg > burstWindow) {
+        finalDmg = Math.max(1, Math.round(finalDmg * 0.52));
+      }
+      this.bossRecentDmg += finalDmg;
+    }
 
     // Boss Phase Gate: clamp HP at phase threshold so boss can NEVER be one-shot past a phase!
     if (e.kind === 'boss') {

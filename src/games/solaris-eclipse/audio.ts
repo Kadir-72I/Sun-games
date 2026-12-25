@@ -2,6 +2,7 @@ import { coreAudio } from '../../engine/audio';
 import type { BiomeId, HeroId } from './types';
 
 type MusicMode = 'menu' | BiomeId | 'boss' | 'none';
+export type ShootWeaponType = 'bow' | 'bowCharged' | 'spear' | 'dagger' | 'plasma' | 'auto';
 
 interface SolarisBus {
   ctx: AudioContext;
@@ -137,6 +138,7 @@ class SolarisAudio {
   private step = 0;
   private nextStepTime = 0;
   private lastHitSfxAt = 0;
+  private lastShootSfxAt = 0;
   private lastXpSfxAt = 0;
   private lastPillarSfxAt = 0;
   private xpChainCount = 0;
@@ -500,97 +502,20 @@ class SolarisAudio {
     }
   }
 
-  /** Layered Hero-Specific Primary Attack SFX */
+  /** Layered Hero-Specific Primary Attack SFX — zero bubbly pitch-drop blips! */
   playHeroPrimary(heroId: HeroId): void {
     if (heroId === 'paladin') {
       this.playSlash(false);
     } else if (heroId === 'berserker') {
       this.playSlash(true);
     } else if (heroId === 'reaper') {
-      this.safeSfx((bus, now) => {
-        const ctx = bus.ctx;
-        const noise = coreAudio.getNoiseBuffer();
-        if (noise) {
-          const src = ctx.createBufferSource();
-          src.buffer = noise;
-          const bp = ctx.createBiquadFilter();
-          bp.type = 'bandpass';
-          bp.frequency.setValueAtTime(jitter(3200), now);
-          bp.frequency.exponentialRampToValueAtTime(1100, now + 0.06);
-          bp.Q.value = 3.0;
-          const ng = ctx.createGain();
-          ng.gain.setValueAtTime(0.14, now);
-          ng.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
-          src.connect(bp);
-          bp.connect(ng);
-          this.connectSfx(ng, bus, 0.25);
-          src.start(now, Math.random() * 0.5, 0.075);
-        }
-        const osc = ctx.createOscillator();
-        const og = ctx.createGain();
-        osc.type = 'triangle';
-        osc.frequency.setValueAtTime(jitter(1280), now);
-        osc.frequency.exponentialRampToValueAtTime(420, now + 0.055);
-        og.gain.setValueAtTime(0.08, now);
-        og.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
-        osc.connect(og);
-        this.connectSfx(og, bus, 0.25);
-        osc.start(now);
-        osc.stop(now + 0.065);
-      });
+      this.playShoot('dagger');
     } else if (heroId === 'archer') {
-      this.safeSfx((bus, now) => {
-        const ctx = bus.ctx;
-        // Crisp bowstring snap + bright starbeam whistle
-        const osc = ctx.createOscillator();
-        const og = ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(jitter(1420), now);
-        osc.frequency.exponentialRampToValueAtTime(520, now + 0.09);
-        og.gain.setValueAtTime(0.11, now);
-        og.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
-        osc.connect(og);
-        this.connectSfx(og, bus, 0.35);
-        osc.start(now);
-        osc.stop(now + 0.1);
-
-        const snap = ctx.createOscillator();
-        const sg = ctx.createGain();
-        snap.type = 'triangle';
-        snap.frequency.setValueAtTime(jitter(360), now);
-        snap.frequency.exponentialRampToValueAtTime(140, now + 0.045);
-        sg.gain.setValueAtTime(0.12, now);
-        sg.gain.exponentialRampToValueAtTime(0.001, now + 0.05);
-        snap.connect(sg);
-        this.connectSfx(sg, bus, 0.15);
-        snap.start(now);
-        snap.stop(now + 0.055);
-      });
+      this.playShoot('bow');
     } else if (heroId === 'engineer') {
-      this.safeSfx((bus, now) => {
-        const ctx = bus.ctx;
-        // Punchy resonant plasma thump
-        const osc = ctx.createOscillator();
-        const lp = ctx.createBiquadFilter();
-        const gain = ctx.createGain();
-        osc.type = 'sawtooth';
-        osc.frequency.setValueAtTime(jitter(420), now);
-        osc.frequency.exponentialRampToValueAtTime(120, now + 0.1);
-        lp.type = 'lowpass';
-        lp.frequency.setValueAtTime(1800, now);
-        lp.frequency.exponentialRampToValueAtTime(280, now + 0.1);
-        lp.Q.value = 4.2;
-        gain.gain.setValueAtTime(0.13, now);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
-        osc.connect(lp);
-        lp.connect(gain);
-        this.connectSfx(gain, bus, 0.25);
-        osc.start(now);
-        osc.stop(now + 0.12);
-      });
+      this.playShoot('plasma');
     } else {
-      // Oracle spear energy whistle
-      this.playShoot(780);
+      this.playShoot('spear');
     }
   }
 
@@ -791,30 +716,175 @@ class SolarisAudio {
     });
   }
 
-  playShoot(pitch = 720): void {
+  /**
+   * Weapon-tailored dry & crisp ranged SFX using filtered noise + short transients.
+   * Throttled (60ms) with subtle pitch jitter so rapid fire never becomes bubbly or fatiguing.
+   */
+  playShoot(pitchOrType: number | ShootWeaponType = 'auto', explicitType?: ShootWeaponType): void {
+    const weaponType: ShootWeaponType =
+      explicitType ?? (typeof pitchOrType === 'string' ? pitchOrType : 'auto');
+    const nowMs = performance.now();
+    const minGap = weaponType === 'bowCharged' ? 0 : 60;
+    if (nowMs - this.lastShootSfxAt < minGap) return;
+    this.lastShootSfxAt = nowMs;
+
     this.safeSfx((bus, now) => {
       const ctx = bus.ctx;
-      const base = jitter(pitch, 0.06);
-      const osc = ctx.createOscillator();
-      const filter = ctx.createBiquadFilter();
-      const gain = ctx.createGain();
+      const noise = coreAudio.getNoiseBuffer();
 
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(base, now);
-      osc.frequency.exponentialRampToValueAtTime(base * 0.36, now + 0.085);
+      if (weaponType === 'bow' || weaponType === 'bowCharged') {
+        const charged = weaponType === 'bowCharged';
+        // 1. Taut bowstring pluck (short dry bandpass snap, no downward pitch bloop)
+        if (noise) {
+          const strSrc = ctx.createBufferSource();
+          strSrc.buffer = noise;
+          const bp = ctx.createBiquadFilter();
+          bp.type = 'bandpass';
+          bp.frequency.setValueAtTime(jitter(charged ? 760 : 940, 0.08), now);
+          bp.Q.value = 3.4;
+          const sg = ctx.createGain();
+          sg.gain.setValueAtTime(charged ? 0.16 : 0.11, now);
+          sg.gain.exponentialRampToValueAtTime(0.001, now + 0.032);
+          strSrc.connect(bp);
+          bp.connect(sg);
+          this.connectSfx(sg, bus, 0.15);
+          strSrc.start(now, Math.random() * 0.6, 0.036);
 
-      filter.type = 'bandpass';
-      filter.frequency.setValueAtTime(base * 2.1, now);
-      filter.Q.value = 1.6;
+          // 2. Crisp air-slicing arrow whoosh (highpass noise)
+          const airSrc = ctx.createBufferSource();
+          airSrc.buffer = noise;
+          const hp = ctx.createBiquadFilter();
+          hp.type = 'highpass';
+          hp.frequency.setValueAtTime(jitter(charged ? 2600 : 3400, 0.09), now);
+          const ag = ctx.createGain();
+          ag.gain.setValueAtTime(0.001, now);
+          ag.gain.linearRampToValueAtTime(charged ? 0.14 : 0.085, now + 0.008);
+          ag.gain.exponentialRampToValueAtTime(0.001, now + (charged ? 0.085 : 0.052));
+          airSrc.connect(hp);
+          hp.connect(ag);
+          this.connectSfx(ag, bus, 0.22);
+          airSrc.start(now, Math.random() * 0.5, 0.09);
+        }
 
-      gain.gain.setValueAtTime(0.095, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+        // 3. Brief woody string transient + rich resonant chord on 5-Focus Charged Starbeam
+        const tick = ctx.createOscillator();
+        const tg = ctx.createGain();
+        tick.type = 'triangle';
+        tick.frequency.setValueAtTime(jitter(420, 0.06), now);
+        tg.gain.setValueAtTime(charged ? 0.085 : 0.048, now);
+        tg.gain.exponentialRampToValueAtTime(0.001, now + 0.022);
+        tick.connect(tg);
+        this.connectSfx(tg, bus, 0.1);
+        tick.start(now);
+        tick.stop(now + 0.026);
 
-      osc.connect(filter);
-      filter.connect(gain);
-      this.connectSfx(gain, bus, 0.25);
-      osc.start(now);
-      osc.stop(now + 0.095);
+        if (charged) {
+          [220, 659.25].forEach((f, idx) => {
+            const res = ctx.createOscillator();
+            const lp = ctx.createBiquadFilter();
+            const rg = ctx.createGain();
+            res.type = idx === 0 ? 'triangle' : 'sine';
+            res.frequency.setValueAtTime(jitter(f, 0.02), now);
+            lp.type = 'lowpass';
+            lp.frequency.value = 1600;
+            rg.gain.setValueAtTime(idx === 0 ? 0.12 : 0.065, now);
+            rg.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+            res.connect(lp);
+            lp.connect(rg);
+            this.connectSfx(rg, bus, 0.45);
+            res.start(now);
+            res.stop(now + 0.16);
+          });
+        }
+      } else if (weaponType === 'spear') {
+        // Selene: Crisp glass/radiant energy slice (NO downward bloop!)
+        if (noise) {
+          const src = ctx.createBufferSource();
+          src.buffer = noise;
+          const hp = ctx.createBiquadFilter();
+          hp.type = 'bandpass';
+          hp.frequency.setValueAtTime(jitter(2850, 0.09), now);
+          hp.Q.value = 2.2;
+          const ng = ctx.createGain();
+          ng.gain.setValueAtTime(0.11, now);
+          ng.gain.exponentialRampToValueAtTime(0.001, now + 0.048);
+          src.connect(hp);
+          hp.connect(ng);
+          this.connectSfx(ng, bus, 0.25);
+          src.start(now, Math.random() * 0.5, 0.052);
+        }
+        [1680, 2520].forEach((f, idx) => {
+          const osc = ctx.createOscillator();
+          const g = ctx.createGain();
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(jitter(f, 0.04), now);
+          g.gain.setValueAtTime(idx === 0 ? 0.042 : 0.024, now);
+          g.gain.exponentialRampToValueAtTime(0.001, now + 0.044);
+          osc.connect(g);
+          this.connectSfx(g, bus, 0.3);
+          osc.start(now);
+          osc.stop(now + 0.048);
+        });
+      } else if (weaponType === 'dagger') {
+        // Kael: Ultra-short sharp metallic dagger flick
+        if (noise) {
+          const src = ctx.createBufferSource();
+          src.buffer = noise;
+          const hp = ctx.createBiquadFilter();
+          hp.type = 'highpass';
+          hp.frequency.setValueAtTime(jitter(3900, 0.1), now);
+          const ng = ctx.createGain();
+          ng.gain.setValueAtTime(0.105, now);
+          ng.gain.exponentialRampToValueAtTime(0.001, now + 0.036);
+          src.connect(hp);
+          hp.connect(ng);
+          this.connectSfx(ng, bus, 0.18);
+          src.start(now, Math.random() * 0.6, 0.04);
+        }
+        const tick = ctx.createOscillator();
+        const tg = ctx.createGain();
+        tick.type = 'triangle';
+        tick.frequency.setValueAtTime(jitter(2900, 0.06), now);
+        tg.gain.setValueAtTime(0.042, now);
+        tg.gain.exponentialRampToValueAtTime(0.001, now + 0.022);
+        tick.connect(tg);
+        this.connectSfx(tg, bus, 0.22);
+        tick.start(now);
+        tick.stop(now + 0.025);
+      } else {
+        // Solon Plasma, Turrets & Homing Auto-Bolts: quiet, dry, punchy short pulse
+        const isAuto = weaponType === 'auto';
+        if (noise) {
+          const src = ctx.createBufferSource();
+          src.buffer = noise;
+          const bp = ctx.createBiquadFilter();
+          bp.type = 'bandpass';
+          bp.frequency.setValueAtTime(jitter(isAuto ? 1150 : 780, 0.12), now);
+          bp.Q.value = 1.8;
+          const ng = ctx.createGain();
+          ng.gain.setValueAtTime(isAuto ? 0.062 : 0.09, now);
+          ng.gain.exponentialRampToValueAtTime(0.001, now + 0.034);
+          src.connect(bp);
+          bp.connect(ng);
+          this.connectSfx(ng, bus, 0.12);
+          src.start(now, Math.random() * 0.6, 0.038);
+        }
+        const sub = ctx.createOscillator();
+        const lp = ctx.createBiquadFilter();
+        const sg = ctx.createGain();
+        sub.type = 'triangle';
+        sub.frequency.setValueAtTime(jitter(isAuto ? 190 : 148, 0.08), now);
+        sub.frequency.exponentialRampToValueAtTime(72, now + 0.035);
+        lp.type = 'lowpass';
+        lp.frequency.value = 360;
+        sg.gain.setValueAtTime(isAuto ? 0.05 : 0.085, now);
+        sg.gain.exponentialRampToValueAtTime(0.001, now + 0.038);
+        sub.connect(lp);
+        lp.connect(sg);
+        this.connectSfx(sg, bus, 0.1);
+        sub.start(now);
+        sub.stop(now + 0.042);
+      }
     });
   }
 
