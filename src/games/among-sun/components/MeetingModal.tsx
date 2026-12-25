@@ -376,6 +376,12 @@ export const MeetingModal: React.FC<MeetingModalProps> = ({
                 return (
                   <div
                     key={a.id}
+                    onClick={() => {
+                      if (canVote && a.alive && !isSelected) {
+                        amongAudio.playClick();
+                        setSelectedVote(a.id);
+                      }
+                    }}
                     className={`relative flex flex-col justify-between gap-2 rounded-xl border p-2.5 transition-all duration-200 ${
                       !a.alive
                         ? 'border-slate-700/50 bg-[#0B1220]/75 opacity-60'
@@ -385,7 +391,9 @@ export const MeetingModal: React.FC<MeetingModalProps> = ({
                             ? 'border-cyan-400/80 bg-[#15253E] shadow-[0_0_18px_rgba(34,211,238,0.2)]'
                             : isRevealPhase && votersForThis.length > 0
                               ? 'border-rose-500/50 bg-rose-950/25'
-                              : 'border-slate-400/16 bg-[#141F34]/95 hover:border-slate-400/35'
+                              : canVote
+                                ? 'border-slate-400/18 bg-[#141F34]/95 hover:border-cyan-400/55 cursor-pointer'
+                                : 'border-slate-400/16 bg-[#141F34]/95'
                     }`}
                   >
                     {isVerdictEjected && (
@@ -413,7 +421,7 @@ export const MeetingModal: React.FC<MeetingModalProps> = ({
                         </div>
 
                         <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
                             <span
                               className={`truncate text-xs sm:text-[13px] font-extrabold ${
                                 isImpostorAlly ? 'text-rose-400' : 'text-white'
@@ -422,6 +430,14 @@ export const MeetingModal: React.FC<MeetingModalProps> = ({
                               {a.name}
                               {a.id === view.myId ? ' (Sen)' : ''}
                             </span>
+                            {a.alive && hasVoted && !isRevealPhase && (
+                              <span
+                                title="Bu oyuncu oyunu kullandı"
+                                className="inline-flex items-center rounded border border-emerald-400/40 bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[9px] font-black text-emerald-300"
+                              >
+                                ✓ OYLADI
+                              </span>
+                            )}
                             {a.alive && !isRevealPhase && (isSpeaking || isTypingNow) && (
                               <span className="inline-flex items-center rounded-full bg-cyan-400/15 px-1.5 py-0.5 text-[9px] font-bold text-cyan-300 animate-pulse">
                                 {isTypingNow ? '✎' : '💬'}
@@ -429,32 +445,32 @@ export const MeetingModal: React.FC<MeetingModalProps> = ({
                             )}
                           </div>
 
-                          {/* Status Row: Dead / Voted / Vote Action / Color */}
+                          {/* Status Row: Dead / Interactive Vote Controls (ALWAYS available while canVote!) / Color */}
                           <div className="mt-1 flex flex-wrap items-center gap-1.5">
                             {!a.alive ? (
                               <span className="inline-flex items-center gap-1 rounded-md border border-rose-500/45 bg-rose-500/15 px-2 py-0.5 font-mono text-[10px] font-black text-rose-300">
                                 × ÖLÜ
-                              </span>
-                            ) : hasVoted && !isRevealPhase ? (
-                              <span className="inline-flex items-center gap-1 rounded-md border border-emerald-400/45 bg-emerald-500/15 px-2 py-0.5 font-mono text-[10px] font-black text-emerald-300">
-                                ✓ OYLADI
                               </span>
                             ) : canVote ? (
                               isSelected ? (
                                 <div className="flex items-center gap-1">
                                   <button
                                     type="button"
-                                    onClick={() => {
+                                    onClick={(e) => {
+                                      e.stopPropagation();
                                       onVote(a.id);
                                       setSelectedVote(null);
                                     }}
-                                    className="inline-flex items-center gap-1 rounded-md bg-emerald-500 px-2 py-0.5 font-mono text-[10px] font-black text-[#03140b] hover:bg-emerald-400 cursor-pointer"
+                                    className="inline-flex items-center gap-1 rounded-md bg-emerald-500 px-2.5 py-0.5 font-mono text-[10px] font-black text-[#03140b] hover:bg-emerald-400 cursor-pointer"
                                   >
                                     <Check className="h-3 w-3" /> Onayla
                                   </button>
                                   <button
                                     type="button"
-                                    onClick={() => setSelectedVote(null)}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setSelectedVote(null);
+                                    }}
                                     className="rounded-md border border-rose-500/50 bg-rose-950/70 p-0.5 text-rose-300 hover:bg-rose-900 cursor-pointer"
                                     title="Vazgeç"
                                   >
@@ -464,7 +480,11 @@ export const MeetingModal: React.FC<MeetingModalProps> = ({
                               ) : (
                                 <button
                                   type="button"
-                                  onClick={() => setSelectedVote(a.id)}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    amongAudio.playClick();
+                                    setSelectedVote(a.id);
+                                  }}
                                   className="rounded-md border border-cyan-400/60 bg-cyan-400/15 px-2.5 py-0.5 font-mono text-[10px] font-black text-cyan-200 transition hover:bg-cyan-400/25 hover:border-cyan-300 cursor-pointer"
                                 >
                                   [ OYLA ]
@@ -483,7 +503,7 @@ export const MeetingModal: React.FC<MeetingModalProps> = ({
                         </div>
                       </div>
 
-                      {/* Right Corner Icon: Caller Megaphone / Voted Stamp Emblem / Reveal Count */}
+                      {/* Right Corner Icon: Caller Megaphone / Interactive Vote Stamp Button / Reveal Count */}
                       <div className="flex shrink-0 items-center gap-1.5">
                         {isCaller && a.alive && !isRevealPhase && (
                           <span
@@ -493,13 +513,28 @@ export const MeetingModal: React.FC<MeetingModalProps> = ({
                             <Megaphone className="h-3.5 w-3.5" />
                           </span>
                         )}
-                        {a.alive && hasVoted && !isRevealPhase && (
-                          <span
-                            title="Oy Kullandı"
-                            className="flex h-8 w-8 items-center justify-center rounded-full border border-emerald-400/35 bg-emerald-500/10 text-emerald-400/75"
+                        {a.alive && canVote && (
+                          <button
+                            type="button"
+                            title={isSelected ? `${a.name} için oyu onayla` : `${a.name} oyuncusuna oy ver`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (isSelected) {
+                                onVote(a.id);
+                                setSelectedVote(null);
+                              } else {
+                                amongAudio.playClick();
+                                setSelectedVote(a.id);
+                              }
+                            }}
+                            className={`flex h-8 w-8 items-center justify-center rounded-full border transition active:scale-95 cursor-pointer ${
+                              isSelected
+                                ? 'border-emerald-400 bg-emerald-500 text-[#03140b] shadow-[0_0_14px_rgba(16,185,129,0.5)] hover:bg-emerald-400'
+                                : 'border-cyan-400/55 bg-cyan-400/15 text-cyan-300 hover:border-cyan-300 hover:bg-cyan-400/25'
+                            }`}
                           >
                             <Stamp className="h-4 w-4" />
-                          </span>
+                          </button>
                         )}
                         {isRevealPhase && votersForThis.length > 0 && (
                           <span className="rounded-lg border border-rose-500/60 bg-rose-500/25 px-2 py-0.5 font-mono text-xs font-black tabular-nums text-rose-100">
