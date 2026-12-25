@@ -49,6 +49,25 @@ export function getSupabaseClient(): SupabaseClient | null {
 }
 
 /**
+ * Returns the authenticated (non-anonymous) user ID if the player is signed in
+ * with a real email/password account, or null otherwise.
+ */
+export async function getSignedInUserId(): Promise<string | null> {
+  const client = getSupabaseClient();
+  if (!client) return null;
+  try {
+    const { data } = await client.auth.getSession();
+    const user = data?.session?.user;
+    if (user && !user.is_anonymous && user.email) {
+      return user.id;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Ensures the browser has a lightweight anonymous Supabase Auth session so RLS
  * ownership checks (`auth.uid()`) work seamlessly without asking players for passwords.
  */

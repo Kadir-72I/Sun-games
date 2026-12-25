@@ -79,7 +79,7 @@ export const GlobalAccountModal: React.FC<GlobalAccountModalProps> = ({ onClose 
     if (!client) return;
     await client.auth.signOut();
     setUserEmail(null);
-    setMsg({ text: 'Oturum kapatıldı.', ok: true });
+    onClose();
   };
 
   return (

@@ -1,6 +1,6 @@
 import type { MpPlayerProfile } from './mpProfile';
 import type { MpGameKey } from './mpUtils';
-import { ensureSupabaseUser, getSupabaseClient } from './supabaseClient';
+import { ensureSupabaseUser, getSignedInUserId, getSupabaseClient } from './supabaseClient';
 
 export interface CloudRoomRecord {
   code: string;
@@ -320,7 +320,7 @@ export async function recordCloudMatchResult(params: {
 export async function pushCloudGameSave(gameId: string, data: unknown): Promise<boolean> {
   const client = getSupabaseClient();
   if (!client) return false;
-  const uid = await ensureSupabaseUser();
+  const uid = await getSignedInUserId();
   if (!uid) return false;
   try {
     const { error } = await client.from('sun_game_saves').upsert(
@@ -341,7 +341,7 @@ export async function pushCloudGameSave(gameId: string, data: unknown): Promise<
 export async function pullAllCloudGameSaves(): Promise<Record<string, unknown>> {
   const client = getSupabaseClient();
   if (!client) return {};
-  const uid = await ensureSupabaseUser();
+  const uid = await getSignedInUserId();
   if (!uid) return {};
   try {
     const { data, error } = await client
@@ -364,7 +364,7 @@ export async function pullAllCloudGameSaves(): Promise<Record<string, unknown>> 
 export async function clearCloudGameSaves(gameId?: string): Promise<void> {
   const client = getSupabaseClient();
   if (!client) return;
-  const uid = await ensureSupabaseUser();
+  const uid = await getSignedInUserId();
   if (!uid) return;
   try {
     let q = client.from('sun_game_saves').delete().eq('user_id', uid);

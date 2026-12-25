@@ -1,15 +1,21 @@
 import { useEffect, useState } from 'react';
 import { probeServerPool } from './engine/mpServerPool';
 import { readUrlInvite, storePendingInvite } from './engine/mpUtils';
+import { syncSavesFromCloud } from './engine/storage';
+import { getSupabaseClient, isSupabaseConfigured } from './engine/supabaseClient';
 import { GAME_REGISTRY, getGameById } from './games/registry';
+import { AuthScreen } from './portal/AuthScreen';
 import { ErrorBoundary } from './portal/ErrorBoundary';
 import { GameShell } from './portal/GameShell';
 import { PartyProvider } from './portal/PartyContext';
 import { applyPortalThemeToDom, getPortalTheme } from './portal/portalTheme';
-import { SunGamesPortal } from './portal/SunGamesPortal';
+import { SunGamesPortal, SunMark } from './portal/SunGamesPortal';
 
 export function App() {
   const [activeGameId, setActiveGameId] = useState<string | null>(null);
+  const [authStatus, setAuthStatus] = useState<'loading' | 'signed-in' | 'signed-out'>(() =>
+    isSupabaseConfigured() ? 'loading' : 'signed-in',
+  );
   const activeGame = activeGameId ? getGameById(activeGameId) : undefined;
 
   useEffect(() => {
@@ -22,12 +28,64 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    const client = getSupabaseClient();
+    if (!client) {
+      setAuthStatus('signed-in');
+      return;
+    }
+
+    let alive = true;
+    const evaluateSession = (session: { user?: { is_anonymous?: boolean; email?: string | null } } | null) => {
+      if (!alive) return;
+      const user = session?.user;
+      if (user && !user.is_anonymous && user.email) {
+        setAuthStatus('signed-in');
+        void syncSavesFromCloud();
+      } else {
+        setAuthStatus('signed-out');
+        setActiveGameId(null);
+      }
+    };
+
+    void client.auth.getSession().then(({ data }) => evaluateSession(data.session));
+
+    const { data: sub } = client.auth.onAuthStateChange((_event, session) => {
+      evaluateSession(session);
+    });
+
+    return () => {
+      alive = false;
+      sub.subscription.unsubscribe();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (authStatus !== 'signed-in') return;
     const invite = readUrlInvite();
     if (invite && getGameById(invite.gameId)) {
       storePendingInvite(invite);
       setActiveGameId(invite.gameId);
     }
-  }, []);
+  }, [authStatus]);
+
+  if (authStatus === 'loading') {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-[var(--p-bg)] text-[var(--p-text)]">
+        <SunMark className="h-10 w-10 animate-pulse" theme={getPortalTheme()} />
+        <div className="text-xs font-semibold tracking-wider text-[var(--p-text-muted)]">
+          SUN GAMES YÜKLENİYOR...
+        </div>
+      </div>
+    );
+  }
+
+  if (authStatus === 'signed-out') {
+    return (
+      <ErrorBoundary fallbackTitle="Sun Games Giriş Hatası" onResetToPortal={() => window.location.reload()}>
+        <AuthScreen onAuthenticated={() => setAuthStatus('signed-in')} />
+      </ErrorBoundary>
+    );
+  }
 
   return (
     <ErrorBoundary
