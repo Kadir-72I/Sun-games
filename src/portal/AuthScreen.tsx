@@ -1,26 +1,22 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   CheckCircle2,
   Cloud,
   Eye,
   EyeOff,
-  Gamepad2,
-  Globe,
   Lock,
-  LogIn,
   Mail,
-  ShieldCheck,
-  Sparkles,
+  Moon,
+  Sun,
   User,
-  UserPlus,
 } from 'lucide-react';
 import { loadMpProfile, updateMpProfile } from '../engine/mpProfile';
 import { syncSavesFromCloud } from '../engine/storage';
 import { getSupabaseClient } from '../engine/supabaseClient';
 import { syncCloudProfile } from '../engine/supabaseDirectory';
 import { GAME_REGISTRY } from '../games/registry';
-import { PORTAL_THEMES, usePortalTheme } from './portalTheme';
+import { usePortalTheme, type PortalThemeId } from './portalTheme';
 import { SnowfallCanvas } from './SnowfallCanvas';
 import { SunMark } from './SunGamesPortal';
 
@@ -60,9 +56,27 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ text: string; tone: 'error' | 'success' | 'info' } | null>(null);
+  const [slideIdx, setSlideIdx] = useState(0);
 
   const isSnow = theme === 'winter-snow';
-  const featuredCovers = GAME_REGISTRY.filter((g) => g.coverImage).slice(0, 4);
+  const nextTheme: PortalThemeId = isSnow ? 'christmas-red' : 'winter-snow';
+
+  const showcaseGames = useMemo(
+    () => GAME_REGISTRY.filter((g) => Boolean(g.coverImage)),
+    [],
+  );
+
+  useEffect(() => {
+    if (showcaseGames.length <= 1) return;
+    const id = window.setInterval(() => {
+      if (!document.hidden) {
+        setSlideIdx((prev) => (prev + 1) % showcaseGames.length);
+      }
+    }, 6000);
+    return () => window.clearInterval(id);
+  }, [showcaseGames.length]);
+
+  const currentShowcase = showcaseGames[slideIdx] ?? showcaseGames[0];
 
   const switchMode = (next: 'login' | 'signup') => {
     setMode(next);
@@ -141,321 +155,315 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
   };
 
   return (
-    <div className="relative flex min-h-screen w-full flex-col overflow-x-hidden bg-[var(--p-bg)] text-[var(--p-text)] transition-colors duration-200">
-      <SnowfallCanvas enabled theme={theme} />
-
-      {/* Soft festive radial ambient glows */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none fixed inset-0 z-0"
-        style={{
-          background: isSnow
-            ? 'radial-gradient(circle at 18% 20%, rgba(220,38,38,0.10), transparent 45%), radial-gradient(circle at 82% 80%, rgba(220,38,38,0.08), transparent 42%)'
-            : 'radial-gradient(circle at 16% 18%, rgba(220,38,38,0.28), transparent 44%), radial-gradient(circle at 85% 78%, rgba(255,255,255,0.08), transparent 40%)',
-        }}
-      />
-
-      {/* Top minimal bar */}
-      <header className="relative z-10 mx-auto flex w-full max-w-6xl items-center justify-between px-5 pt-5">
-        <div className="flex items-center gap-2.5">
-          <SunMark className="h-8 w-8 shrink-0" theme={theme} />
-          <div className="leading-none">
-            <div className="font-display text-sm font-extrabold tracking-[0.16em] text-[var(--p-text-strong)]">
+    <div className="relative flex min-h-screen w-full overflow-hidden bg-[var(--p-bg)] text-[var(--p-text)] transition-colors duration-200">
+      {/* LEFT FORM PANEL */}
+      <aside className="relative z-20 flex min-h-screen w-full flex-col border-r border-[var(--p-border)] bg-[var(--p-bg)] lg:w-[38%] lg:min-w-[440px] lg:max-w-[500px]">
+        {/* Top Minimal Brand & Theme Bar */}
+        <header className="flex h-16 shrink-0 items-center justify-between border-b border-[var(--p-border)] px-6 sm:px-8">
+          <div className="flex items-center gap-2.5">
+            <SunMark className="h-7 w-7 shrink-0" theme={theme} />
+            <span className="font-display text-sm font-bold tracking-[0.14em] text-[var(--p-text-strong)]">
               SUN GAMES
-            </div>
-            <div className="mt-0.5 flex items-center gap-1 font-mono-num text-[10px] font-semibold text-[var(--p-accent-bright)]">
-              <Sparkles className="h-2.5 w-2.5" />
-              YILBAŞI 2027 • SUNSTUDIO.COM.TR
-            </div>
+            </span>
           </div>
-        </div>
 
-        {/* Theme switcher */}
-        <div
-          className="flex items-center gap-1 rounded-lg border border-[var(--p-border-strong)] bg-[var(--p-surface)]/90 p-1 backdrop-blur-md"
-          role="group"
-          aria-label="Tema seçici"
-        >
-          {PORTAL_THEMES.map((t) => {
-            const active = theme === t.id;
-            return (
+          <button
+            type="button"
+            onClick={() => setTheme(nextTheme)}
+            title={isSnow ? 'Noel Kırmızı (Koyu) temaya geç' : 'Kar Beyazı (Açık) temaya geç'}
+            aria-label={isSnow ? 'Noel Kırmızı temaya geç' : 'Kar Beyazı temaya geç'}
+            className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-[var(--p-border)] bg-[var(--p-input)] text-[var(--p-text-muted)] transition hover:bg-[var(--p-ghost-hover)] hover:text-[var(--p-text-strong)] cursor-pointer"
+          >
+            {isSnow ? <Moon className="h-3.5 w-3.5" /> : <Sun className="h-3.5 w-3.5" />}
+          </button>
+        </header>
+
+        {/* Vertically Centered Form Block */}
+        <div className="flex flex-1 flex-col justify-center px-7 py-10 sm:px-11">
+          <div className="mx-auto w-full max-w-[360px]">
+            <div className="space-y-1.5">
+              <h1 className="font-display text-[28px] sm:text-[30px] font-bold tracking-tight leading-tight text-[var(--p-text-strong)]">
+                {mode === 'login' ? 'Tekrar hoş geldin' : 'Hesap oluştur'}
+              </h1>
+              <p className="text-[13px] leading-relaxed text-[var(--p-text-muted)]">
+                {mode === 'login'
+                  ? 'Oyunlarına ve bulut kayıtlarına kaldığın yerden devam et.'
+                  : 'Tek hesapla tüm oyun ilerlemelerin bulutta güvende kalsın.'}
+              </p>
+            </div>
+
+            {/* Minimalist Underline Mode Tabs */}
+            <div
+              role="tablist"
+              aria-label="Hesap işlemi"
+              className="mt-7 flex items-center gap-6 border-b border-[var(--p-border)]"
+            >
               <button
-                key={t.id}
                 type="button"
-                onClick={() => setTheme(t.id)}
-                className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-bold transition cursor-pointer ${
-                  active
-                    ? 'bg-[var(--p-accent)] text-[var(--p-accent-text)] shadow-sm'
-                    : 'text-[var(--p-text-muted)] hover:bg-[var(--p-surface-hover)] hover:text-[var(--p-text-strong)]'
+                role="tab"
+                aria-selected={mode === 'login'}
+                onClick={() => switchMode('login')}
+                className={`relative pb-2.5 text-[13px] font-semibold transition cursor-pointer ${
+                  mode === 'login'
+                    ? 'text-[var(--p-text-strong)]'
+                    : 'text-[var(--p-text-muted)] hover:text-[var(--p-text-strong)]'
                 }`}
               >
-                <span
-                  className="h-2.5 w-2.5 rounded-full border"
-                  style={{
-                    background: `linear-gradient(135deg, ${t.swatchBg} 50%, ${t.swatchAccent} 50%)`,
-                    borderColor: active ? 'currentColor' : 'rgba(128,128,128,0.45)',
-                  }}
-                />
-                {t.name}
-              </button>
-            );
-          })}
-        </div>
-      </header>
-
-      {/* Main split layout */}
-      <main className="relative z-10 mx-auto flex w-full max-w-6xl flex-1 flex-col items-center justify-center gap-10 px-5 py-8 lg:flex-row lg:items-center lg:justify-between lg:gap-14">
-        {/* Left Hero Showcase */}
-        <section className="hidden w-full max-w-xl flex-col gap-6 lg:flex">
-          <div className="inline-flex w-fit items-center gap-2 rounded-full border border-[var(--p-accent-border)] bg-[var(--p-accent-soft)] px-3.5 py-1 text-xs font-bold text-[var(--p-text-strong)]">
-            <ShieldCheck className="h-3.5 w-3.5 text-[var(--p-accent-bright)]" />
-            Tek Hesap • Bulut Kayıt • Çoklu Sunucu
-          </div>
-
-          <div className="space-y-3">
-            <h1 className="font-display text-4xl font-extrabold leading-[1.1] tracking-tight text-[var(--p-text-strong)] xl:text-[42px]">
-              Oyun kütüphanen <br />
-              <span className="text-[var(--p-accent)]">her cihazda</span> seninle.
-            </h1>
-            <p className="max-w-lg text-sm leading-relaxed text-[var(--p-text-muted)]">
-              Sun Games hesabınla giriş yap; tüm oyun ilerlemelerin, ELO puanın, başarımların ve
-              silah skinlerin otomatik olarak Supabase bulutuna kaydedilsin.
-            </p>
-          </div>
-
-          {/* 3 Feature cards */}
-          <div className="grid grid-cols-3 gap-3">
-            <div className="rounded-xl border border-[var(--p-border)] bg-[var(--p-surface)]/85 p-3.5 backdrop-blur-md">
-              <Cloud className="mb-2 h-4 w-4 text-[var(--p-accent)]" />
-              <div className="text-xs font-bold text-[var(--p-text-strong)]">Bulut Kayıt</div>
-              <p className="mt-1 text-[11px] leading-snug text-[var(--p-text-muted)]">
-                Yalnızca hesabına özel şifreli bulut senkronizasyonu.
-              </p>
-            </div>
-            <div className="rounded-xl border border-[var(--p-border)] bg-[var(--p-surface)]/85 p-3.5 backdrop-blur-md">
-              <Gamepad2 className="mb-2 h-4 w-4 text-[var(--p-accent)]" />
-              <div className="text-xs font-bold text-[var(--p-text-strong)]">
-                {GAME_REGISTRY.length} Özel Oyun
-              </div>
-              <p className="mt-1 text-[11px] leading-snug text-[var(--p-text-muted)]">
-                SUN STRIKE 2, Among Sun, Monopoly ve daha fazlası.
-              </p>
-            </div>
-            <div className="rounded-xl border border-[var(--p-border)] bg-[var(--p-surface)]/85 p-3.5 backdrop-blur-md">
-              <Globe className="mb-2 h-4 w-4 text-[var(--p-accent)]" />
-              <div className="text-xs font-bold text-[var(--p-text-strong)]">P2P &amp; Ev PC</div>
-              <p className="mt-1 text-[11px] leading-snug text-[var(--p-text-muted)]">
-                Render, Ev sunucusu ve WebRTC P2P ile minimum ping.
-              </p>
-            </div>
-          </div>
-
-          {/* Mini game cover strip */}
-          {featuredCovers.length > 0 && (
-            <div className="grid grid-cols-4 gap-2.5 pt-1">
-              {featuredCovers.map((g) => (
-                <div
-                  key={g.id}
-                  className="group relative overflow-hidden rounded-lg border border-[var(--p-border)] bg-[var(--p-surface-2)] shadow-md"
-                >
-                  <img
-                    src={g.coverImage}
-                    alt={g.title}
-                    className="h-20 w-full object-cover transition duration-300 group-hover:scale-105"
+                Giriş Yap
+                {mode === 'login' && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute inset-x-0 -bottom-px h-[2px] rounded-full bg-[var(--p-accent)]"
                   />
-                  <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/45 to-transparent px-2 pb-1.5 pt-4">
-                    <div className="truncate text-[10px] font-bold text-white">{g.title}</div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-
-        {/* Right Auth Card */}
-        <section className="w-full max-w-[430px] shrink-0">
-          <div className="relative overflow-hidden rounded-2xl border border-[var(--p-border-strong)] bg-[var(--p-surface)]/95 shadow-[0_24px_70px_rgba(0,0,0,0.45)] backdrop-blur-xl">
-            {/* Festive top accent bar */}
-            <div
-              className="h-1.5 w-full"
-              style={{
-                background: 'linear-gradient(90deg, #dc2626 0%, #ffffff 50%, #dc2626 100%)',
-              }}
-            />
-
-            <div className="p-6 sm:p-7">
-              <div className="mb-5 text-center">
-                <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-xl border border-[var(--p-accent-border)] bg-[var(--p-accent-soft)] shadow-inner">
-                  {mode === 'login' ? (
-                    <LogIn className="h-6 w-6 text-[var(--p-accent-bright)]" />
-                  ) : (
-                    <UserPlus className="h-6 w-6 text-[var(--p-accent-bright)]" />
-                  )}
-                </div>
-                <h2 className="font-display text-xl font-extrabold text-[var(--p-text-strong)]">
-                  {mode === 'login' ? 'Tekrar Hoş Geldin!' : 'Sun Games Hesabı Oluştur'}
-                </h2>
-                <p className="mt-1 text-xs text-[var(--p-text-muted)]">
-                  {mode === 'login'
-                    ? 'Devam etmek ve bulut kayıtlarını yüklemek için giriş yap.'
-                    : 'Kayıt ol, tüm oyun ilerlemelerin bulutta güvende kalsın.'}
-                </p>
-              </div>
-
-              {/* Mode Switch Tabs */}
-              <div className="mb-5 grid grid-cols-2 gap-1 rounded-xl border border-[var(--p-border)] bg-[var(--p-input)] p-1">
-                <button
-                  type="button"
-                  onClick={() => switchMode('login')}
-                  className={`inline-flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-bold transition cursor-pointer ${
-                    mode === 'login'
-                      ? 'bg-[var(--p-accent)] text-[var(--p-accent-text)] shadow-sm'
-                      : 'text-[var(--p-text-muted)] hover:text-[var(--p-text-strong)]'
-                  }`}
-                >
-                  <LogIn className="h-3.5 w-3.5" />
-                  Giriş Yap
-                </button>
-                <button
-                  type="button"
-                  onClick={() => switchMode('signup')}
-                  className={`inline-flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-bold transition cursor-pointer ${
-                    mode === 'signup'
-                      ? 'bg-[var(--p-accent)] text-[var(--p-accent-text)] shadow-sm'
-                      : 'text-[var(--p-text-muted)] hover:text-[var(--p-text-strong)]'
-                  }`}
-                >
-                  <UserPlus className="h-3.5 w-3.5" />
-                  Kayıt Ol
-                </button>
-              </div>
-
-              <form onSubmit={handleSubmit} className="space-y-3.5">
-                {mode === 'signup' && (
-                  <label className="block space-y-1">
-                    <span className="text-[11px] font-semibold text-[var(--p-text-muted)]">
-                      Oyuncu Adı (Nickname)
-                    </span>
-                    <div className="relative">
-                      <User className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--p-text-subtle)]" />
-                      <input
-                        type="text"
-                        value={displayName}
-                        onChange={(e) => setDisplayName(e.target.value)}
-                        placeholder="Örn: Kadir"
-                        maxLength={24}
-                        required
-                        autoComplete="nickname"
-                        className="w-full rounded-lg border border-[var(--p-border-strong)] bg-[var(--p-input)] py-2.5 pl-9 pr-3 text-xs text-[var(--p-text-strong)] placeholder:text-[var(--p-text-subtle)]/70 outline-none transition focus:border-[var(--p-accent)]"
-                      />
-                    </div>
-                  </label>
                 )}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === 'signup'}
+                onClick={() => switchMode('signup')}
+                className={`relative pb-2.5 text-[13px] font-semibold transition cursor-pointer ${
+                  mode === 'signup'
+                    ? 'text-[var(--p-text-strong)]'
+                    : 'text-[var(--p-text-muted)] hover:text-[var(--p-text-strong)]'
+                }`}
+              >
+                Kayıt Ol
+                {mode === 'signup' && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute inset-x-0 -bottom-px h-[2px] rounded-full bg-[var(--p-accent)]"
+                  />
+                )}
+              </button>
+            </div>
 
-                <label className="block space-y-1">
-                  <span className="text-[11px] font-semibold text-[var(--p-text-muted)]">
-                    E-posta Adresi
+            {/* Clean Filled Inputs Form */}
+            <form key={mode} onSubmit={handleSubmit} className="portal-fade-up mt-6 space-y-4">
+              {mode === 'signup' && (
+                <label className="block space-y-1.5">
+                  <span className="text-xs font-medium text-[var(--p-text-muted)]">
+                    Oyuncu Adı
                   </span>
                   <div className="relative">
-                    <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--p-text-subtle)]" />
+                    <User className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--p-text-subtle)]" />
                     <input
-                      type="email"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="ornek@mail.com"
+                      type="text"
+                      value={displayName}
+                      onChange={(e) => setDisplayName(e.target.value)}
+                      placeholder="Örn: Kadir"
+                      maxLength={24}
                       required
-                      autoComplete="email"
-                      className="w-full rounded-lg border border-[var(--p-border-strong)] bg-[var(--p-input)] py-2.5 pl-9 pr-3 text-xs text-[var(--p-text-strong)] placeholder:text-[var(--p-text-subtle)]/70 outline-none transition focus:border-[var(--p-accent)]"
+                      autoComplete="nickname"
+                      className="w-full rounded-lg border border-[var(--p-border)] bg-[var(--p-input)] py-2.5 pl-10 pr-3.5 text-[13px] text-[var(--p-text-strong)] placeholder:text-[var(--p-text-subtle)] outline-none transition hover:bg-[var(--p-input-hover)] focus:border-[var(--p-border-strong)] focus:ring-2 focus:ring-[var(--p-accent-soft)]"
                     />
                   </div>
                 </label>
+              )}
 
-                <label className="block space-y-1">
-                  <span className="text-[11px] font-semibold text-[var(--p-text-muted)]">
-                    Şifre
+              <label className="block space-y-1.5">
+                <span className="text-xs font-medium text-[var(--p-text-muted)]">
+                  E-posta Adresi
+                </span>
+                <div className="relative">
+                  <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--p-text-subtle)]" />
+                  <input
+                    type="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="ornek@mail.com"
+                    required
+                    autoComplete="email"
+                    className="w-full rounded-lg border border-[var(--p-border)] bg-[var(--p-input)] py-2.5 pl-10 pr-3.5 text-[13px] text-[var(--p-text-strong)] placeholder:text-[var(--p-text-subtle)] outline-none transition hover:bg-[var(--p-input-hover)] focus:border-[var(--p-border-strong)] focus:ring-2 focus:ring-[var(--p-accent-soft)]"
+                  />
+                </div>
+              </label>
+
+              <label className="block space-y-1.5">
+                <span className="text-xs font-medium text-[var(--p-text-muted)]">
+                  Şifre
+                </span>
+                <div className="relative">
+                  <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--p-text-subtle)]" />
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="En az 6 karakter"
+                    minLength={6}
+                    required
+                    autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                    className="w-full rounded-lg border border-[var(--p-border)] bg-[var(--p-input)] py-2.5 pl-10 pr-10 text-[13px] text-[var(--p-text-strong)] placeholder:text-[var(--p-text-subtle)] outline-none transition hover:bg-[var(--p-input-hover)] focus:border-[var(--p-border-strong)] focus:ring-2 focus:ring-[var(--p-accent-soft)]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((v) => !v)}
+                    aria-label={showPassword ? 'Şifreyi gizle' : 'Şifreyi göster'}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-[var(--p-text-subtle)] transition hover:text-[var(--p-text-strong)] cursor-pointer"
+                  >
+                    {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
+              </label>
+
+              {mode === 'signup' && (
+                <label className="block space-y-1.5">
+                  <span className="text-xs font-medium text-[var(--p-text-muted)]">
+                    Şifre Tekrar
                   </span>
                   <div className="relative">
-                    <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--p-text-subtle)]" />
+                    <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--p-text-subtle)]" />
                     <input
                       type={showPassword ? 'text' : 'password'}
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="En az 6 karakter"
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      placeholder="Şifreni tekrar yaz"
                       minLength={6}
                       required
-                      autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
-                      className="w-full rounded-lg border border-[var(--p-border-strong)] bg-[var(--p-input)] py-2.5 pl-9 pr-10 text-xs text-[var(--p-text-strong)] placeholder:text-[var(--p-text-subtle)]/70 outline-none transition focus:border-[var(--p-accent)]"
+                      autoComplete="new-password"
+                      className="w-full rounded-lg border border-[var(--p-border)] bg-[var(--p-input)] py-2.5 pl-10 pr-3.5 text-[13px] text-[var(--p-text-strong)] placeholder:text-[var(--p-text-subtle)] outline-none transition hover:bg-[var(--p-input-hover)] focus:border-[var(--p-border-strong)] focus:ring-2 focus:ring-[var(--p-accent-soft)]"
                     />
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword((v) => !v)}
-                      aria-label={showPassword ? 'Şifreyi gizle' : 'Şifreyi göster'}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-[var(--p-text-subtle)] hover:text-[var(--p-text-strong)] cursor-pointer"
-                    >
-                      {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                    </button>
                   </div>
                 </label>
+              )}
 
-                {mode === 'signup' && (
-                  <label className="block space-y-1">
-                    <span className="text-[11px] font-semibold text-[var(--p-text-muted)]">
-                      Şifre Tekrar
-                    </span>
-                    <div className="relative">
-                      <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--p-text-subtle)]" />
-                      <input
-                        type={showPassword ? 'text' : 'password'}
-                        value={confirmPassword}
-                        onChange={(e) => setConfirmPassword(e.target.value)}
-                        placeholder="Şifreni tekrar yaz"
-                        minLength={6}
-                        required
-                        autoComplete="new-password"
-                        className="w-full rounded-lg border border-[var(--p-border-strong)] bg-[var(--p-input)] py-2.5 pl-9 pr-3 text-xs text-[var(--p-text-strong)] placeholder:text-[var(--p-text-subtle)]/70 outline-none transition focus:border-[var(--p-accent)]"
-                      />
-                    </div>
-                  </label>
-                )}
-
-                {feedback && (
-                  <div
-                    role="alert"
-                    className={`flex items-start gap-2 rounded-lg border px-3 py-2.5 text-xs font-medium ${
-                      feedback.tone === 'error'
-                        ? 'border-rose-500/45 bg-rose-500/12 text-rose-200'
-                        : feedback.tone === 'info'
-                          ? 'border-amber-400/45 bg-amber-500/12 text-amber-200'
-                          : 'border-emerald-500/45 bg-emerald-500/12 text-emerald-200'
-                    }`}
-                  >
-                    {feedback.tone !== 'error' && <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />}
-                    <span>{feedback.text}</span>
-                  </div>
-                )}
-
-                <button
-                  type="submit"
-                  disabled={busy}
-                  className="mt-1 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[var(--p-accent)] py-2.5 text-xs font-extrabold text-[var(--p-accent-text)] shadow-lg shadow-red-950/30 transition hover:brightness-110 disabled:opacity-55 cursor-pointer"
+              {feedback && (
+                <div
+                  role="alert"
+                  className={`flex items-start gap-2 rounded-lg border px-3 py-2.5 text-xs font-medium ${
+                    feedback.tone === 'error'
+                      ? 'border-rose-500/35 bg-rose-500/10 text-rose-400'
+                      : feedback.tone === 'info'
+                        ? 'border-amber-500/35 bg-amber-500/10 text-amber-400'
+                        : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-400'
+                  }`}
                 >
+                  {feedback.tone !== 'error' && <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />}
+                  <span>{feedback.text}</span>
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={busy}
+                className="btn-primary-cta mt-2 inline-flex w-full items-center justify-center gap-2 rounded-lg py-3 text-[13px] font-semibold tracking-wide disabled:opacity-55 cursor-pointer"
+              >
+                <span>
                   {busy
                     ? 'Bağlanıyor...'
                     : mode === 'login'
                       ? 'Giriş Yap ve Oyna'
-                      : 'Hesap Oluştur ve Başla'}
-                  {!busy && <ArrowRight className="h-4 w-4" />}
-                </button>
-              </form>
+                      : 'Kayıt Ol ve Başla'}
+                </span>
+                {!busy && <ArrowRight className="h-4 w-4" />}
+              </button>
+            </form>
 
-              <div className="mt-5 flex items-center justify-center gap-1.5 border-t border-[var(--p-border)] pt-4 text-[11px] text-[var(--p-text-muted)]">
-                <Cloud className="h-3.5 w-3.5 text-emerald-400" />
-                <span>Bulut kayıt yalnızca giriş yapılmış hesaplarda aktif olur.</span>
-              </div>
+            {/* Quiet Single-Line Cloud Sync Note */}
+            <div className="mt-5 flex items-center justify-center gap-2 text-[11px] text-[var(--p-text-subtle)]">
+              <Cloud className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+              <span>Bulut kayıt hesabınla otomatik senkronize edilir.</span>
             </div>
           </div>
-        </section>
-      </main>
+        </div>
+      </aside>
+
+      {/* RIGHT CINEMATIC GAME SHOWCASE PANEL */}
+      <section
+        aria-label="Oyun vitrini"
+        className="relative hidden flex-1 overflow-hidden bg-[#090b0f] lg:block"
+      >
+        {/* Crossfading Full-Bleed Covers */}
+        {showcaseGames.map((game, idx) => {
+          const active = idx === slideIdx;
+          return (
+            <div
+              key={game.id}
+              aria-hidden={!active}
+              className="absolute inset-0 transition-opacity duration-1000 ease-out"
+              style={{ opacity: active ? 1 : 0 }}
+            >
+              {game.coverImage && (
+                <img
+                  src={game.coverImage}
+                  alt={game.title}
+                  className="h-full w-full object-cover object-center transition-transform duration-[6500ms] ease-out"
+                  style={{ transform: active ? 'scale(1.045)' : 'scale(1)' }}
+                />
+              )}
+            </div>
+          );
+        })}
+
+        {/* Seamless Left-Edge Dissolve into Form Panel */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 z-10"
+          style={{
+            background: 'linear-gradient(to right, var(--p-bg) 0%, transparent 28%)',
+          }}
+        />
+
+        {/* Subtle Perimeter & Bottom Vignette */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 z-10"
+          style={{
+            background:
+              'linear-gradient(180deg, rgba(9,11,15,0.22) 0%, transparent 32%, rgba(9,11,15,0.58) 100%)',
+          }}
+        />
+
+        {/* Subtle Atmospheric Snowfall */}
+        <div className="pointer-events-none absolute inset-0 z-10 opacity-40">
+          <SnowfallCanvas enabled theme={theme} />
+        </div>
+
+        {/* Bottom-Left Frosted Glass Game Badge + Interactive Slide Bars */}
+        {currentShowcase && (
+          <div className="absolute bottom-8 left-8 z-20 flex flex-col gap-3.5">
+            <div
+              key={currentShowcase.id}
+              className="portal-fade-up min-w-[240px] max-w-sm rounded-xl border border-white/10 bg-black/45 px-5 py-3.5 backdrop-blur-md shadow-2xl"
+            >
+              <div className="font-display text-lg font-bold tracking-tight text-white">
+                {currentShowcase.title}
+              </div>
+              <div className="mt-0.5 flex items-center gap-1.5 text-xs text-white/70">
+                <span>{currentShowcase.genre}</span>
+                {currentShowcase.tags[0] && (
+                  <>
+                    <span className="text-white/35">•</span>
+                    <span>{currentShowcase.tags[0]}</span>
+                  </>
+                )}
+              </div>
+            </div>
+
+            {/* Interactive Slide Indicators */}
+            <div className="flex items-center gap-2" role="tablist" aria-label="Vitrin oyunları">
+              {showcaseGames.map((g, idx) => {
+                const active = idx === slideIdx;
+                return (
+                  <button
+                    key={g.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    aria-label={`${g.title} vitrinini göster`}
+                    onClick={() => setSlideIdx(idx)}
+                    className={`h-[3px] rounded-full transition-all duration-300 cursor-pointer ${
+                      active
+                        ? 'w-9 bg-[var(--p-accent)] shadow-[0_0_10px_var(--p-accent-glow)]'
+                        : 'w-6 bg-white/25 hover:bg-white/50'
+                    }`}
+                  />
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </section>
     </div>
   );
 };

@@ -48,13 +48,20 @@ interface SunGamesPortalProps {
 }
 
 interface ParsedControlBinding {
-  keys: string[];
+  /** Each entry is an alternative combo (split by `/`), and inner items are individual physical keycaps */
+  keyGroups: string[][];
   action: string;
 }
 
 type DetailTab = 'overview' | 'achievements' | 'controls';
 
 const HIGHLIGHT_ICONS = [Crosshair, Zap, Layers, Flame, Shield, Sparkles];
+
+function expandPhysicalKeys(token: string): string[] {
+  const clean = token.trim();
+  if (clean.toUpperCase() === 'WASD') return ['W', 'A', 'S', 'D'];
+  return clean ? [clean] : [];
+}
 
 function parseControlsHint(raw: string): ParsedControlBinding[] {
   return raw
@@ -65,10 +72,10 @@ function parseControlsHint(raw: string): ParsedControlBinding[] {
       const bracketMatch = segment.match(/^\[([^\]]+)\]\s*(.+)$/);
       if (bracketMatch) {
         return {
-          keys: bracketMatch[1]
+          keyGroups: bracketMatch[1]
             .split('/')
-            .map((k) => k.trim())
-            .filter(Boolean),
+            .map(expandPhysicalKeys)
+            .filter((g) => g.length > 0),
           action: bracketMatch[2].trim(),
         };
       }
@@ -77,15 +84,33 @@ function parseControlsHint(raw: string): ParsedControlBinding[] {
         const keyPart = segment.slice(0, colonIdx).trim();
         const actionPart = segment.slice(colonIdx + 1).trim();
         return {
-          keys: keyPart
+          keyGroups: keyPart
             .split('/')
-            .map((k) => k.trim())
-            .filter(Boolean),
+            .map(expandPhysicalKeys)
+            .filter((g) => g.length > 0),
           action: actionPart,
         };
       }
-      return { keys: [], action: segment };
+      return { keyGroups: [], action: segment };
     });
+}
+
+function ControlKeycaps({ keyGroups }: { keyGroups: string[][] }) {
+  if (keyGroups.length === 0) return null;
+  return (
+    <span className="flex shrink-0 items-center gap-1">
+      {keyGroups.map((group, gi) => (
+        <span key={gi} className="inline-flex items-center gap-1">
+          {gi > 0 && <span className="px-0.5 text-[10px] text-[var(--p-text-subtle)]">/</span>}
+          {group.map((cap, ci) => (
+            <kbd key={`${cap}-${ci}`} className="kbd-key">
+              {cap}
+            </kbd>
+          ))}
+        </span>
+      ))}
+    </span>
+  );
 }
 
 /** Crisp Festive Sun Studio mark */
@@ -103,9 +128,9 @@ export function SunMark({
         width="28"
         height="28"
         rx="7"
-        fill={isSnow ? '#ffffff' : '#161b26'}
-        stroke={isSnow ? '#dc2626' : '#e11d48'}
-        strokeOpacity={isSnow ? '0.75' : '0.65'}
+        fill={isSnow ? '#ffffff' : '#141821'}
+        stroke={isSnow ? '#dc2626' : '#dc2626'}
+        strokeOpacity={isSnow ? '0.72' : '0.62'}
         strokeWidth="1.25"
       />
       <g stroke={isSnow ? '#dc2626' : '#f8fafc'} strokeWidth="1.8" strokeLinecap="round">
@@ -117,7 +142,7 @@ export function SunMark({
         cx="14"
         cy="14"
         r="2.6"
-        fill={isSnow ? '#dc2626' : '#e11d48'}
+        fill="#dc2626"
         stroke="#ffffff"
         strokeWidth="1.1"
       />
@@ -317,14 +342,14 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
   return (
     <div className="relative flex min-h-screen lg:h-screen flex-col bg-[var(--p-bg)] text-[var(--p-text)] lg:overflow-hidden transition-colors duration-200">
       {/* Subtle atmospheric snowfall layer */}
-      <div className="pointer-events-none fixed inset-0 z-0 opacity-45">
+      <div className="pointer-events-none fixed inset-0 z-0 opacity-40">
         <SnowfallCanvas enabled={fxEnabled} theme={theme} />
       </div>
 
-      {/* TOP UTILITY BAR (52px native client chrome) */}
-      <header className="relative z-30 flex h-[52px] shrink-0 items-center justify-between gap-3 border-b border-[var(--p-border)] bg-[var(--p-surface)]/92 px-3.5 lg:px-5 backdrop-blur-md">
-        {/* Left: Brand & View Switcher */}
-        <div className="flex items-center gap-3 min-w-0">
+      {/* FRAMELESS GHOST TOP UTILITY BAR (52px) */}
+      <header className="relative z-30 flex h-[52px] shrink-0 items-center justify-between gap-3 border-b border-[var(--p-border)] bg-[var(--p-surface)]/88 px-3.5 lg:px-5 backdrop-blur-md">
+        {/* Left: Brand + View Mode Switcher */}
+        <div className="flex items-center gap-4 min-w-0">
           <div className="flex items-center gap-2.5 shrink-0">
             <SunMark className="h-7 w-7 shrink-0" theme={theme} />
             <div className="leading-none">
@@ -339,9 +364,9 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
 
           <div className="hidden sm:block h-4 w-px bg-[var(--p-border-strong)]" />
 
-          {/* Detail / Grid Switcher */}
+          {/* Clean Ghost Detail / Grid Switcher */}
           <div
-            className="flex items-center rounded-md bg-[var(--p-surface-2)] p-0.5"
+            className="flex items-center gap-0.5"
             role="group"
             aria-label="Görünüm modu"
           >
@@ -349,10 +374,10 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
               type="button"
               onClick={() => setViewMode('detail')}
               title="Oyun Detay Görünümü"
-              className={`flex items-center gap-1.5 rounded px-2 py-1 text-[11px] font-medium transition cursor-pointer ${
+              className={`flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition cursor-pointer ${
                 viewMode === 'detail'
-                  ? 'bg-[var(--p-surface-3)] text-[var(--p-text-strong)] shadow-xs'
-                  : 'text-[var(--p-text-muted)] hover:text-[var(--p-text-strong)]'
+                  ? 'bg-[var(--p-ghost-hover)] text-[var(--p-text-strong)]'
+                  : 'text-[var(--p-text-muted)] hover:bg-[var(--p-ghost-hover)] hover:text-[var(--p-text-strong)]'
               }`}
             >
               <List className="h-3.5 w-3.5" />
@@ -362,10 +387,10 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
               type="button"
               onClick={() => setViewMode('grid')}
               title="Kütüphane Izgarası"
-              className={`flex items-center gap-1.5 rounded px-2 py-1 text-[11px] font-medium transition cursor-pointer ${
+              className={`flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition cursor-pointer ${
                 viewMode === 'grid'
-                  ? 'bg-[var(--p-surface-3)] text-[var(--p-text-strong)] shadow-xs'
-                  : 'text-[var(--p-text-muted)] hover:text-[var(--p-text-strong)]'
+                  ? 'bg-[var(--p-ghost-hover)] text-[var(--p-text-strong)]'
+                  : 'text-[var(--p-text-muted)] hover:bg-[var(--p-ghost-hover)] hover:text-[var(--p-text-strong)]'
               }`}
             >
               <LayoutGrid className="h-3.5 w-3.5" />
@@ -386,16 +411,16 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
               type="button"
               onClick={() => setAnnouncement(null)}
               aria-label="Duyuruyu kapat"
-              className="rounded-full p-0.5 text-[var(--p-text-muted)] hover:bg-[var(--p-surface-3)] hover:text-[var(--p-text-strong)] transition cursor-pointer"
+              className="rounded-full p-0.5 text-[var(--p-text-muted)] hover:bg-[var(--p-ghost-hover)] hover:text-[var(--p-text-strong)] transition cursor-pointer"
             >
               <X className="h-3 w-3" />
             </button>
           </div>
         )}
 
-        {/* Right: Clean Social, Cloud, Audio, Theme & Account Controls */}
-        <div className="flex items-center gap-1.5 sm:gap-2">
-          {/* Multiplayer Hub */}
+        {/* Right: Frameless Ghost Controls Split into Social & System Clusters */}
+        <div className="flex items-center gap-1">
+          {/* Social / Multiplayer Cluster */}
           <button
             type="button"
             onClick={() => {
@@ -405,39 +430,40 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
               setMpHubOpen(true);
             }}
             title="Çok Oyunculu Merkezi (Odalar, Sunucu Havuzu, Liderlik)"
-            className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[var(--p-surface-2)] hover:bg-[var(--p-surface-3)] px-2.5 text-xs font-medium text-[var(--p-text-strong)] transition cursor-pointer"
+            className="inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-[var(--p-text-muted)] hover:bg-[var(--p-ghost-hover)] hover:text-[var(--p-text-strong)] transition cursor-pointer"
           >
             <Globe className="h-3.5 w-3.5 text-[var(--p-accent-bright)]" />
             <span className="hidden sm:inline">Çok Oyunculu</span>
             {openRoomCount > 0 && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-[var(--p-accent)] px-1.5 py-0.25 font-mono-num text-[10px] font-bold text-[var(--p-accent-text)]">
+              <span className="inline-flex items-center rounded-full bg-[var(--p-accent)] px-1.5 py-0.5 font-mono-num text-[10px] font-bold leading-none text-[var(--p-accent-text)]">
                 {openRoomCount}
               </span>
             )}
           </button>
 
-          {/* Cross-Game Party Popover */}
-          <PartyBar
-            compact
-            align="bottom-right"
-            onOpenHubParty={() => {
-              setMpHubInitialTab('party');
-              setMpHubOpen(true);
-            }}
-          />
+          <div className="top-bar-ghost">
+            <PartyBar
+              compact
+              align="bottom-right"
+              onOpenHubParty={() => {
+                setMpHubInitialTab('party');
+                setMpHubOpen(true);
+              }}
+            />
+          </div>
 
-          {/* Cloud Save Status Indicator */}
           <div
             title="Supabase Bulut Kayıt Aktif — ilerlemelerin otomatik eşitleniyor."
-            className="hidden md:inline-flex h-8 items-center gap-1.5 rounded-md bg-emerald-500/10 px-2.5 text-[11px] font-medium text-emerald-400"
+            className="hidden md:inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-[var(--p-text-muted)]"
           >
-            <Cloud className="h-3.5 w-3.5" />
+            <Cloud className="h-3.5 w-3.5 text-emerald-500" />
             <span className="hidden lg:inline">Bulut</span>
           </div>
 
-          <div className="hidden sm:block h-4 w-px bg-[var(--p-border-strong)] mx-0.5" />
+          {/* Hairline Vertical Divider */}
+          <div className="mx-1.5 hidden sm:block h-4 w-px bg-[var(--p-border-strong)]" />
 
-          {/* Snowfall FX Toggle */}
+          {/* System / Profile Cluster */}
           <button
             type="button"
             onClick={() => setFxEnabled((v) => !v)}
@@ -445,14 +471,13 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
             aria-label={fxEnabled ? 'Kar efektini kapat' : 'Kar efektini aç'}
             className={`inline-flex h-8 w-8 items-center justify-center rounded-md transition cursor-pointer ${
               fxEnabled
-                ? 'bg-[var(--p-accent-soft)] text-[var(--p-accent-bright)]'
-                : 'text-[var(--p-text-muted)] hover:bg-[var(--p-surface-2)] hover:text-[var(--p-text-strong)]'
+                ? 'text-[var(--p-accent-bright)] hover:bg-[var(--p-ghost-hover)]'
+                : 'text-[var(--p-text-subtle)] hover:bg-[var(--p-ghost-hover)] hover:text-[var(--p-text-strong)]'
             }`}
           >
             <Sparkles className="h-3.5 w-3.5" />
           </button>
 
-          {/* Theme Switcher */}
           <button
             type="button"
             onClick={() => {
@@ -462,15 +487,16 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
             }}
             title={isSnow ? 'Noel Kırmızı (Koyu) temaya geç' : 'Kar Beyazı (Açık) temaya geç'}
             aria-label={isSnow ? 'Noel Kırmızı temaya geç' : 'Kar Beyazı temaya geç'}
-            className="inline-flex h-8 w-8 items-center justify-center rounded-md text-[var(--p-text-muted)] hover:bg-[var(--p-surface-2)] hover:text-[var(--p-text-strong)] transition cursor-pointer"
+            className="inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-[var(--p-text-muted)] hover:bg-[var(--p-ghost-hover)] hover:text-[var(--p-text-strong)] transition cursor-pointer"
           >
             {isSnow ? <Moon className="h-3.5 w-3.5" /> : <Sun className="h-3.5 w-3.5" />}
+            <span className="hidden xl:inline">{activeThemeMeta.name}</span>
           </button>
 
-          {/* Audio Mixer Popover */}
-          <AudioPopover align="bottom-right" compact />
+          <div className="top-bar-ghost">
+            <AudioPopover align="bottom-right" compact />
+          </div>
 
-          {/* Account Button */}
           <button
             type="button"
             onClick={() => {
@@ -479,13 +505,12 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
               setAccountOpen(true);
             }}
             title="Global Hesap & Profil"
-            className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[var(--p-surface-2)] hover:bg-[var(--p-surface-3)] px-2.5 text-xs font-medium text-[var(--p-text-strong)] transition cursor-pointer"
+            className="inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-[var(--p-text-muted)] hover:bg-[var(--p-ghost-hover)] hover:text-[var(--p-text-strong)] transition cursor-pointer"
           >
-            <User className="h-3.5 w-3.5 text-[var(--p-accent-bright)]" />
+            <User className="h-3.5 w-3.5" />
             <span className="hidden lg:inline">Hesap</span>
           </button>
 
-          {/* Admin Panel Button */}
           <button
             type="button"
             onClick={() => {
@@ -495,9 +520,10 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
             }}
             title="Yönetici Paneli"
             aria-label="Yönetici Paneli"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-md text-[var(--p-text-muted)] hover:bg-[var(--p-surface-2)] hover:text-[var(--p-text-strong)] transition cursor-pointer"
+            className="inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-[var(--p-text-muted)] hover:bg-[var(--p-ghost-hover)] hover:text-[var(--p-text-strong)] transition cursor-pointer"
           >
             <Shield className="h-3.5 w-3.5" />
+            <span className="hidden xl:inline">Admin</span>
           </button>
         </div>
       </header>
@@ -527,8 +553,8 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
       <div className="relative z-10 flex min-h-0 flex-1 flex-col lg:flex-row">
         {/* LEFT LIBRARY SIDEBAR (~260px) */}
         <aside className="flex w-full lg:w-[260px] shrink-0 flex-col border-b lg:border-b-0 lg:border-r border-[var(--p-border)] bg-[var(--p-surface)]/85 backdrop-blur-sm">
-          {/* Compact Search + Single Genre Filter Dropdown */}
-          <div className="flex items-center gap-1.5 px-3 pt-3 pb-2">
+          {/* Smooth Borderless Search + Single Genre Filter Dropdown */}
+          <div className="flex items-center gap-1.5 px-3 pt-3.5 pb-2">
             <div className="relative flex-1">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--p-text-subtle)]" />
               <input
@@ -537,7 +563,7 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Kütüphanede ara..."
                 aria-label="Kütüphanede ara"
-                className="w-full rounded-md bg-[var(--p-input)] py-1.5 pl-8 pr-7 text-xs text-[var(--p-text-strong)] placeholder:text-[var(--p-text-subtle)] border border-[var(--p-border)] outline-none transition focus:border-[var(--p-border-strong)]"
+                className="w-full rounded-lg bg-[var(--p-input)] py-1.5 pl-8 pr-7 text-xs text-[var(--p-text-strong)] placeholder:text-[var(--p-text-subtle)] outline-none transition hover:bg-[var(--p-input-hover)] focus:bg-[var(--p-input-hover)] focus:ring-1 focus:ring-[var(--p-border-strong)]"
               />
               {query && (
                 <button
@@ -559,10 +585,10 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
                 aria-expanded={genreMenuOpen}
                 aria-haspopup="listbox"
                 title={genreFilter === 'Tümü' ? 'Türe göre filtrele' : `Filtre: ${genreFilter}`}
-                className={`inline-flex h-[30px] items-center gap-1 rounded-md px-2 text-[11px] font-medium transition cursor-pointer ${
+                className={`inline-flex h-[30px] items-center gap-1 rounded-lg px-2 text-[11px] font-medium transition cursor-pointer ${
                   genreFilter !== 'Tümü'
                     ? 'bg-[var(--p-accent-soft)] text-[var(--p-accent-bright)]'
-                    : 'bg-[var(--p-surface-2)] text-[var(--p-text-muted)] hover:bg-[var(--p-surface-3)] hover:text-[var(--p-text-strong)]'
+                    : 'bg-[var(--p-input)] text-[var(--p-text-muted)] hover:bg-[var(--p-input-hover)] hover:text-[var(--p-text-strong)]'
                 }`}
               >
                 <SlidersHorizontal className="h-3.5 w-3.5" />
@@ -573,7 +599,7 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
                 <div
                   role="listbox"
                   aria-label="Tür filtresi"
-                  className="absolute right-0 top-full z-40 mt-1.5 w-52 rounded-lg border border-[var(--p-border-strong)] bg-[var(--p-surface)] p-1.5 shadow-2xl shadow-black/50"
+                  className="portal-fade-up absolute right-0 top-full z-40 mt-1.5 w-52 rounded-lg border border-[var(--p-border-strong)] bg-[var(--p-surface)] p-1.5 shadow-2xl shadow-black/50 backdrop-blur-xl"
                 >
                   <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--p-text-subtle)]">
                     Tür Filtresi
@@ -593,7 +619,7 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
                         className={`flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-xs transition cursor-pointer ${
                           active
                             ? 'bg-[var(--p-accent-soft)] font-semibold text-[var(--p-accent-bright)]'
-                            : 'text-[var(--p-text)] hover:bg-[var(--p-surface-2)]'
+                            : 'text-[var(--p-text)] hover:bg-[var(--p-ghost-hover)]'
                         }`}
                       >
                         <span className="flex items-center gap-2 truncate">
@@ -617,7 +643,7 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
 
           {/* Active Genre Chip (only shown when filtered) */}
           {genreFilter !== 'Tümü' && (
-            <div className="flex items-center justify-between px-3 pb-1.5 text-[11px]">
+            <div className="flex items-center justify-between px-3.5 pb-1.5 text-[11px]">
               <span className="text-[var(--p-text-muted)]">
                 Tür: <strong className="text-[var(--p-text-strong)]">{genreFilter}</strong>
               </span>
@@ -662,18 +688,21 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
                     className={`group relative flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left transition cursor-pointer ${
                       active
                         ? 'bg-[var(--p-surface-2)] text-[var(--p-text-strong)]'
-                        : 'text-[var(--p-text)] hover:bg-[var(--p-surface-2)]/65'
+                        : 'text-[var(--p-text)] hover:bg-[var(--p-ghost-hover)]'
                     }`}
                   >
-                    {/* Crisp left crimson accent bar for active selection */}
+                    {/* Crisp rounded crimson vertical pill indicator */}
                     {active && (
                       <span
                         aria-hidden="true"
-                        className="absolute left-0 top-2 bottom-2 w-[3px] rounded-r-full bg-[var(--p-accent)]"
+                        className="absolute left-0.5 top-2.5 bottom-2.5 w-[3px] rounded-full bg-[var(--p-accent)]"
                       />
                     )}
 
-                    <div className="relative h-9 w-9 shrink-0 overflow-hidden rounded-md bg-[var(--p-surface-3)]">
+                    <div
+                      className="relative h-9 w-9 shrink-0 overflow-hidden rounded-md bg-[var(--p-surface-3)]"
+                      style={{ boxShadow: 'inset 0 0 0 1px var(--p-thumb-ring)' }}
+                    >
                       {game.coverImage ? (
                         <img
                           src={game.coverImage}
@@ -724,7 +753,7 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
               <Trophy className="h-3.5 w-3.5 text-[var(--p-accent-bright)]" />
               <span className="font-mono-num font-medium text-[var(--p-text-strong)]">
                 {totalAchievements}
-                <span className="text-[var(--p-text-subtle)]">/{maxAchievements}</span>
+                <span className="text-[var(--p-text-subtle)]"> / {maxAchievements}</span>
               </span>
             </span>
           </div>
@@ -743,7 +772,7 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
 
           {viewMode === 'grid' ? (
             /* MODERN POSTER GRID VIEW */
-            <div className="mx-auto w-full max-w-6xl px-6 py-7 lg:px-10 lg:py-9 space-y-6">
+            <div className="portal-fade-up mx-auto w-full max-w-6xl px-6 py-7 lg:px-10 lg:py-9 space-y-6">
               <div className="flex items-end justify-between pb-2">
                 <div>
                   <h2 className="font-display text-2xl font-bold tracking-tight text-[var(--p-text-strong)]">
@@ -776,7 +805,7 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
                             selectGame(game.id);
                           }
                         }}
-                        className="relative aspect-[16/10] w-full overflow-hidden bg-[#0a0c10] cursor-pointer"
+                        className="relative aspect-[16/10] w-full overflow-hidden bg-[#090b0f] cursor-pointer"
                       >
                         {game.coverImage && (
                           <img
@@ -789,7 +818,7 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
                           className="absolute inset-0"
                           style={{
                             background:
-                              'linear-gradient(180deg, rgba(10,12,16,0.12) 0%, rgba(10,12,16,0.28) 45%, rgba(10,12,16,0.92) 100%)',
+                              'linear-gradient(180deg, rgba(9,11,15,0.12) 0%, rgba(9,11,15,0.28) 45%, rgba(9,11,15,0.92) 100%)',
                           }}
                         />
 
@@ -802,7 +831,6 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
                           v{game.version}
                         </span>
 
-                        {/* Bottom artwork title + quick play */}
                         <div className="absolute inset-x-0 bottom-0 flex items-end justify-between gap-3 p-4">
                           <div className="min-w-0">
                             <h3 className="truncate font-display text-lg font-bold text-white leading-tight">
@@ -817,7 +845,7 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
                               e.stopPropagation();
                               launch(game.id);
                             }}
-                            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-[var(--p-accent)] hover:bg-[var(--p-accent-hover)] px-3.5 py-2 text-xs font-bold tracking-wide text-[var(--p-accent-text)] shadow-lg transition cursor-pointer"
+                            className="btn-primary-cta inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold tracking-wide cursor-pointer"
                           >
                             <Play className="h-3.5 w-3.5 fill-current" />
                             OYNA
@@ -825,7 +853,6 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
                         </div>
                       </div>
 
-                      {/* Clean low-noise metadata bar */}
                       <div className="flex items-center justify-between px-4 py-2.5 text-[11px] text-[var(--p-text-muted)]">
                         <span className="inline-flex items-center gap-1.5 font-mono-num">
                           <Clock className="h-3 w-3 text-[var(--p-text-subtle)]" />
@@ -838,7 +865,7 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
                             coreAudio.playUiClick(620);
                             setAchievementsGame(game);
                           }}
-                          className="inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 font-mono-num text-[var(--p-text-muted)] hover:bg-[var(--p-surface-3)] hover:text-[var(--p-text-strong)] transition cursor-pointer"
+                          className="inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 font-mono-num text-[var(--p-text-muted)] hover:bg-[var(--p-ghost-hover)] hover:text-[var(--p-text-strong)] transition cursor-pointer"
                           title={`${game.title} başarımlarını gör`}
                         >
                           <Trophy className="h-3 w-3 text-[var(--p-accent-bright)]" />
@@ -854,13 +881,12 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
             /* CINEMATIC DETAIL VIEW */
             selectedGame &&
             selectedStats && (
-              <div className="flex flex-1 flex-col">
-                {/* FULL-BLEED CINEMATIC HERO (~52-55% viewport height, seamless fade to --p-bg) */}
-                <section className="relative flex min-h-[380px] lg:min-h-[455px] flex-col justify-end overflow-hidden">
+              <div key={selectedGame.id} className="portal-fade-up flex flex-1 flex-col">
+                {/* FULL-BLEED CINEMATIC HERO (~52-55% height, seamless melt into --p-bg) */}
+                <section className="relative flex min-h-[385px] lg:min-h-[455px] flex-col justify-end overflow-hidden">
                   {selectedGame.coverImage && (
                     <>
                       <img
-                        key={selectedGame.id}
                         src={selectedGame.coverImage}
                         alt={selectedGame.title}
                         className="absolute inset-0 h-full w-full object-cover object-center scale-[1.01]"
@@ -872,17 +898,17 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
                         style={{
                           background: isSnow
                             ? 'linear-gradient(90deg, rgba(11,17,32,0.88) 0%, rgba(11,17,32,0.58) 48%, rgba(11,17,32,0.14) 100%)'
-                            : 'linear-gradient(90deg, rgba(10,12,16,0.92) 0%, rgba(10,12,16,0.58) 46%, rgba(10,12,16,0.16) 100%)',
+                            : 'linear-gradient(90deg, rgba(9,11,15,0.92) 0%, rgba(9,11,15,0.56) 46%, rgba(9,11,15,0.14) 100%)',
                         }}
                       />
-                      {/* Multi-stop seamless vertical melt into --p-bg (ZERO hard bottom seam) */}
+                      {/* Seamless multi-stop vertical dissolve straight into --p-bg */}
                       <div
                         aria-hidden="true"
                         className="absolute inset-0"
                         style={{
                           background: isSnow
-                            ? 'linear-gradient(180deg, rgba(11,17,32,0.10) 0%, rgba(11,17,32,0.22) 44%, rgba(15,23,42,0.68) 74%, rgba(243,246,250,0.88) 91%, var(--p-bg) 100%)'
-                            : 'linear-gradient(180deg, rgba(10,12,16,0.15) 0%, rgba(10,12,16,0.28) 42%, rgba(10,12,16,0.78) 76%, var(--p-bg) 100%)',
+                            ? 'linear-gradient(180deg, rgba(11,17,32,0.10) 0%, rgba(11,17,32,0.22) 44%, rgba(15,23,42,0.68) 74%, rgba(244,247,251,0.88) 91%, var(--p-bg) 100%)'
+                            : 'linear-gradient(180deg, rgba(9,11,15,0.16) 0%, rgba(9,11,15,0.28) 42%, rgba(9,11,15,0.80) 76%, var(--p-bg) 100%)',
                         }}
                       />
                     </>
@@ -891,10 +917,10 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
                   {/* Whisper-soft crimson ambient glow behind focal CTA */}
                   <div
                     aria-hidden="true"
-                    className="pointer-events-none absolute -bottom-16 left-0 h-56 w-[460px] opacity-65"
+                    className="pointer-events-none absolute -bottom-16 left-0 h-56 w-[460px] opacity-60"
                     style={{
                       background:
-                        'radial-gradient(ellipse 65% 65% at 24% 80%, var(--p-accent-glow), transparent 72%)',
+                        'radial-gradient(ellipse 65% 65% at 22% 80%, var(--p-accent-glow), transparent 72%)',
                     }}
                   />
 
@@ -938,14 +964,13 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
                       {selectedGame.subtitle}
                     </p>
 
-                    {/* Primary Action & Borderless Typographic Metrics Bar */}
+                    {/* Flagship Action Row + Borderless Typographic Metrics */}
                     <div className="mt-7 flex flex-wrap items-center gap-x-8 gap-y-4">
                       <div className="flex items-center gap-3">
                         <button
                           type="button"
                           onClick={() => launch(selectedGame.id)}
-                          className="inline-flex items-center gap-2.5 rounded-lg bg-[var(--p-accent)] hover:bg-[var(--p-accent-hover)] px-9 py-3.5 text-sm font-bold tracking-[0.08em] text-[var(--p-accent-text)] transition active:scale-[0.985] cursor-pointer"
-                          style={{ boxShadow: '0 10px 30px -6px var(--p-accent-glow)' }}
+                          className="btn-primary-cta inline-flex items-center gap-2.5 rounded-lg px-9 py-3.5 text-sm font-bold tracking-[0.08em] cursor-pointer"
                         >
                           <Play className="h-4 w-4 fill-current" />
                           OYNA
@@ -958,10 +983,10 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
                             coreAudio.playUiClick(620);
                             setAchievementsGame(selectedGame);
                           }}
-                          className={`inline-flex items-center gap-2 rounded-lg px-4 py-3.5 text-xs font-semibold backdrop-blur-md transition cursor-pointer ${
+                          className={`inline-flex items-center gap-2 rounded-lg px-4 py-3.5 text-xs font-semibold backdrop-blur-sm transition cursor-pointer ${
                             isSnow
-                              ? 'bg-slate-900/75 text-white hover:bg-slate-900/90'
-                              : 'bg-white/10 text-white hover:bg-white/16'
+                              ? 'border border-slate-900/15 bg-slate-900/75 text-white hover:bg-slate-900/88'
+                              : 'border border-white/10 bg-white/[0.06] text-white hover:bg-white/[0.11]'
                           }`}
                         >
                           <Trophy className="h-4 w-4 text-[var(--p-accent-bright)]" />
@@ -969,7 +994,7 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
                         </button>
                       </div>
 
-                      {/* Borderless Typographic Metrics with Hairline Dividers */}
+                      {/* Typographic Metrics with Hairline Dividers */}
                       <div
                         className={`flex flex-wrap items-center gap-x-6 gap-y-2 ${
                           isSnow ? 'text-[var(--p-text-strong)]' : 'text-white'
@@ -978,7 +1003,7 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
                         <div>
                           <div
                             className={`text-[10px] font-semibold uppercase tracking-[0.14em] ${
-                              isSnow ? 'text-slate-700' : 'text-white/55'
+                              isSnow ? 'text-slate-700' : 'text-white/50'
                             }`}
                           >
                             {selectedStats.bestScoreLabel}
@@ -990,13 +1015,13 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
 
                         <div
                           aria-hidden="true"
-                          className={`h-7 w-px ${isSnow ? 'bg-slate-900/15' : 'bg-white/15'}`}
+                          className={`h-7 w-px ${isSnow ? 'bg-slate-900/15' : 'bg-white/12'}`}
                         />
 
                         <div>
                           <div
                             className={`text-[10px] font-semibold uppercase tracking-[0.14em] ${
-                              isSnow ? 'text-slate-700' : 'text-white/55'
+                              isSnow ? 'text-slate-700' : 'text-white/50'
                             }`}
                           >
                             Oynama Süresi
@@ -1008,13 +1033,13 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
 
                         <div
                           aria-hidden="true"
-                          className={`h-7 w-px ${isSnow ? 'bg-slate-900/15' : 'bg-white/15'}`}
+                          className={`h-7 w-px ${isSnow ? 'bg-slate-900/15' : 'bg-white/12'}`}
                         />
 
                         <div>
                           <div
                             className={`text-[10px] font-semibold uppercase tracking-[0.14em] ${
-                              isSnow ? 'text-slate-700' : 'text-white/55'
+                              isSnow ? 'text-slate-700' : 'text-white/50'
                             }`}
                           >
                             Başarımlar
@@ -1067,7 +1092,7 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
                           {active && (
                             <span
                               aria-hidden="true"
-                              className="absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-[var(--p-accent)]"
+                              className="absolute inset-x-0 -bottom-px h-[2px] rounded-full bg-[var(--p-accent)]"
                             />
                           )}
                         </button>
@@ -1077,7 +1102,7 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
                 </div>
 
                 {/* BREATHABLE, BORDERLESS TAB CONTENT */}
-                <section className="flex-1 px-6 py-7 lg:px-10 lg:py-8">
+                <section key={detailTab} className="portal-fade-up flex-1 px-6 py-7 lg:px-10 lg:py-8">
                   {detailTab === 'overview' && (
                     <div className="grid max-w-6xl grid-cols-1 gap-10 lg:grid-cols-12">
                       {/* Left Editorial Column */}
@@ -1111,7 +1136,7 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
                           </ul>
                         </div>
 
-                        {/* Subtle Minimal Tags */}
+                        {/* Minimal Tags */}
                         <div className="flex flex-wrap items-center gap-2 pt-1">
                           {selectedGame.tags.map((tag) => (
                             <span
@@ -1124,7 +1149,7 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
                         </div>
                       </div>
 
-                      {/* Right Progress & Quick Controls Column (separated by single subtle hairline on desktop) */}
+                      {/* Right Progress & Quick Controls Column */}
                       <div className="space-y-8 lg:col-span-5 lg:border-l lg:border-[var(--p-border)] lg:pl-8">
                         {/* Compact Sleek Achievement Progress */}
                         <div className="space-y-3">
@@ -1163,8 +1188,8 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
                           </div>
                         </div>
 
-                        {/* Quick Controls Keycap Preview */}
-                        <div className="space-y-3.5">
+                        {/* Quick Controls with Hairline Dividers & Hover Highlight */}
+                        <div className="space-y-3">
                           <div className="flex items-center justify-between">
                             <h3 className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-[var(--p-text-subtle)]">
                               <Keyboard className="h-3.5 w-3.5 text-[var(--p-accent-bright)]" />
@@ -1181,27 +1206,16 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
                             )}
                           </div>
 
-                          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-1">
+                          <div>
                             {parsedControls.slice(0, 6).map((binding, idx) => (
                               <div
                                 key={`${binding.action}-${idx}`}
-                                className="flex items-center justify-between gap-3 py-1"
+                                className="-mx-2 flex items-center justify-between gap-3 rounded-md border-b border-[var(--p-divider)] px-2 py-2.5 transition last:border-b-0 hover:bg-[var(--p-ghost-hover)]"
                               >
-                                <span className="text-xs text-[var(--p-text-muted)] truncate">
+                                <span className="truncate text-xs text-[var(--p-text-muted)]">
                                   {binding.action}
                                 </span>
-                                {binding.keys.length > 0 && (
-                                  <span className="flex shrink-0 items-center gap-1">
-                                    {binding.keys.map((k, ki) => (
-                                      <span key={`${k}-${ki}`} className="inline-flex items-center gap-1">
-                                        {ki > 0 && (
-                                          <span className="text-[10px] text-[var(--p-text-subtle)]">/</span>
-                                        )}
-                                        <kbd className="kbd-key">{k}</kbd>
-                                      </span>
-                                    ))}
-                                  </span>
-                                )}
+                                <ControlKeycaps keyGroups={binding.keyGroups} />
                               </div>
                             ))}
                           </div>
@@ -1241,15 +1255,15 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
                         />
                       </div>
 
-                      <div className="divide-y divide-[var(--p-border)]">
+                      <div className="divide-y divide-[var(--p-divider)]">
                         {selectedAchievements.map((ach) => (
                           <div
                             key={ach.id}
-                            className="flex items-start justify-between gap-4 py-3.5"
+                            className="-mx-2 flex items-start justify-between gap-4 rounded-md px-2 py-3.5 transition hover:bg-[var(--p-ghost-hover)]"
                           >
                             <div className="flex items-start gap-3">
                               {ach.unlocked ? (
-                                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+                                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-500" />
                               ) : (
                                 <Lock className="mt-0.5 h-4 w-4 shrink-0 text-[var(--p-text-subtle)]" />
                               )}
@@ -1290,24 +1304,15 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
                         </p>
                       </div>
 
-                      <div className="grid grid-cols-1 gap-x-10 gap-y-1 sm:grid-cols-2">
+                      <div className="grid grid-cols-1 gap-x-10 sm:grid-cols-2">
                         {parsedControls.map((binding, idx) => (
                           <div
                             key={`${binding.action}-${idx}`}
-                            className="flex items-center justify-between gap-4 border-b border-[var(--p-border)] py-3"
+                            className="-mx-2 flex items-center justify-between gap-4 rounded-md border-b border-[var(--p-divider)] px-2 py-3 transition hover:bg-[var(--p-ghost-hover)]"
                           >
                             <span className="text-sm text-[var(--p-text)]">{binding.action}</span>
-                            {binding.keys.length > 0 ? (
-                              <span className="flex shrink-0 items-center gap-1.5">
-                                {binding.keys.map((k, ki) => (
-                                  <span key={`${k}-${ki}`} className="inline-flex items-center gap-1.5">
-                                    {ki > 0 && (
-                                      <span className="text-[11px] text-[var(--p-text-subtle)]">/</span>
-                                    )}
-                                    <kbd className="kbd-key">{k}</kbd>
-                                  </span>
-                                ))}
-                              </span>
+                            {binding.keyGroups.length > 0 ? (
+                              <ControlKeycaps keyGroups={binding.keyGroups} />
                             ) : (
                               <span className="text-xs font-medium text-[var(--p-text-subtle)]">
                                 Eylem
