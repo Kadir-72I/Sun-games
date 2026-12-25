@@ -138,15 +138,15 @@ export const SecurityModal: React.FC<{ view: PublicAmongView; onClose: () => voi
   const secs = String(Math.floor(view.simTime % 60)).padStart(2, '0');
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#02060c]/85 p-3 sm:p-4 backdrop-blur-md">
-      <div className="w-full max-w-4xl rounded-2xl border-2 border-sky-400/50 bg-[#050d14] p-4 text-white shadow-[0_0_50px_rgba(56,189,248,0.2)]">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-sky-500/25 pb-2.5">
-          <div className="flex items-center gap-2 font-mono text-xs sm:text-sm font-black text-sky-300">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#02050c]/86 p-3 sm:p-4 backdrop-blur-md">
+      <div className="w-full max-w-4xl rounded-2xl border border-slate-400/22 bg-[#0B1220]/96 p-4 text-white shadow-[0_24px_80px_rgba(0,0,0,0.75)]">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-slate-400/14 pb-2.5">
+          <div className="flex items-center gap-2 font-mono text-xs sm:text-sm font-black text-cyan-300">
             <Camera className="h-4 w-4" /> GÜVENLİK MONİTÖRÜ — CANLI CCTV
-            <span className="inline-flex items-center gap-1 rounded bg-rose-500/20 px-2 py-0.5 text-[10px] text-rose-300 animate-pulse">
+            <span className="inline-flex items-center gap-1 rounded-md border border-rose-500/40 bg-rose-500/15 px-2 py-0.5 text-[10px] text-rose-300 animate-pulse">
               ● CANLI KAYIT
             </span>
-            <span className="hidden sm:inline rounded bg-slate-900 px-2 py-0.5 text-[10px] text-slate-400">
+            <span className="hidden sm:inline rounded-md border border-slate-400/16 bg-[#111A2E] px-2 py-0.5 text-[10px] tabular-nums text-slate-400">
               T+{mins}:{secs}
             </span>
           </div>
@@ -155,7 +155,7 @@ export const SecurityModal: React.FC<{ view: PublicAmongView; onClose: () => voi
               <button
                 type="button"
                 onClick={() => setFocusedIdx(null)}
-                className="inline-flex items-center gap-1 rounded-lg border border-sky-400/40 bg-sky-950/60 px-2.5 py-1 text-xs font-bold text-sky-200 hover:bg-sky-900 cursor-pointer"
+                className="inline-flex items-center gap-1 rounded-lg border border-cyan-400/40 bg-cyan-400/12 px-2.5 py-1 text-xs font-bold text-cyan-200 hover:bg-cyan-400/20 cursor-pointer"
               >
                 <Grid className="h-3.5 w-3.5" /> 4&apos;lü Görünüm
               </button>
@@ -163,7 +163,7 @@ export const SecurityModal: React.FC<{ view: PublicAmongView; onClose: () => voi
             <button
               type="button"
               onClick={onClose}
-              className="rounded-lg bg-slate-800 p-1.5 text-slate-300 hover:bg-slate-700 hover:text-white cursor-pointer"
+              className="rounded-lg border border-slate-400/18 bg-[#111A2E] p-1.5 text-slate-300 hover:border-slate-400/40 hover:text-white cursor-pointer"
             >
               <X className="h-4 w-4" />
             </button>
@@ -284,16 +284,16 @@ export const AdminMapModal: React.FC<{ view: PublicAmongView; onClose: () => voi
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#020806]/85 p-3 sm:p-4 backdrop-blur-md">
-      <div className="w-full max-w-4xl rounded-2xl border-2 border-emerald-400/55 bg-[#04100b] p-4 sm:p-5 text-emerald-100 shadow-[0_0_50px_rgba(16,185,129,0.22)]">
-        <div className="mb-2.5 flex items-center justify-between border-b border-emerald-900/70 pb-2.5">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#02050c]/86 p-3 sm:p-4 backdrop-blur-md">
+      <div className="w-full max-w-4xl rounded-2xl border border-emerald-400/35 bg-[#0B1220]/96 p-4 sm:p-5 text-emerald-100 shadow-[0_24px_80px_rgba(0,0,0,0.75)]">
+        <div className="mb-2.5 flex items-center justify-between border-b border-slate-400/14 pb-2.5">
           <div className="flex items-center gap-2 font-mono text-sm font-black text-emerald-300">
             <MapIcon className="h-4 w-4" /> YÖNETİM RADARI — CANLI GEMİ PLANI
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg bg-emerald-950 p-1.5 text-emerald-300 hover:bg-emerald-900 cursor-pointer"
+            className="rounded-lg border border-slate-400/18 bg-[#111A2E] p-1.5 text-slate-300 hover:text-white cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>
@@ -459,16 +459,16 @@ export const VitalsModal: React.FC<{ view: PublicAmongView; onClose: () => void 
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#02080a]/85 p-3 sm:p-4 backdrop-blur-md">
-      <div className="w-full max-w-3xl rounded-2xl border-2 border-teal-400/55 bg-[#051215] p-5 text-white shadow-[0_0_50px_rgba(45,212,191,0.2)]">
-        <div className="mb-3 flex items-center justify-between border-b border-teal-900/70 pb-2.5">
-          <div className="flex items-center gap-2 font-mono text-sm font-black text-teal-300">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#02050c]/86 p-3 sm:p-4 backdrop-blur-md">
+      <div className="w-full max-w-3xl rounded-2xl border border-cyan-400/35 bg-[#0B1220]/96 p-5 text-white shadow-[0_24px_80px_rgba(0,0,0,0.75)]">
+        <div className="mb-3 flex items-center justify-between border-b border-slate-400/14 pb-2.5">
+          <div className="flex items-center gap-2 font-mono text-sm font-black text-cyan-300">
             <Activity className="h-4 w-4 animate-pulse" /> BİLİM İNSANI — CANLI EKG VİTALS MONİTÖRÜ
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg bg-slate-800 p-1.5 text-slate-300 hover:bg-slate-700 cursor-pointer"
+            className="rounded-lg border border-slate-400/18 bg-[#111A2E] p-1.5 text-slate-300 hover:text-white cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>
@@ -576,22 +576,22 @@ export const SabotageModal: React.FC<{
   ];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0d0204]/85 p-3 sm:p-4 backdrop-blur-md">
-      <div className="w-full max-w-4xl rounded-2xl border-2 border-rose-500/60 bg-[#130609] p-4 sm:p-5 text-white shadow-[0_0_55px_rgba(244,63,94,0.28)]">
-        <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 border-b border-rose-900/70 pb-2.5">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#02050c]/86 p-3 sm:p-4 backdrop-blur-md">
+      <div className="w-full max-w-4xl rounded-2xl border border-rose-500/45 bg-[#0E0B14]/96 p-4 sm:p-5 text-white shadow-[0_24px_80px_rgba(0,0,0,0.78)]">
+        <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 border-b border-rose-500/20 pb-2.5">
           <div className="flex items-center gap-2 font-mono text-sm font-black text-rose-400">
             <ShieldAlert className="h-4 w-4" /> SAHTEKÂR TAKTİK HARİTASI — SABOTAJ &amp; KAPI KİLİDİ
           </div>
           <div className="flex items-center gap-2">
             {view.sabotageCooldownLeft > 0 && (
-              <span className="rounded bg-amber-500/20 px-2 py-0.5 font-mono text-xs font-bold text-amber-300">
+              <span className="rounded-md border border-amber-400/35 bg-amber-500/15 px-2 py-0.5 font-mono text-xs font-bold tabular-nums text-amber-300">
                 Sabotaj Bekleme: {Math.ceil(view.sabotageCooldownLeft)}s
               </span>
             )}
             <button
               type="button"
               onClick={onClose}
-              className="rounded-lg bg-rose-950 p-1.5 text-rose-200 hover:bg-rose-900 cursor-pointer"
+              className="rounded-lg border border-slate-400/18 bg-[#181120] p-1.5 text-rose-200 hover:bg-rose-950 cursor-pointer"
             >
               <X className="h-4 w-4" />
             </button>
@@ -784,16 +784,16 @@ export const ShapeshiftModal: React.FC<{
 }> = ({ view, onShift, onClose }) => {
   const targets = view.actors.filter((a) => a.alive && a.id !== view.myId);
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0c0212]/85 p-4 backdrop-blur-md">
-      <div className="w-full max-w-lg rounded-2xl border-2 border-fuchsia-400/60 bg-[#120718] p-5 text-white shadow-[0_0_50px_rgba(217,70,239,0.28)]">
-        <div className="mb-3 flex items-center justify-between border-b border-fuchsia-900/70 pb-2.5">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#02050c]/86 p-4 backdrop-blur-md">
+      <div className="w-full max-w-lg rounded-2xl border border-fuchsia-400/40 bg-[#0D1020]/96 p-5 text-white shadow-[0_24px_80px_rgba(0,0,0,0.78)]">
+        <div className="mb-3 flex items-center justify-between border-b border-slate-400/14 pb-2.5">
           <div className="flex items-center gap-2 font-mono text-sm font-black text-fuchsia-300">
             <Sparkles className="h-4 w-4" /> ŞEKİL DEĞİŞTİR (20 sn Kılık Değiştir)
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg bg-fuchsia-950 p-1.5 text-fuchsia-200 hover:bg-fuchsia-900 cursor-pointer"
+            className="rounded-lg border border-slate-400/18 bg-[#15182d] p-1.5 text-fuchsia-200 hover:bg-fuchsia-950 cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>

@@ -1077,20 +1077,14 @@ export const TaskModal: React.FC<TaskModalProps> = ({
     : task?.title ?? 'Görev Konsolu';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#02060d]/82 p-4 backdrop-blur-md">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#02050c]/84 p-4 backdrop-blur-md">
       <div
-        className={`relative w-full max-w-lg overflow-hidden rounded-2xl border-2 bg-gradient-to-b from-[#0b1826] to-[#060f1a] p-5 text-slate-100 shadow-[0_0_55px_rgba(14,165,233,0.28)] ${
-          sabotage ? 'border-rose-500/80' : 'border-sky-400/60'
+        className={`relative w-full max-w-lg overflow-hidden rounded-2xl border bg-[#0B1220]/96 p-5 text-slate-100 shadow-[0_24px_80px_rgba(0,0,0,0.75)] ${
+          sabotage ? 'border-rose-500/65' : 'border-slate-400/22'
         }`}
       >
-        {/* Industrial Brushed-Steel Corner Bolts */}
-        <div className="pointer-events-none absolute left-2.5 top-2.5 h-3 w-3 rounded-full border border-slate-500 bg-slate-700 shadow-inner" />
-        <div className="pointer-events-none absolute right-2.5 top-2.5 h-3 w-3 rounded-full border border-slate-500 bg-slate-700 shadow-inner" />
-        <div className="pointer-events-none absolute bottom-2.5 left-2.5 h-3 w-3 rounded-full border border-slate-500 bg-slate-700 shadow-inner" />
-        <div className="pointer-events-none absolute bottom-2.5 right-2.5 h-3 w-3 rounded-full border border-slate-500 bg-slate-700 shadow-inner" />
-
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-sky-500/20 pb-3 pl-2 pr-1">
+        <div className="flex items-center justify-between border-b border-slate-400/14 pb-3">
           <div className="flex items-center gap-2.5">
             <span
               className={`h-2.5 w-2.5 rounded-full ${
@@ -1098,13 +1092,13 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                   ? 'bg-emerald-400 shadow-[0_0_10px_#34d399]'
                   : sabotage
                     ? 'bg-rose-500 shadow-[0_0_10px_#f43f5e] animate-pulse'
-                    : 'bg-sky-400 shadow-[0_0_8px_#38bdf8]'
+                    : 'bg-cyan-400 shadow-[0_0_8px_#22d3ee]'
               }`}
             />
             {sabotage && <ShieldAlert className="h-5 w-5 text-rose-400 animate-pulse" />}
             <div>
-              <div className="font-mono text-[10px] font-bold uppercase tracking-[0.22em] text-sky-400/80">
-                {sabotage ? 'ACİL ARIZA MÜDAHALE PANELİ' : 'THE SKELD GÖREV TERMİNALİ'}
+              <div className="font-mono text-[10px] font-bold uppercase tracking-[0.2em] text-cyan-400/80">
+                {sabotage ? 'ACİL ARIZA MÜDAHALE PANELİ' : 'SKELD-01 GÖREV TERMİNALİ'}
               </div>
               <h2 className="font-display text-base font-black text-white">{title}</h2>
             </div>
@@ -1112,7 +1106,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg bg-slate-800/90 p-1.5 text-slate-300 hover:bg-slate-700 hover:text-white cursor-pointer"
+            className="rounded-lg border border-slate-400/18 bg-[#111A2E] p-1.5 text-slate-300 hover:border-slate-400/40 hover:text-white cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>
@@ -1120,9 +1114,9 @@ export const TaskModal: React.FC<TaskModalProps> = ({
 
         {/* Big Animated Task Completed Stamp */}
         {doneBanner && (
-          <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-[#020806]/65 backdrop-blur-[2px]">
-            <div className="flex items-center gap-2.5 rounded-2xl border-4 border-emerald-400 bg-emerald-950/95 px-7 py-4 text-xl font-black tracking-wider text-emerald-300 shadow-[0_0_45px_rgba(16,185,129,0.65)] -rotate-3 animate-bounce">
-              <CheckCircle2 className="h-7 w-7 text-emerald-300" />
+          <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-[#040c0a]/72 backdrop-blur-[2px]">
+            <div className="flex items-center gap-2.5 rounded-2xl border-2 border-emerald-400 bg-[#071f17]/95 px-7 py-4 text-lg font-black tracking-wider text-emerald-300 shadow-[0_0_45px_rgba(16,185,129,0.55)] -rotate-2 animate-bounce">
+              <CheckCircle2 className="h-6 w-6 text-emerald-300" />
               GÖREV TAMAMLANDI!
             </div>
           </div>

@@ -1,20 +1,20 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
-  AlertTriangle,
   Camera,
   ChevronDown,
   ChevronUp,
   Crosshair,
-  Eye,
   LogOut,
   Map as MapIcon,
+  Megaphone,
   Shield,
   ShieldAlert,
   Skull,
   Sparkles,
   Volume2,
   VolumeX,
+  Wind,
   Wrench,
 } from 'lucide-react';
 import { MpReconnectBanner } from '../../components/MpReconnectBanner';
@@ -58,6 +58,7 @@ import {
   getRoomNameAt,
   MAP_HEIGHT,
   MAP_WIDTH,
+  ROOM_BY_ID,
   ROOMS,
   SABOTAGE_PANELS,
   SECURITY_CONSOLE,
@@ -74,6 +75,7 @@ import type {
   AmongRoomListing,
   AmongRoomState,
   AmongSaveData,
+  DropshipPose,
   KillBannerEvent,
   PublicAmongView,
   SabotageKind,
@@ -86,70 +88,149 @@ function getFloorSurface(x: number, y: number): FootstepSurface {
   return room && SOFT_FLOOR_ROOMS.has(room.id) ? 'soft' : 'metal';
 }
 
-/** Tactical Action Button with Radial SVG Cooldown Sweep Ring */
+type ActionButtonTone = 'emerald' | 'rose' | 'cyan' | 'amber' | 'fuchsia';
+
+const ACTION_TONE_STYLES: Record<
+  ActionButtonTone,
+  {
+    ring: string;
+    fill: string;
+    glow: string;
+    icon: string;
+    badge: string;
+    stroke: string;
+  }
+> = {
+  emerald: {
+    ring: 'border-emerald-400/90 hover:border-emerald-300',
+    fill: 'bg-[#0B1220]/90 bg-gradient-to-b from-emerald-500/25 to-emerald-950/65',
+    glow: 'shadow-[0_0_24px_rgba(16,185,129,0.34)]',
+    icon: 'text-emerald-300',
+    badge: 'bg-emerald-400 text-[#04140d]',
+    stroke: '#34d399',
+  },
+  rose: {
+    ring: 'border-rose-500/90 hover:border-rose-300',
+    fill: 'bg-[#0B1220]/90 bg-gradient-to-b from-rose-500/25 to-rose-950/65',
+    glow: 'shadow-[0_0_24px_rgba(239,68,68,0.36)]',
+    icon: 'text-rose-300',
+    badge: 'bg-rose-500 text-white',
+    stroke: '#f87171',
+  },
+  cyan: {
+    ring: 'border-cyan-400/90 hover:border-cyan-200',
+    fill: 'bg-[#0B1220]/90 bg-gradient-to-b from-cyan-500/25 to-slate-900/80',
+    glow: 'shadow-[0_0_24px_rgba(34,211,238,0.32)]',
+    icon: 'text-cyan-300',
+    badge: 'bg-cyan-400 text-[#04121b]',
+    stroke: '#22d3ee',
+  },
+  amber: {
+    ring: 'border-amber-400/90 hover:border-amber-200',
+    fill: 'bg-[#0B1220]/90 bg-gradient-to-b from-amber-500/25 to-amber-950/60',
+    glow: 'shadow-[0_0_24px_rgba(245,158,11,0.32)]',
+    icon: 'text-amber-300',
+    badge: 'bg-amber-400 text-[#181003]',
+    stroke: '#fbbf24',
+  },
+  fuchsia: {
+    ring: 'border-fuchsia-400/90 hover:border-fuchsia-200',
+    fill: 'bg-[#0B1220]/90 bg-gradient-to-b from-fuchsia-500/25 to-fuchsia-950/65',
+    glow: 'shadow-[0_0_24px_rgba(217,70,239,0.34)]',
+    icon: 'text-fuchsia-300',
+    badge: 'bg-fuchsia-400 text-[#19051f]',
+    stroke: '#e879f9',
+  },
+};
+
+/** Circular Ergonomic Tactical Action Button with Radial SVG Cooldown Ring & Corner Keycap */
 const TacticalActionButton: React.FC<{
   label: string;
+  keyBadge: string;
   subLabel?: string;
   icon: React.ReactNode;
   disabled?: boolean;
   cooldownLeft?: number;
   cooldownMax?: number;
-  accentClass: string;
+  tone: ActionButtonTone;
   size?: 'md' | 'lg';
   onClick: () => void;
 }> = ({
   label,
+  keyBadge,
   subLabel,
   icon,
   disabled = false,
   cooldownLeft = 0,
   cooldownMax = 1,
-  accentClass,
+  tone,
   size = 'md',
   onClick,
 }) => {
   const pct = cooldownLeft > 0 ? Math.min(1, cooldownLeft / Math.max(1, cooldownMax)) : 0;
-  const r = size === 'lg' ? 36 : 30;
+  const r = 34;
   const circ = 2 * Math.PI * r;
-  const dim = size === 'lg' ? 'h-20 w-24' : 'h-16 w-20';
+  const circleDim = size === 'lg' ? 'h-16 w-16' : 'h-[58px] w-[58px]';
+  const palette = ACTION_TONE_STYLES[tone];
 
   return (
     <button
       type="button"
       disabled={disabled}
       onClick={onClick}
-      className={`relative flex ${dim} flex-col items-center justify-center overflow-hidden rounded-2xl border-2 text-[11px] font-black transition active:scale-95 disabled:opacity-35 cursor-pointer ${accentClass}`}
+      className="group flex flex-col items-center gap-1 transition active:scale-95 disabled:opacity-38 disabled:grayscale-[35%] cursor-pointer disabled:cursor-not-allowed"
     >
-      {pct > 0 && (
-        <svg
-          viewBox="0 0 84 84"
-          className="pointer-events-none absolute inset-0 h-full w-full -rotate-90"
+      <div
+        className={`relative flex ${circleDim} items-center justify-center rounded-full border-2 backdrop-blur-md transition duration-150 group-hover:scale-[1.04] ${palette.ring} ${palette.fill} ${disabled ? '' : palette.glow}`}
+      >
+        {pct > 0 && (
+          <svg
+            viewBox="0 0 76 76"
+            className="pointer-events-none absolute -inset-0.5 h-[calc(100%+4px)] w-[calc(100%+4px)] -rotate-90"
+          >
+            <circle
+              cx="38"
+              cy="38"
+              r={r}
+              fill="none"
+              stroke="rgba(15,23,42,0.7)"
+              strokeWidth="4"
+            />
+            <circle
+              cx="38"
+              cy="38"
+              r={r}
+              fill="none"
+              stroke={palette.stroke}
+              strokeWidth="4"
+              strokeDasharray={circ}
+              strokeDashoffset={circ * (1 - pct)}
+              strokeLinecap="round"
+            />
+          </svg>
+        )}
+
+        <div className={`relative z-10 flex flex-col items-center justify-center ${palette.icon}`}>
+          {pct > 0 ? (
+            <span className="font-mono text-sm font-black tabular-nums text-white drop-shadow">
+              {Math.ceil(cooldownLeft)}s
+            </span>
+          ) : (
+            icon
+          )}
+        </div>
+
+        {/* Bottom-right mini keycap pill */}
+        <span
+          className={`pointer-events-none absolute -bottom-0.5 -right-0.5 z-20 flex min-w-[20px] items-center justify-center rounded-md px-1 py-0.5 font-mono text-[9px] font-black leading-none shadow-md ${palette.badge}`}
         >
-          <circle
-            cx="42"
-            cy="42"
-            r={r}
-            fill="none"
-            stroke="rgba(255,255,255,0.22)"
-            strokeWidth="4"
-          />
-          <circle
-            cx="42"
-            cy="42"
-            r={r}
-            fill="none"
-            stroke="rgba(255,255,255,0.88)"
-            strokeWidth="4"
-            strokeDasharray={circ}
-            strokeDashoffset={circ * (1 - pct)}
-            strokeLinecap="round"
-          />
-        </svg>
-      )}
-      <div className="relative z-10 flex flex-col items-center">
-        {icon}
-        <span className="mt-0.5 leading-tight">{subLabel ?? label}</span>
+          {keyBadge}
+        </span>
       </div>
+
+      <span className="max-w-[76px] truncate font-mono text-[10px] font-black tracking-wide text-slate-100 drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]">
+        {subLabel ?? `${label} [${keyBadge}]`}
+      </span>
     </button>
   );
 };
@@ -210,6 +291,7 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
   const actorInterpRef = useRef(
     new SnapshotInterpolator<PublicAmongView['actors'][number]>(38, 220),
   );
+  const remoteDropshipPosesRef = useRef<Record<string, DropshipPose>>({});
   const partyNotifiedCodeRef = useRef<string | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -481,6 +563,7 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
         }
         if (!room) {
           partyNotifiedCodeRef.current = null;
+          remoteDropshipPosesRef.current = {};
           setMpIsSpectator(false);
           setMpBotTakeovers({});
           setMpChat([]);
@@ -524,6 +607,7 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
         ]),
       onMatchStart: (room, opts) => {
         closeAllPanels();
+        remoteDropshipPosesRef.current = {};
         setMpRoom(room);
         setNewlyUnlocked([]);
         matchRecordedRef.current = false;
@@ -568,6 +652,14 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
       onHostView: (remoteView) => {
         actorInterpRef.current.push(remoteView.actors);
         setView(remoteView);
+      },
+      onDropshipPose: (pose) => {
+        remoteDropshipPosesRef.current[pose.playerId] = pose;
+      },
+      onDropshipPosesSnapshot: (poses) => {
+        const map: Record<string, DropshipPose> = {};
+        for (const p of poses) map[p.playerId] = p;
+        remoteDropshipPosesRef.current = map;
       },
       onPing: (ms) => setMpPingMs(ms),
       onError: (msg) => setMpError(msg),
@@ -1539,6 +1631,10 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
         mpLocalHost={mpLocalHost}
         mpPingMs={mpPingMs}
         mpChat={mpChat}
+        remotePosesRef={remoteDropshipPosesRef}
+        onSendDropshipPose={(pose, droppable) =>
+          mpClientRef.current?.sendDropshipPose(pose, droppable)
+        }
         onUpdateProfile={handleProfilePatch}
         onUpdateSettings={(patch) => {
           if (mpRoom) {
@@ -1579,17 +1675,20 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
   const myDoneTasks = view.myTasks.filter((t) => t.completed).length;
   const currentRoomName = me ? getRoomNameAt(me.x, me.y) : 'Uzay Gemisi';
   const curVent = me?.inVentId ? VENT_BY_ID[me.inVentId] : null;
-  const useLabel = interactables.nearSabPanel
-    ? 'TAMİR [E]'
+  const aliveCount = view.actors.filter((a) => a.alive).length;
+  const elapsedMins = String(Math.floor(view.simTime / 60)).padStart(2, '0');
+  const elapsedSecs = String(Math.floor(view.simTime % 60)).padStart(2, '0');
+  const useShortLabel = interactables.nearSabPanel
+    ? 'TAMİR'
     : interactables.nearTask
-      ? 'GÖREV [E]'
+      ? 'GÖREV'
       : interactables.nearSecurity
-        ? 'KAMERA [E]'
+        ? 'KAMERA'
         : interactables.nearAdmin
-          ? 'RADAR [E]'
+          ? 'RADAR'
           : interactables.nearEmergency
-            ? 'TOPLANTI [E]'
-            : 'KULLAN [E]';
+            ? 'TOPLANTI'
+            : 'KULLAN';
   const canUseAnything = Boolean(
     interactables.nearSabPanel ||
       interactables.nearTask ||
@@ -1597,6 +1696,24 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
       interactables.nearAdmin ||
       interactables.nearEmergency,
   );
+  const sabotageHeadline = view.sabotage
+    ? view.sabotage.kind === 'lights'
+      ? '⚡ IŞIKLAR KESİLDİ — ELEKTRİK'
+      : view.sabotage.kind === 'comms'
+        ? '📡 İLETİŞİM KESİLDİ — YÖNETİM'
+        : view.sabotage.kind === 'reactor'
+          ? `☢️ REAKTÖR ERİMESİ: ${Math.max(0, Math.ceil((view.sabotage.deadlineAt ?? 0) - view.simTime))}s`
+          : `🫧 OKSİJEN KRİZİ: ${Math.max(0, Math.ceil((view.sabotage.deadlineAt ?? 0) - view.simTime))}s`
+    : null;
+  const sabotageTaskLine = view.sabotage
+    ? view.sabotage.kind === 'lights'
+      ? '⚡ Işıkları Tamir Et — Elektrik'
+      : view.sabotage.kind === 'comms'
+        ? '📡 Radyoyu Hizala — Yönetim'
+        : view.sabotage.kind === 'reactor'
+          ? '☢️ Üst & Alt Paneli Eşzamanlı Tut — Reaktör'
+          : '🫧 Acil Kodu Gir — Silah & Yönetim'
+    : null;
 
   // Dramatic 2-stage Role Reveal: 0..1.05s = "ŞŞŞT!", 1.05s+ = Role + Squad Lineup
   const isShhhStage = view.phase === 'role_reveal' && view.simTime < 1.05;
@@ -1615,135 +1732,160 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
         <div className="pointer-events-none fixed inset-0 z-30 bg-[radial-gradient(circle_at_center,transparent_35%,rgba(225,29,72,0.58)_100%)] animate-pulse" />
       )}
 
-      {/* === TOP HOLOGRAPHIC HUD BAR === */}
-      <div className="pointer-events-none absolute inset-x-3 top-3 z-20 flex flex-wrap items-start justify-between gap-2">
-        {/* Left: Segmented Holographic Task Bar + Role Badge + Collapsible Task Clipboard */}
-        <div className="pointer-events-auto flex flex-col gap-1.5">
-          <div className="flex items-center gap-3 rounded-2xl border border-sky-400/35 bg-[#040c16]/85 px-3.5 py-2 backdrop-blur-md shadow-[0_6px_25px_rgba(0,0,0,0.45)]">
-            <div className="w-40 sm:w-52">
-              <div className="mb-1 flex items-center justify-between text-[10px] font-black uppercase tracking-wider text-sky-200/80">
-                <span>{view.commsSabotaged ? '📡 İLETİŞİM KESİLDİ' : 'TOPLAM GÖREV'}</span>
-                <span className={`font-mono ${view.commsSabotaged ? 'text-rose-400 animate-pulse' : 'text-emerald-300'}`}>
-                  {view.commsSabotaged ? 'SİNYAL YOK' : `${view.totalTasksCompleted}/${view.totalTasksCount} (%${taskPct})`}
-                </span>
-              </div>
-              <div className="relative h-3 w-full overflow-hidden rounded-full border border-emerald-400/30 bg-[#02080d]">
-                {view.commsSabotaged ? (
-                  <div className="h-full w-full bg-rose-950/80 animate-pulse" />
-                ) : (
-                  <div
-                    className="h-full bg-gradient-to-r from-emerald-600 via-emerald-400 to-teal-300 transition-all duration-300"
-                    style={{ width: `${taskPct}%` }}
-                  />
-                )}
-                {/* Holographic segment ticks */}
-                <div className="pointer-events-none absolute inset-0 flex justify-evenly">
-                  {[0, 1, 2, 3, 4].map((i) => (
-                    <span key={i} className="h-full w-px bg-black/45" />
-                  ))}
-                </div>
-              </div>
+      {/* === TOP SPACE-STATION HUD BAR === */}
+      <div className="pointer-events-none absolute inset-x-3.5 top-3.5 z-20 flex items-start justify-between gap-2">
+        {/* Top-Left: Ship Title Pill + Slim Segmented Total Task Bar + Collapsible Tasks */}
+        <div className="pointer-events-auto flex w-[230px] sm:w-[258px] flex-col gap-1.5">
+          {/* Brand & Ship ID Pill */}
+          <div className="flex items-center gap-2 rounded-xl border border-slate-400/20 bg-[#0B1220]/90 px-3 py-1.5 backdrop-blur-md shadow-[0_8px_24px_rgba(0,0,0,0.45)]">
+            <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-amber-400/70 bg-amber-500/15">
+              <span className="h-2.5 w-2.5 rounded-full bg-gradient-to-tr from-amber-500 to-yellow-200 shadow-[0_0_8px_rgba(245,158,11,0.8)]" />
+            </span>
+            <span className="font-display text-xs font-black tracking-[0.1em] text-white">
+              AMONG SUN
+            </span>
+            <span className="text-slate-600">•</span>
+            <span className="font-mono text-[10px] font-bold tracking-wider text-slate-400">
+              SKELD-01
+            </span>
+          </div>
+
+          {/* Slim Segmented Total Task Progress Card */}
+          <div className="rounded-xl border border-slate-400/20 bg-[#0B1220]/90 px-3 py-2 backdrop-blur-md shadow-[0_8px_24px_rgba(0,0,0,0.4)]">
+            <div className="mb-1.5 flex items-center justify-between font-mono text-[10px] font-black uppercase tracking-wider">
+              <span className={view.commsSabotaged ? 'text-rose-400' : 'text-slate-300'}>
+                {view.commsSabotaged ? 'İLETİŞİM KESİLDİ' : 'TOPLAM GÖREV'}
+              </span>
+              <span
+                className={`tabular-nums ${
+                  view.commsSabotaged ? 'text-rose-400 animate-pulse' : 'text-emerald-400'
+                }`}
+              >
+                {view.commsSabotaged ? 'SİNYAL YOK' : `%${taskPct}`}
+              </span>
             </div>
-
-            <div className="h-8 w-px bg-sky-400/20" />
-
-            <div className="text-xs">
-              <div className="font-black tracking-wide" style={{ color: roleMeta.color }}>
-                {view.isSpectator ? '👁️ SEYİRCİ' : roleMeta.name}
-              </div>
-              <div className="text-[10px] text-slate-300">
-                📍 {currentRoomName}
-                {me && !me.alive ? ' • 👻 HAYALET' : ''}
-              </div>
-              {view.myDisguiseEndsAt && view.myDisguiseName && (
-                <div className="mt-0.5 font-mono text-[10px] font-black text-fuchsia-300">
-                  🎭 {view.myDisguiseName} (
-                  {COLOR_BY_ID[view.myDisguiseColorId ?? '']?.name ?? ''}) •{' '}
-                  {Math.max(0, Math.ceil(view.myDisguiseEndsAt - view.simTime))}s
-                </div>
+            <div className="relative h-2.5 w-full overflow-hidden rounded-full border border-slate-700/80 bg-[#060b14]">
+              {view.commsSabotaged ? (
+                <div className="h-full w-full bg-rose-600/65 animate-pulse" />
+              ) : (
+                <div
+                  className="h-full bg-gradient-to-r from-emerald-600 via-emerald-400 to-teal-300 transition-all duration-300"
+                  style={{ width: `${taskPct}%` }}
+                />
               )}
+              <div className="pointer-events-none absolute inset-0 flex justify-evenly">
+                {[0, 1, 2, 3, 4, 5, 6].map((i) => (
+                  <span key={i} className="h-full w-px bg-[#0B1220]/65" />
+                ))}
+              </div>
             </div>
           </div>
 
-          {/* Collapsible Holographic Task Clipboard */}
+          {/* Collapsible Tasks Card */}
           {!view.isSpectator && view.myTasks.length > 0 && (
-            <div className="w-64 rounded-2xl border border-sky-400/25 bg-[#040c16]/80 backdrop-blur-md shadow-lg overflow-hidden">
+            <div className="overflow-hidden rounded-xl border border-slate-400/20 bg-[#0B1220]/88 backdrop-blur-md shadow-[0_8px_24px_rgba(0,0,0,0.4)]">
               <button
                 type="button"
                 onClick={() => setTasksCollapsed((c) => !c)}
-                className="flex w-full items-center justify-between px-3 py-2 text-[10px] font-black uppercase tracking-wider text-sky-300 hover:bg-white/5 cursor-pointer"
+                className="flex w-full items-center justify-between px-3 py-2 font-mono text-[10px] font-black uppercase tracking-wider text-slate-200 hover:bg-white/[0.04] cursor-pointer"
               >
-                <span>
+                <span className="truncate tabular-nums">
                   {view.commsSabotaged
-                    ? '📡 SİNYAL YOK...'
+                    ? 'SİNYAL YOK'
                     : view.myTeam === 'crew'
-                      ? `📋 Görevlerin (${myDoneTasks}/${view.myTasks.length})`
+                      ? `GÖREVLER (${myDoneTasks}/${view.myTasks.length})`
                       : view.myTeam === 'neutral'
-                        ? '🤡 Sahte Görevler (Kendini Attır!)'
-                        : '🎭 Sahte Görev Listesi'}
+                        ? 'SAHTE GÖREVLER (KENDİNİ ATTIR)'
+                        : 'SAHTE GÖREV LİSTESİ'}
                 </span>
                 {tasksCollapsed ? (
-                  <ChevronDown className="h-3.5 w-3.5" />
+                  <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
                 ) : (
-                  <ChevronUp className="h-3.5 w-3.5" />
+                  <ChevronUp className="h-3.5 w-3.5 shrink-0 text-slate-400" />
                 )}
               </button>
+
               {!tasksCollapsed && (
-                view.commsSabotaged ? (
-                  <div className="border-t border-rose-500/30 bg-rose-950/35 px-3 py-2.5 font-mono text-[11px] font-bold text-rose-300">
-                    📡 İletişim sabotajı aktif! Görev listesi için Yönetim odasındaki radyoyu hizala.
-                  </div>
-                ) : (
-                <ul className="space-y-1 border-t border-white/10 px-3 py-2 text-[11px]">
-                  {view.myTasks.map((t) => (
-                    <li
-                      key={t.id}
-                      className={`flex items-center justify-between gap-1.5 ${
-                        t.completed
-                          ? 'text-emerald-400 line-through opacity-70'
-                          : 'text-slate-100'
-                      }`}
-                    >
-                      <span className="truncate">
-                        {t.completed ? '✓' : '◦'} {t.title}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-                )
+                <div className="border-t border-slate-400/12">
+                  {sabotageTaskLine && (
+                    <div className="border-b border-rose-500/30 bg-rose-950/55 px-3 py-2 font-mono text-[10px] font-bold text-rose-200 animate-pulse">
+                      {sabotageTaskLine}
+                    </div>
+                  )}
+                  {view.commsSabotaged ? (
+                    <div className="px-3 py-2.5 font-mono text-[10px] font-semibold text-rose-300/90">
+                      Görev listesi için Yönetim odasındaki radyoyu hizala.
+                    </div>
+                  ) : (
+                    <ul className="space-y-1.5 px-3 py-2 text-[11px]">
+                      {view.myTasks.map((t) => {
+                        const roomLabel = ROOM_BY_ID[t.roomId]?.name ?? '';
+                        const showRoom =
+                          roomLabel &&
+                          !t.title.toLowerCase().includes(roomLabel.toLowerCase());
+                        return (
+                          <li
+                            key={t.id}
+                            className={`flex items-start gap-1.5 leading-snug ${
+                              t.completed ? 'text-emerald-400/80' : 'text-slate-100'
+                            }`}
+                          >
+                            <span
+                              className={`mt-0.5 shrink-0 font-mono text-[10px] font-black ${
+                                t.completed ? 'text-emerald-400' : 'text-slate-500'
+                              }`}
+                            >
+                              {t.completed ? '✓' : '•'}
+                            </span>
+                            <span className={`truncate ${t.completed ? 'line-through' : ''}`}>
+                              {t.title}
+                              {showRoom && (
+                                <span className="text-slate-400"> — {roomLabel}</span>
+                              )}
+                            </span>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </div>
               )}
             </div>
           )}
         </div>
 
-        {/* Center: Task Completed, Role Toast & Sabotage Emergency Banners */}
-        <div className="flex flex-col items-center gap-1.5">
+        {/* Top-Center: Slim Match Telemetry Pill (Switches to Red Sabotage Alarm on Crisis) */}
+        <div className="hidden md:flex flex-col items-center gap-1.5">
+          {sabotageHeadline ? (
+            <div className="rounded-xl border border-rose-500/65 bg-[#1b0910]/92 px-4 py-1.5 font-mono text-xs font-black tracking-wide text-rose-100 backdrop-blur-md shadow-[0_0_24px_rgba(239,68,68,0.4)] animate-pulse tabular-nums">
+              {sabotageHeadline}
+            </div>
+          ) : (
+            <div className="flex items-center gap-2.5 rounded-xl border border-slate-400/20 bg-[#0B1220]/90 px-4 py-1.5 font-mono text-[11px] font-bold text-slate-200 backdrop-blur-md shadow-[0_8px_24px_rgba(0,0,0,0.4)] tabular-nums">
+              <span className="font-black text-white">
+                {elapsedMins}:{elapsedSecs}
+              </span>
+              <span className="text-slate-600">•</span>
+              <span className="text-slate-300">{aliveCount} OYUNCU HAYATTA</span>
+              <span className="text-slate-600">•</span>
+              <span className="text-cyan-300">{currentRoomName}</span>
+            </div>
+          )}
+
           {roleToast && (
-            <div className="rounded-xl border-2 border-cyan-400 bg-cyan-950/92 px-5 py-1.5 text-center font-mono text-xs font-black tracking-wider text-cyan-200 shadow-[0_0_24px_rgba(34,211,238,0.5)]">
+            <div className="rounded-xl border border-cyan-400/60 bg-[#071926]/92 px-4 py-1.5 text-center font-mono text-[11px] font-black tracking-wide text-cyan-200 backdrop-blur-md shadow-[0_0_20px_rgba(34,211,238,0.35)]">
               {roleToast}
             </div>
           )}
 
           {taskDoneBanner && (
-            <div className="rounded-xl border-2 border-emerald-400 bg-emerald-950/92 px-5 py-1.5 text-center font-mono text-xs font-black tracking-wider text-emerald-300 shadow-[0_0_24px_rgba(16,185,129,0.5)] animate-bounce">
+            <div className="rounded-xl border border-emerald-400/60 bg-[#061c14]/92 px-4 py-1.5 text-center font-mono text-[11px] font-black tracking-wide text-emerald-300 backdrop-blur-md shadow-[0_0_20px_rgba(16,185,129,0.35)]">
               {taskDoneBanner}
-            </div>
-          )}
-
-          {view.sabotage && (
-            <div className="rounded-xl border-2 border-rose-500 bg-rose-950/90 px-4 py-2 text-center font-mono text-xs font-black text-rose-100 shadow-[0_0_25px_rgba(244,63,94,0.5)] animate-pulse">
-              {view.sabotage.kind === 'lights'
-                ? '⚡ IŞIKLAR KESİLDİ — ELEKTRİK ODASINA GİT!'
-                : view.sabotage.kind === 'comms'
-                  ? '📡 İLETİŞİM KESİLDİ — YÖNETİM ODASINDA RADYOYU HİZALA!'
-                  : view.sabotage.kind === 'reactor'
-                    ? `☢️ REAKTÖR ERİMESİ: ${Math.max(0, Math.ceil((view.sabotage.deadlineAt ?? 0) - view.simTime))}s — ÜST + ALT PANELİ EŞZAMANLI TUT!`
-                    : `🫧 OKSİJEN TÜKENİYOR: ${Math.max(0, Math.ceil((view.sabotage.deadlineAt ?? 0) - view.simTime))}s — SİLAH & YÖNETİM!`}
             </div>
           )}
         </div>
 
-        {/* Right Utility Controls */}
+        {/* Top-Right: Single Compact Tool Row (Ping + Map + Audio + Exit) */}
         <div className="pointer-events-auto flex items-center gap-1.5">
           {isMpMatch && <MpPingBadge pingMs={mpPingMs} connected={mpConnected} />}
           {isMpMatch && (
@@ -1757,6 +1899,17 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
           )}
           <button
             type="button"
+            title="Gemi Haritası [TAB]"
+            onClick={() => setShowMinimap((v) => !v)}
+            className="relative flex h-9 w-9 items-center justify-center rounded-xl border border-slate-400/20 bg-[#0B1220]/90 text-slate-200 backdrop-blur-md transition hover:border-cyan-400/60 hover:text-cyan-200 cursor-pointer"
+          >
+            <MapIcon className="h-4 w-4" />
+            <span className="pointer-events-none absolute -bottom-1 -right-1 rounded bg-slate-800 px-1 py-[1px] font-mono text-[7px] font-black text-slate-300 border border-slate-600/80">
+              TAB
+            </span>
+          </button>
+          <button
+            type="button"
             title={ambienceOn ? 'Oyun Seslerini/Müziği Kapat' : 'Oyun Seslerini/Müziği Aç'}
             onClick={() => {
               const next = !ambienceOn;
@@ -1766,7 +1919,7 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
                 coreAudio.toggleMute();
               }
             }}
-            className="inline-flex items-center justify-center rounded-xl border border-sky-400/30 bg-[#040c16]/85 p-1.5 text-slate-100 hover:border-sky-300 backdrop-blur-md cursor-pointer"
+            className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-400/20 bg-[#0B1220]/90 text-slate-200 backdrop-blur-md transition hover:border-cyan-400/60 cursor-pointer"
           >
             {ambienceOn ? (
               <Volume2 className="h-4 w-4 text-emerald-400" />
@@ -1776,25 +1929,63 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
           </button>
           <button
             type="button"
-            onClick={() => setShowMinimap((v) => !v)}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-sky-400/30 bg-[#040c16]/85 px-3 py-1.5 text-xs font-bold text-slate-100 hover:border-sky-300 backdrop-blur-md cursor-pointer"
-          >
-            <MapIcon className="h-3.5 w-3.5 text-sky-400" /> Harita [TAB]
-          </button>
-          <button
-            type="button"
+            title="Maçtan Çık"
             onClick={handleExitMatch}
-            className="inline-flex items-center gap-1 rounded-xl border border-rose-500/45 bg-[#12060a]/85 px-3 py-1.5 text-xs font-bold text-rose-200 hover:bg-rose-950 backdrop-blur-md cursor-pointer"
+            className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-400/20 bg-[#0B1220]/90 text-slate-300 backdrop-blur-md transition hover:border-rose-500/60 hover:bg-rose-950/60 hover:text-rose-200 cursor-pointer"
           >
-            <LogOut className="h-3.5 w-3.5" /> Çık
+            <LogOut className="h-4 w-4" />
           </button>
+        </div>
+      </div>
+
+      {/* Mobile Sabotage/Toast Pill fallback on small widths */}
+      {sabotageHeadline && (
+        <div className="pointer-events-none fixed inset-x-4 top-16 z-20 flex justify-center md:hidden">
+          <div className="rounded-xl border border-rose-500/65 bg-[#1b0910]/92 px-3 py-1 font-mono text-[11px] font-black text-rose-100 animate-pulse tabular-nums">
+            {sabotageHeadline}
+          </div>
+        </div>
+      )}
+
+      {/* === BOTTOM-LEFT: CLEAN ROLE BADGE ONLY (No Live Walking Chat) === */}
+      <div className="pointer-events-none absolute bottom-4 left-4 z-20 flex flex-col items-start gap-1.5">
+        {view.myDisguiseEndsAt && view.myDisguiseName && (
+          <div className="rounded-lg border border-fuchsia-400/50 bg-[#1a0b24]/90 px-2.5 py-1 font-mono text-[10px] font-black text-fuchsia-200 backdrop-blur-md tabular-nums">
+            🎭 {view.myDisguiseName} ({COLOR_BY_ID[view.myDisguiseColorId ?? '']?.name ?? ''}) •{' '}
+            {Math.max(0, Math.ceil(view.myDisguiseEndsAt - view.simTime))}s
+          </div>
+        )}
+        <div
+          className="flex items-center gap-2 rounded-xl border bg-[#0B1220]/90 px-3.5 py-2 backdrop-blur-md shadow-[0_8px_24px_rgba(0,0,0,0.45)]"
+          style={{
+            borderColor: view.isSpectator ? 'rgba(148,163,184,0.35)' : `${roleMeta.color}66`,
+          }}
+        >
+          <span
+            className="h-2.5 w-2.5 rounded-full"
+            style={{
+              backgroundColor: view.isSpectator ? '#94a3b8' : roleMeta.color,
+              boxShadow: `0 0 10px ${view.isSpectator ? '#94a3b8' : roleMeta.color}`,
+            }}
+          />
+          <span
+            className="font-mono text-xs font-black uppercase tracking-[0.14em]"
+            style={{ color: view.isSpectator ? '#cbd5e1' : roleMeta.color }}
+          >
+            {view.isSpectator ? 'SEYİRCİ' : roleMeta.name}
+          </span>
+          {me && !me.alive && (
+            <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[9px] font-black text-cyan-300">
+              HAYALET
+            </span>
+          )}
         </div>
       </div>
 
       {/* Vent Travel Quick Buttons when inside a Vent */}
       {curVent && (
-        <div className="absolute bottom-28 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2 rounded-2xl border-2 border-sky-400/60 bg-[#040c16]/92 px-4 py-2.5 text-xs font-bold shadow-2xl backdrop-blur-md">
-          <span className="text-sky-300">🕳️ Havalandırma:</span>
+        <div className="absolute bottom-24 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2 rounded-xl border border-cyan-400/45 bg-[#0B1220]/94 px-4 py-2 text-xs font-bold shadow-2xl backdrop-blur-md">
+          <span className="font-mono text-[11px] font-black text-cyan-300">HAVALANDIRMA:</span>
           {curVent.links.map((linkId, idx) => {
             const dest = VENT_BY_ID[linkId];
             if (!dest) return null;
@@ -1804,35 +1995,33 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
                 key={linkId}
                 type="button"
                 onClick={() => dispatchAction({ type: 'vent_move', ventId: linkId })}
-                className="rounded-lg bg-sky-400 px-3 py-1 font-black text-[#03101a] hover:bg-sky-300 cursor-pointer"
+                className="rounded-lg bg-cyan-400 px-3 py-1 font-mono text-xs font-black text-[#04121b] hover:bg-cyan-300 cursor-pointer"
               >
                 [{idx + 1}] {rName}
               </button>
             );
           })}
           {view.myRole === 'engineer' && (
-            <span className="font-mono text-amber-300">{Math.ceil(view.myVentStayTimer)}s</span>
+            <span className="font-mono text-amber-300 tabular-nums">
+              {Math.ceil(view.myVentStayTimer)}s
+            </span>
           )}
         </div>
       )}
 
-      {/* === BOTTOM-RIGHT TACTICAL ACTION BUTTONS (With Radial SVG Cooldown Rings) === */}
+      {/* === BOTTOM-RIGHT CIRCULAR ERGONOMIC TACTICAL ACTION BUTTONS === */}
       {view.phase === 'playing' && !view.isSpectator && (
-        <div className="absolute bottom-4 right-4 z-20 flex flex-wrap items-end justify-end gap-2.5">
+        <div className="absolute bottom-4 right-4 z-20 flex max-w-[290px] sm:max-w-[350px] flex-wrap-reverse items-end justify-end gap-x-3.5 gap-y-2.5">
           {view.myRole === 'guardian_angel' && me && !me.alive && (
             <TacticalActionButton
               size="lg"
-              label="KALKAN [C]"
-              subLabel={
-                view.myProtectCooldown > 0
-                  ? `${Math.ceil(view.myProtectCooldown)}s`
-                  : 'KALKAN [C]'
-              }
+              label="KALKAN"
+              keyBadge="C"
               icon={<Shield className="h-6 w-6" />}
               disabled={!interactables.nearProtectTarget || view.myProtectCooldown > 0}
               cooldownLeft={view.myProtectCooldown}
               cooldownMax={32}
-              accentClass="border-cyan-400 bg-cyan-950/92 text-cyan-200 shadow-[0_0_24px_rgba(34,211,238,0.4)] hover:bg-cyan-900"
+              tone="cyan"
               onClick={() =>
                 interactables.nearProtectTarget &&
                 dispatchAction({
@@ -1846,15 +2035,13 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
           {view.myRole === 'sheriff' && me?.alive && (
             <TacticalActionButton
               size="lg"
-              label="VUR [F]"
-              subLabel={
-                view.mySheriffCooldown > 0 ? `${Math.ceil(view.mySheriffCooldown)}s` : 'VUR [F]'
-              }
+              label="VUR"
+              keyBadge="F"
               icon={<Crosshair className="h-6 w-6" />}
               disabled={!interactables.nearSheriffTarget || view.mySheriffCooldown > 0}
               cooldownLeft={view.mySheriffCooldown}
               cooldownMax={view.settings.sheriffCooldownSec ?? 24}
-              accentClass="border-amber-400 bg-amber-950/92 text-amber-100 shadow-[0_0_24px_rgba(250,204,21,0.4)] hover:bg-amber-900"
+              tone="amber"
               onClick={() =>
                 interactables.nearSheriffTarget &&
                 dispatchAction({
@@ -1867,59 +2054,49 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
 
           {view.myRole === 'scientist' && me?.alive && (
             <TacticalActionButton
-              label="VİTALS [C]"
+              label="VİTALS"
+              keyBadge="C"
               icon={<Activity className="h-5 w-5" />}
-              accentClass="border-teal-400 bg-teal-950/90 text-teal-200 hover:bg-teal-900"
+              tone="cyan"
               onClick={() => setShowVitals(true)}
             />
           )}
 
           {view.myRole === 'shapeshifter' && me?.alive && (
             <TacticalActionButton
-              label="ŞEKİL [X]"
+              label="KILIK"
+              keyBadge="X"
               subLabel={
                 view.myDisguiseEndsAt
                   ? `KILIK ${Math.ceil(view.myDisguiseEndsAt - view.simTime)}s`
-                  : view.myShapeshiftCooldown > 0
-                    ? `${Math.ceil(view.myShapeshiftCooldown)}s`
-                    : 'ŞEKİL [X]'
+                  : undefined
               }
               icon={<Sparkles className="h-5 w-5" />}
               disabled={view.myShapeshiftCooldown > 0 && !view.myDisguiseEndsAt}
               cooldownLeft={view.myDisguiseEndsAt ? 0 : view.myShapeshiftCooldown}
               cooldownMax={25}
-              accentClass="border-fuchsia-400 bg-fuchsia-950/90 text-fuchsia-200 hover:bg-fuchsia-900"
+              tone="fuchsia"
               onClick={() => setShowShapeshift(true)}
             />
           )}
 
           {view.myTeam === 'impostor' && (
             <TacticalActionButton
-              label="SABOTAJ [F]"
-              subLabel={
-                view.sabotageCooldownLeft > 0
-                  ? `SAB ${Math.ceil(view.sabotageCooldownLeft)}s`
-                  : 'SABOTAJ [F]'
-              }
+              label="SABOTAJ"
+              keyBadge="F"
               icon={<ShieldAlert className="h-5 w-5" />}
               cooldownLeft={view.sabotageCooldownLeft}
               cooldownMax={22}
-              accentClass="border-amber-400 bg-amber-950/90 text-amber-200 hover:bg-amber-900"
+              tone="amber"
               onClick={() => setShowSabotageMenu(true)}
             />
           )}
 
           {(view.myTeam === 'impostor' || view.myRole === 'engineer') && me?.alive && (
             <TacticalActionButton
-              label="VENT [V]"
-              subLabel={
-                me.inVentId
-                  ? 'ÇIK [V]'
-                  : view.myRole === 'engineer' && view.myVentCooldown > 0
-                    ? `${Math.ceil(view.myVentCooldown)}s`
-                    : 'VENT [V]'
-              }
-              icon={<Eye className="h-5 w-5" />}
+              label={me.inVentId ? 'ÇIK' : 'HAVALANDIR'}
+              keyBadge="V"
+              icon={<Wind className="h-5 w-5" />}
               disabled={
                 !me.inVentId &&
                 (!interactables.nearVent ||
@@ -1927,7 +2104,7 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
               }
               cooldownLeft={view.myRole === 'engineer' ? view.myVentCooldown : 0}
               cooldownMax={18}
-              accentClass="border-sky-400 bg-sky-950/90 text-sky-200 hover:bg-sky-900"
+              tone="cyan"
               onClick={() => dispatchAction({ type: 'vent_toggle' })}
             />
           )}
@@ -1935,15 +2112,13 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
           {view.myTeam === 'impostor' && me?.alive && (
             <TacticalActionButton
               size="lg"
-              label="ÖLDÜR [Q]"
-              subLabel={
-                view.myKillCooldown > 0 ? `${Math.ceil(view.myKillCooldown)}s` : 'ÖLDÜR [Q]'
-              }
+              label="ÖLDÜR"
+              keyBadge="Q"
               icon={<Skull className="h-6 w-6" />}
               disabled={!interactables.nearKillTarget || view.myKillCooldown > 0}
               cooldownLeft={view.myKillCooldown}
               cooldownMax={view.settings.killCooldownSec}
-              accentClass="border-rose-500 bg-rose-950/92 text-rose-100 shadow-[0_0_24px_rgba(244,63,94,0.4)] hover:bg-rose-900"
+              tone="rose"
               onClick={() =>
                 interactables.nearKillTarget &&
                 dispatchAction({ type: 'kill', targetId: interactables.nearKillTarget.id })
@@ -1951,20 +2126,30 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
             />
           )}
 
+          <TacticalActionButton
+            label="HARİTA"
+            keyBadge="TAB"
+            icon={<MapIcon className="h-5 w-5" />}
+            tone="amber"
+            onClick={() => setShowMinimap((v) => !v)}
+          />
+
           {me?.alive && (
             <TacticalActionButton
               size="lg"
-              label="RAPORLA [R]"
-              icon={<AlertTriangle className="h-6 w-6" />}
+              label="BİLDİR"
+              keyBadge="R"
+              icon={<Megaphone className="h-6 w-6" />}
               disabled={!interactables.nearBody}
-              accentClass="border-amber-400 bg-rose-900/90 text-amber-100 shadow-[0_0_20px_rgba(251,191,36,0.3)] hover:bg-rose-800"
+              tone="rose"
               onClick={() => dispatchAction({ type: 'report_body' })}
             />
           )}
 
           <TacticalActionButton
             size="lg"
-            label={useLabel}
+            label={useShortLabel}
+            keyBadge="E"
             icon={
               interactables.nearSecurity ? (
                 <Camera className="h-6 w-6" />
@@ -1973,7 +2158,7 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
               )
             }
             disabled={!canUseAnything}
-            accentClass="border-emerald-400 bg-emerald-900/92 text-emerald-100 shadow-[0_0_24px_rgba(16,185,129,0.4)] hover:bg-emerald-800"
+            tone="emerald"
             onClick={handleUseAction}
           />
         </div>
@@ -1983,25 +2168,25 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
       {showMinimap && (
         <div
           onClick={() => setShowMinimap(false)}
-          className="fixed inset-0 z-40 flex items-center justify-center bg-[#02060d]/80 p-4 backdrop-blur-md"
+          className="fixed inset-0 z-40 flex items-center justify-center bg-[#02060d]/82 p-4 backdrop-blur-md"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-3xl rounded-2xl border-2 border-sky-400/50 bg-[#050e18] p-4 shadow-2xl"
+            className="w-full max-w-3xl rounded-2xl border border-slate-400/20 bg-[#0B1220] p-4 shadow-2xl"
           >
-            <div className="mb-2 flex items-center justify-between text-xs font-bold text-sky-300">
-              <span>🗺️ TAKTİK GEMİ HARİTASI (Sarı: Görevler • Yeşil: Konumun)</span>
+            <div className="mb-2.5 flex items-center justify-between border-b border-slate-400/15 pb-2.5 font-mono text-xs font-bold text-cyan-300">
+              <span>TAKTİK GEMİ HARİTASI • Sarı: Görevler • Yeşil: Konumun</span>
               <button
                 type="button"
                 onClick={() => setShowMinimap(false)}
-                className="rounded-lg bg-slate-800 px-2.5 py-1 text-white hover:bg-slate-700 cursor-pointer"
+                className="rounded-lg border border-slate-400/20 bg-[#111A2E] px-2.5 py-1 text-slate-200 hover:border-cyan-400/50 hover:text-white cursor-pointer"
               >
                 Kapat [TAB]
               </button>
             </div>
             <svg
               viewBox={`0 0 ${MAP_WIDTH} ${MAP_HEIGHT}`}
-              className="h-auto w-full rounded-xl bg-[#02060b]"
+              className="h-auto w-full rounded-xl border border-slate-400/10 bg-[#060b14]"
             >
               {CORRIDORS.map((c, i) => (
                 <rect

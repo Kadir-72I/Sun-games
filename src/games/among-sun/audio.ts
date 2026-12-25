@@ -107,6 +107,47 @@ class AmongSunAudio {
     osc.stop(now + duration + 0.025);
   }
 
+  /** Warm low-pass-filtered cinematic sci-fi synth voice (no harsh unfiltered chiptune buzz) */
+  private playWarmSynth(
+    freq: number,
+    endFreq: number,
+    duration: number,
+    type: OscillatorType = 'sawtooth',
+    vol = 0.12,
+    delay = 0,
+    cutoffStart = 1600,
+    cutoffEnd = 420,
+    withReverb = true,
+  ) {
+    const ctx = coreAudio.ensureContext();
+    if (!ctx || coreAudio.getSettings().muted) return;
+    const bus = this.ensureSfxBus(ctx);
+    if (!bus) return;
+    const now = ctx.currentTime + delay;
+    const osc = ctx.createOscillator();
+    const filter = ctx.createBiquadFilter();
+    const gain = ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(Math.max(24, freq), now);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(24, endFreq), now + duration);
+    filter.type = 'lowpass';
+    filter.Q.setValueAtTime(1.1, now);
+    filter.frequency.setValueAtTime(Math.max(120, cutoffStart), now);
+    filter.frequency.exponentialRampToValueAtTime(Math.max(120, cutoffEnd), now + duration);
+    const atk = Math.min(0.018, duration * 0.2);
+    gain.gain.setValueAtTime(0.0005, now);
+    gain.gain.linearRampToValueAtTime(Math.max(0.001, vol), now + atk);
+    gain.gain.exponentialRampToValueAtTime(0.0006, now + duration);
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(bus.dry);
+    if (withReverb && bus.wet) {
+      gain.connect(bus.wet);
+    }
+    osc.start(now);
+    osc.stop(now + duration + 0.035);
+  }
+
   private playNoise(
     duration: number,
     filterType: BiquadFilterType,
@@ -426,11 +467,12 @@ class AmongSunAudio {
   }
 
   playTaskComplete() {
-    this.playTone(523.25, 523.25, 0.11, 'sine', 0.13, 0, true);
-    this.playTone(659.25, 659.25, 0.12, 'sine', 0.14, 0.085, true);
-    this.playTone(783.99, 1046.5, 0.28, 'triangle', 0.16, 0.17, true);
-    this.playTone(1567.98, 2093, 0.18, 'sine', 0.055, 0.19, true);
-    this.playNoise(0.08, 'highpass', 3400, 1.0, 0.03, 0.17);
+    // Warm filtered crystalline sci-fi completion triad + airy shimmer
+    this.playWarmSynth(523.25, 523.25, 0.16, 'triangle', 0.11, 0, 2200, 900, true);
+    this.playWarmSynth(659.25, 659.25, 0.18, 'triangle', 0.12, 0.08, 2400, 1000, true);
+    this.playWarmSynth(783.99, 1046.5, 0.36, 'sine', 0.14, 0.16, 3000, 1200, true);
+    this.playWarmSynth(523.25, 523.25, 0.36, 'sawtooth', 0.045, 0.16, 1100, 480, true);
+    this.playNoise(0.09, 'bandpass', 3200, 1.8, 0.028, 0.16, 4600, true);
   }
 
   playVent(distanceGain = 1) {
@@ -516,11 +558,22 @@ class AmongSunAudio {
   }
 
   playJesterVictory() {
-    // Mischievous carnival victory fanfare!
+    // Mischievous warm filtered brass & bell carnival fanfare (no raw 8-bit square buzz!)
     const notes = [392, 466.16, 523.25, 587.33, 554.37, 659.25, 783.99];
     notes.forEach((f, idx) => {
-      this.playTone(f, f * 1.02, 0.14, idx % 2 === 0 ? 'triangle' : 'square', 0.13, idx * 0.095, true);
+      this.playWarmSynth(
+        f,
+        f * 1.012,
+        idx === notes.length - 1 ? 0.42 : 0.17,
+        idx % 2 === 0 ? 'sawtooth' : 'triangle',
+        0.105,
+        idx * 0.095,
+        1800,
+        620,
+        true,
+      );
     });
+    this.playWarmSynth(196, 196, 0.55, 'triangle', 0.11, 0.55, 700, 320, true);
   }
 
   playMeetingAlarm() {
@@ -615,12 +668,19 @@ class AmongSunAudio {
 
   playCountdownTick(secLeft: number) {
     if (secLeft <= 0) {
-      this.playTone(587.33, 880, 0.28, 'triangle', 0.17, 0, true);
-      this.playTone(880, 1174.66, 0.32, 'sine', 0.14, 0.08, true);
+      // Deep thruster ignition + warm sci-fi liftoff chord
+      this.playNoise(0.38, 'lowpass', 580, 1.0, 0.15, 0, 180, true);
+      this.playWarmSynth(146.83, 293.66, 0.45, 'sawtooth', 0.12, 0, 1500, 620, true);
+      this.playWarmSynth(440, 587.33, 0.42, 'triangle', 0.11, 0.04, 2400, 950, true);
+      this.playWarmSynth(880, 1174.66, 0.38, 'sine', 0.08, 0.08, 3200, 1400, true);
     } else if (secLeft <= 3) {
-      this.playTone(660, 520, 0.11, 'triangle', 0.15);
+      // Deep cabin telemetry sub-pulse + crisp harmonic confirmation
+      this.playWarmSynth(110, 64, 0.15, 'triangle', 0.12, 0, 460, 180, false);
+      this.playWarmSynth(622.25, 587.33, 0.13, 'sine', 0.11, 0, 2200, 900, true);
+      this.playNoise(0.025, 'bandpass', 2400, 2.2, 0.035);
     } else {
-      this.playTone(480, 420, 0.075, 'sine', 0.09);
+      this.playWarmSynth(96, 60, 0.1, 'sine', 0.075, 0, 340, 160, false);
+      this.playWarmSynth(466.16, 440, 0.09, 'sine', 0.065, 0, 1700, 750, true);
     }
   }
 
@@ -707,17 +767,24 @@ class AmongSunAudio {
   }
 
   playClick() {
-    this.playTone(520, 660, 0.04, 'triangle', 0.06);
+    // Crisp damped glass/console micro-click
+    this.playNoise(0.018, 'bandpass', 2600, 2.6, 0.045, 0, 1400);
+    this.playWarmSynth(640, 510, 0.035, 'sine', 0.04, 0, 1800, 800, false);
   }
 
   playVictory(won: boolean) {
     if (won) {
-      this.playTone(440, 440, 0.14, 'triangle', 0.16, 0, true);
-      this.playTone(554.37, 554.37, 0.14, 'triangle', 0.16, 0.13, true);
-      this.playTone(659.25, 880, 0.38, 'triangle', 0.18, 0.26, true);
+      // Rich warm low-pass-filtered sci-fi synth brass triumph chord (A major)
+      this.playWarmSynth(220, 220, 0.52, 'sawtooth', 0.09, 0, 980, 420, true);
+      this.playWarmSynth(440, 440, 0.22, 'triangle', 0.12, 0, 1900, 850, true);
+      this.playWarmSynth(554.37, 554.37, 0.22, 'triangle', 0.12, 0.12, 2100, 900, true);
+      this.playWarmSynth(659.25, 880, 0.56, 'sawtooth', 0.11, 0.24, 2400, 780, true);
+      this.playWarmSynth(440, 440, 0.56, 'sine', 0.1, 0.24, 1600, 700, true);
     } else {
-      this.playTone(330, 290, 0.2, 'sawtooth', 0.13, 0, true);
-      this.playTone(260, 140, 0.44, 'sawtooth', 0.15, 0.2, true);
+      // Deep atmospheric minor defeat brass swell
+      this.playWarmSynth(146.83, 110, 0.65, 'sawtooth', 0.11, 0, 760, 260, true);
+      this.playWarmSynth(329.63, 293.66, 0.26, 'triangle', 0.1, 0, 1100, 450, true);
+      this.playWarmSynth(261.63, 196, 0.58, 'sawtooth', 0.1, 0.22, 920, 310, true);
     }
   }
 }

@@ -60,6 +60,17 @@ interface AmongSpectator {
   ws: AliveWebSocket;
 }
 
+interface AmongDropshipPose {
+  playerId: string;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  facing: 1 | -1;
+  moving: boolean;
+  inLaptop: boolean;
+}
+
 interface AmongRoom {
   code: string;
   hostId: string;
@@ -69,6 +80,8 @@ interface AmongRoom {
   players: AmongPlayer[];
   spectators: AmongSpectator[];
   rematchVotes: string[];
+  /** Live lobby coordinates for each human player inside the Dropship waiting cabin */
+  dropshipPoses: Record<string, AmongDropshipPose>;
   /** Server-RAM-only failover snapshot; NEVER broadcast to regular clients! */
   lastCheckpoint: unknown | null;
 }
@@ -445,6 +458,7 @@ export function attachAmongSunRoomServer(
 
     room.players = room.players.filter((p) => p.id !== meta.id);
     room.rematchVotes = room.rematchVotes.filter((id) => id !== meta.id);
+    delete room.dropshipPoses[meta.id];
     if (room.players.length === 0) {
       for (const s of room.spectators) {
         sendJson(s.ws, { type: 'room_closed', message: 'Oda kurucusu ayrıldı.' });
@@ -562,6 +576,7 @@ export function attachAmongSunRoomServer(
           ],
           spectators: [],
           rematchVotes: [],
+          dropshipPoses: {},
           lastCheckpoint: null,
         };
         rooms.set(code, room);
@@ -648,6 +663,9 @@ export function attachAmongSunRoomServer(
           meta.isSpectator = true;
           publishRoomToLan(room);
           sendJson(ws, { type: 'spectator_joined', room: serializeRoom(room) });
+          if (!room.inGame) {
+            sendJson(ws, { type: 'dropship_poses', poses: Object.values(room.dropshipPoses) });
+          }
           broadcastRoom(room, { type: 'room_state', room: serializeRoom(room) });
           broadcastRoomsList();
           return;
@@ -728,6 +746,7 @@ export function attachAmongSunRoomServer(
         meta.isSpectator = false;
         publishRoomToLan(room);
         sendJson(ws, { type: 'session_token', roomCode: code, playerId: meta.id, token: joinToken });
+        sendJson(ws, { type: 'dropship_poses', poses: Object.values(room.dropshipPoses) });
         broadcastRoom(room, { type: 'room_state', room: serializeRoom(room) });
         broadcastRoomsList();
         return;
@@ -830,6 +849,7 @@ export function attachAmongSunRoomServer(
         const target = room.players.find((p) => p.id === targetId);
         if (!target) return;
         room.players = room.players.filter((p) => p.id !== targetId);
+        delete room.dropshipPoses[targetId];
         if (target.ws) {
           sendJson(target.ws, { type: 'kicked', message: 'Oda kurucusu seni odadan çıkardı.' });
           const tm = wsMeta.get(target.ws);
@@ -845,6 +865,7 @@ export function attachAmongSunRoomServer(
         if (room.hostId !== meta.id) return;
         room.inGame = true;
         room.rematchVotes = [];
+        room.dropshipPoses = {};
         room.lastCheckpoint = null;
         publishRoomToLan(room);
         const snap = serializeRoom(room);
@@ -862,10 +883,43 @@ export function attachAmongSunRoomServer(
         if (room.hostId !== meta.id) return;
         room.inGame = false;
         room.rematchVotes = [];
+        room.dropshipPoses = {};
         room.lastCheckpoint = null;
         publishRoomToLan(room);
         broadcastRoom(room, { type: 'room_state', room: serializeRoom(room) });
         broadcastRoomsList();
+        return;
+      }
+
+      if (type === 'dropship_pose') {
+        if (room.inGame) return;
+        const rawPose = (msg.pose && typeof msg.pose === 'object' ? msg.pose : msg) as Record<
+          string,
+          unknown
+        >;
+        const clamp = (v: unknown, min: number, max: number, fb: number) =>
+          typeof v === 'number' && Number.isFinite(v) ? Math.max(min, Math.min(max, v)) : fb;
+        const pose: AmongDropshipPose = {
+          playerId: meta.id,
+          x: Number(clamp(rawPose.x, 190, 730, 460).toFixed(1)),
+          y: Number(clamp(rawPose.y, 130, 440, 290).toFixed(1)),
+          vx: Number(clamp(rawPose.vx, -1, 1, 0).toFixed(2)),
+          vy: Number(clamp(rawPose.vy, -1, 1, 0).toFixed(2)),
+          facing: rawPose.facing === -1 ? -1 : 1,
+          moving: Boolean(rawPose.moving),
+          inLaptop: Boolean(rawPose.inLaptop),
+        };
+        room.dropshipPoses[meta.id] = pose;
+        const dropIfSlow = pose.moving;
+        const payload = { type: 'dropship_pose', pose };
+        for (const p of room.players) {
+          if (p.id !== meta.id && p.connected && p.ws) {
+            sendJson(p.ws, payload, dropIfSlow);
+          }
+        }
+        for (const s of room.spectators) {
+          sendJson(s.ws, payload, dropIfSlow);
+        }
         return;
       }
 

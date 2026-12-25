@@ -16,7 +16,13 @@ import {
 import { MpPingBadge } from '../../../components/MpRoomTools';
 import { coreAudio } from '../../../engine/audio';
 import { amongAudio } from '../audio';
-import { AMONG_ACHIEVEMENTS, AMONG_COLORS, AMONG_HATS, DEFAULT_AMONG_SETTINGS } from '../constants';
+import {
+  AMONG_ACHIEVEMENTS,
+  AMONG_COLORS,
+  AMONG_HATS,
+  AMONG_SKINS,
+  DEFAULT_AMONG_SETTINGS,
+} from '../constants';
 import { drawAstronaut, drawAstronautPortrait } from '../renderer';
 import type { AmongMatchSettings, AmongRoomListing, AmongSaveData } from '../types';
 
@@ -45,6 +51,7 @@ interface FloatingCrew {
   scale: number;
   colorId: string;
   hatId: string;
+  skinId: string;
 }
 
 export const AmongSunMainMenu: React.FC<AmongSunMainMenuProps> = ({
@@ -98,6 +105,7 @@ export const AmongSunMainMenu: React.FC<AmongSunMainMenuProps> = ({
       scale: 0.95 + (i % 3) * 0.25,
       colorId: AMONG_COLORS[i % AMONG_COLORS.length].id,
       hatId: AMONG_HATS[(i * 2 + 1) % AMONG_HATS.length].id,
+      skinId: AMONG_SKINS[i % AMONG_SKINS.length].id,
     }));
 
     let last = performance.now();
@@ -174,6 +182,7 @@ export const AmongSunMainMenu: React.FC<AmongSunMainMenuProps> = ({
         drawAstronaut(ctx, 0, 0, {
           colorId: f.colorId,
           hatId: f.hatId,
+          skinId: f.skinId,
           name: '',
           facing: 1,
           walkPhase: 0,
@@ -217,59 +226,59 @@ export const AmongSunMainMenu: React.FC<AmongSunMainMenuProps> = ({
           <button
             type="button"
             onClick={onBackToPortal}
-            className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-slate-950/75 px-3.5 py-1.5 text-xs font-bold text-slate-200 backdrop-blur-md transition hover:border-sky-400 hover:text-white cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-400/20 bg-[#0B1220]/90 px-3.5 py-1.5 text-xs font-bold text-slate-200 backdrop-blur-md transition hover:border-cyan-400/60 hover:text-white cursor-pointer"
           >
             <ArrowLeft className="h-3.5 w-3.5" /> Sun Games
           </button>
-          <span className="hidden sm:inline-block rounded-full border border-sky-400/25 bg-sky-950/40 px-2.5 py-0.5 font-mono text-[10px] font-bold tracking-wider text-sky-300 backdrop-blur-xs">
-            v2.5 • DROPSHIP EDITION
+          <span className="hidden sm:inline-block rounded-xl border border-cyan-400/25 bg-[#0B1220]/85 px-2.5 py-1 font-mono text-[10px] font-bold tracking-wider text-cyan-300 backdrop-blur-md">
+            SKELD-01 • v3.0
           </span>
         </div>
 
         <div className="flex items-center gap-2">
-          <div className="flex items-center gap-2 rounded-full border border-white/15 bg-slate-950/75 py-1 pl-1.5 pr-3.5 backdrop-blur-md">
-            <canvas ref={avatarCanvasRef} width={30} height={30} className="h-7 w-7 rounded-full bg-slate-900/80" />
+          <div className="flex items-center gap-2.5 rounded-xl border border-slate-400/20 bg-[#0B1220]/90 py-1.5 pl-2 pr-3.5 backdrop-blur-md">
+            <canvas ref={avatarCanvasRef} width={30} height={30} className="h-7 w-7 rounded-full bg-[#111A2E]" />
             <div className="text-left leading-tight">
               <div className="text-xs font-black text-white">{save.playerName || 'Astronot'}</div>
-              <div className="text-[10px] font-mono text-emerald-300">
-                {save.crewWins + save.impostorWins} Zafer
+              <div className="text-[10px] font-mono tabular-nums text-emerald-400">
+                {save.crewWins + save.impostorWins + save.jesterWins} Zafer • {save.unlockedAchievements.length}/{AMONG_ACHIEVEMENTS.length} Başarım
               </div>
             </div>
           </div>
         </div>
       </div>
 
-      {/* Center Authentic Among Us Title + Capsule Menu Buttons */}
+      {/* Center Space-Station Title + Clean Action Stack */}
       <div className="relative z-10 flex flex-1 flex-col items-center justify-center px-4 pb-8">
-        {/* Stylized Iconic Title */}
         <div className="mb-8 text-center">
-          <div className="mb-2 inline-flex items-center gap-2 rounded-full border border-emerald-400/35 bg-emerald-950/45 px-3.5 py-1 font-mono text-[10px] font-bold uppercase tracking-[0.28em] text-emerald-300 backdrop-blur-xs">
-            UZAYDA SOSYAL ÇIKARIM • 11 ODA
+          <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-slate-400/20 bg-[#0B1220]/85 px-3.5 py-1 font-mono text-[10px] font-bold uppercase tracking-[0.24em] text-cyan-300 backdrop-blur-md">
+            <span className="h-2 w-2 rounded-full bg-amber-400 shadow-[0_0_8px_rgba(245,158,11,0.85)]" />
+            UZAYDA SOSYAL ÇIKARIM • 8 ROL • 11 ODA
           </div>
-          <h1 className="font-display text-5xl sm:text-7xl font-black tracking-[0.12em] text-white drop-shadow-[0_6px_28px_rgba(56,189,248,0.45)]">
+          <h1 className="font-display text-5xl sm:text-7xl font-black tracking-[0.12em] text-white drop-shadow-[0_10px_34px_rgba(34,211,238,0.28)]">
             AMONG{' '}
-            <span className="bg-gradient-to-r from-sky-300 via-emerald-300 to-cyan-200 bg-clip-text text-transparent">
+            <span className="bg-gradient-to-r from-cyan-300 via-sky-200 to-emerald-300 bg-clip-text text-transparent">
               SUN
             </span>
           </h1>
-          <p className="mt-2 text-xs sm:text-sm font-medium text-slate-300/90">
-            Dropship Lobisi • 5 Kişilikli Akıllı Botlar • Raycast Görüş • 4–10P LAN
+          <p className="mt-2.5 text-xs sm:text-sm font-medium text-slate-300/85">
+            Canlı 2.5D Dropship • Dedektif Botlar • Raycast Gölge Görüşü • 4–10P Çok Oyunculu
           </p>
         </div>
 
-        {/* Iconic Stacked Rounded Capsule Menu Buttons */}
-        <div className="flex w-full max-w-sm flex-col gap-3.5">
+        {/* Sleek Space-Slate Menu Buttons */}
+        <div className="flex w-full max-w-sm flex-col gap-3">
           <button
             type="button"
             onClick={() => {
               amongAudio.playClick();
               onEnterSoloDropship();
             }}
-            className="group relative flex items-center justify-center gap-3 overflow-hidden rounded-full border-2 border-emerald-300/80 bg-gradient-to-r from-emerald-600/90 via-teal-600/90 to-emerald-500/90 px-8 py-4 text-base sm:text-lg font-black tracking-wider text-white shadow-[0_0_32px_rgba(16,185,129,0.4)] backdrop-blur-md transition duration-200 hover:scale-[1.03] hover:border-white hover:shadow-[0_0_44px_rgba(52,211,153,0.65)] cursor-pointer"
+            className="group relative flex items-center justify-center gap-3 overflow-hidden rounded-xl border border-emerald-400/70 bg-gradient-to-r from-emerald-600/95 via-emerald-500/95 to-teal-500/95 px-7 py-3.5 text-base font-black tracking-wider text-[#03140b] shadow-[0_12px_32px_rgba(16,185,129,0.3)] backdrop-blur-md transition duration-150 hover:scale-[1.02] hover:border-emerald-200 cursor-pointer"
           >
             <Play className="h-5 w-5 fill-current" />
             YEREL OYNA
-            <span className="rounded-full bg-black/25 px-2.5 py-0.5 font-mono text-[10px] font-bold tracking-normal text-emerald-100">
+            <span className="rounded-md bg-black/20 px-2 py-0.5 font-mono text-[10px] font-black tracking-normal text-[#03140b]">
               DROPSHIP
             </span>
           </button>
@@ -281,11 +290,11 @@ export const AmongSunMainMenu: React.FC<AmongSunMainMenuProps> = ({
               onRefreshRooms();
               setModal('online');
             }}
-            className="flex items-center justify-center gap-3 rounded-full border-2 border-sky-400/70 bg-slate-950/75 px-8 py-3.5 text-base font-black tracking-wider text-sky-100 shadow-[0_0_24px_rgba(56,189,248,0.2)] backdrop-blur-md transition duration-200 hover:scale-[1.03] hover:border-sky-300 hover:bg-sky-950/80 cursor-pointer"
+            className="flex items-center justify-center gap-3 rounded-xl border border-cyan-400/45 bg-[#0B1220]/90 px-7 py-3.5 text-sm sm:text-base font-black tracking-wider text-slate-100 shadow-[0_10px_28px_rgba(0,0,0,0.45)] backdrop-blur-md transition duration-150 hover:scale-[1.02] hover:border-cyan-300 hover:bg-[#111A2E] cursor-pointer"
           >
-            <Globe className="h-5 w-5 text-sky-400" />
+            <Globe className="h-5 w-5 text-cyan-400" />
             ÇEVRİMİÇİ / LAN
-            <span className="rounded-full bg-sky-500/20 px-2.5 py-0.5 font-mono text-[11px] font-bold text-sky-300">
+            <span className="rounded-md border border-cyan-400/30 bg-cyan-400/12 px-2 py-0.5 font-mono text-[11px] font-bold tabular-nums text-cyan-300">
               {mpRooms.length} Oda
             </span>
           </button>
@@ -296,17 +305,17 @@ export const AmongSunMainMenu: React.FC<AmongSunMainMenuProps> = ({
               amongAudio.playClick();
               setModal('how');
             }}
-            className="flex items-center justify-center gap-2.5 rounded-full border-2 border-white/25 bg-slate-950/65 px-8 py-3 text-sm font-extrabold tracking-wider text-slate-200 backdrop-blur-md transition duration-200 hover:scale-[1.02] hover:border-white/60 hover:text-white cursor-pointer"
+            className="flex items-center justify-center gap-2.5 rounded-xl border border-slate-400/20 bg-[#0B1220]/82 px-7 py-3 text-sm font-extrabold tracking-wider text-slate-200 backdrop-blur-md transition duration-150 hover:scale-[1.01] hover:border-slate-400/45 hover:bg-[#111A2E] hover:text-white cursor-pointer"
           >
-            <BookOpen className="h-4 w-4 text-amber-300" />
+            <BookOpen className="h-4 w-4 text-amber-400" />
             NASIL OYNANIR?
           </button>
         </div>
       </div>
 
-      {/* Bottom Iconic Circular Utility Dock */}
+      {/* Bottom Utility Dock */}
       <div className="relative z-20 flex items-center justify-between px-5 pb-5">
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2">
           <button
             type="button"
             title="İstatistikler ve Başarımlar"
@@ -314,7 +323,7 @@ export const AmongSunMainMenu: React.FC<AmongSunMainMenuProps> = ({
               amongAudio.playClick();
               setModal('stats');
             }}
-            className="flex h-12 w-12 items-center justify-center rounded-full border-2 border-white/20 bg-slate-950/75 text-amber-300 backdrop-blur-md transition hover:scale-105 hover:border-amber-300 cursor-pointer"
+            className="flex h-11 w-11 items-center justify-center rounded-xl border border-slate-400/20 bg-[#0B1220]/90 text-amber-400 backdrop-blur-md transition hover:border-amber-400/60 hover:bg-[#111A2E] cursor-pointer"
           >
             <Award className="h-5 w-5" />
           </button>
@@ -322,14 +331,14 @@ export const AmongSunMainMenu: React.FC<AmongSunMainMenuProps> = ({
             type="button"
             title={muted ? 'Sesi Aç' : 'Sesi Kapat'}
             onClick={toggleMute}
-            className="flex h-12 w-12 items-center justify-center rounded-full border-2 border-white/20 bg-slate-950/75 text-sky-300 backdrop-blur-md transition hover:scale-105 hover:border-sky-300 cursor-pointer"
+            className="flex h-11 w-11 items-center justify-center rounded-xl border border-slate-400/20 bg-[#0B1220]/90 text-cyan-300 backdrop-blur-md transition hover:border-cyan-400/60 hover:bg-[#111A2E] cursor-pointer"
           >
             {muted ? <VolumeX className="h-5 w-5 text-rose-400" /> : <Volume2 className="h-5 w-5" />}
           </button>
         </div>
 
-        <div className="text-right font-mono text-[11px] text-slate-400">
-          Dropship içindeki <strong className="text-sky-300">Laptop</strong> üzerinden renk, şapka ve kuralları ayarla!
+        <div className="rounded-xl border border-slate-400/16 bg-[#0B1220]/82 px-3 py-1.5 text-right font-mono text-[11px] text-slate-400 backdrop-blur-md">
+          Dropship içindeki <strong className="text-cyan-300">Terminal [E]</strong> ile kostüm, evcil hayvan ve kuralları özelleştir!
         </div>
       </div>
 
@@ -337,22 +346,22 @@ export const AmongSunMainMenu: React.FC<AmongSunMainMenuProps> = ({
       {modal === 'online' && (
         <div
           onClick={() => setModal('none')}
-          className="fixed inset-0 z-40 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-40 flex items-center justify-center bg-[#02050c]/82 p-4 backdrop-blur-md"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-2xl rounded-2xl border-2 border-sky-400/45 bg-[#07111d]/95 p-5 shadow-2xl"
+            className="w-full max-w-2xl rounded-2xl border border-slate-400/22 bg-[#0B1220]/96 p-5 shadow-[0_24px_80px_rgba(0,0,0,0.75)]"
           >
-            <div className="mb-4 flex items-center justify-between border-b border-sky-900/60 pb-3">
+            <div className="mb-4 flex items-center justify-between border-b border-slate-400/14 pb-3">
               <div className="flex items-center gap-2.5">
-                <Globe className="h-5 w-5 text-sky-400" />
+                <Globe className="h-5 w-5 text-cyan-400" />
                 <h2 className="font-display text-lg font-black text-white">ÇEVRİMİÇİ / LAN SALONU</h2>
                 <MpPingBadge pingMs={mpPingMs} connected={mpConnected} />
               </div>
               <button
                 type="button"
                 onClick={() => setModal('none')}
-                className="rounded-lg bg-slate-800/80 p-1.5 text-slate-300 hover:bg-slate-700 hover:text-white cursor-pointer"
+                className="rounded-lg border border-slate-400/18 bg-[#111A2E] p-1.5 text-slate-300 hover:border-slate-400/40 hover:text-white cursor-pointer"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -506,40 +515,46 @@ export const AmongSunMainMenu: React.FC<AmongSunMainMenuProps> = ({
       {modal === 'how' && (
         <div
           onClick={() => setModal('none')}
-          className="fixed inset-0 z-40 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-40 flex items-center justify-center bg-[#02050c]/82 p-4 backdrop-blur-md"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-xl rounded-2xl border-2 border-amber-400/45 bg-[#08121c]/95 p-5 shadow-2xl"
+            className="w-full max-w-xl rounded-2xl border border-slate-400/22 bg-[#0B1220]/96 p-5 shadow-[0_24px_80px_rgba(0,0,0,0.75)]"
           >
-            <div className="mb-3 flex items-center justify-between border-b border-slate-800 pb-2.5">
+            <div className="mb-3 flex items-center justify-between border-b border-slate-400/14 pb-2.5">
               <div className="flex items-center gap-2 font-display text-base font-black text-amber-300">
-                <BookOpen className="h-5 w-5" /> NASIL OYNANIR?
+                <BookOpen className="h-5 w-5" /> NASIL OYNANIR? (8 ROL)
               </div>
               <button
                 type="button"
                 onClick={() => setModal('none')}
-                className="rounded-lg bg-slate-800 p-1.5 text-slate-300 hover:text-white cursor-pointer"
+                className="rounded-lg border border-slate-400/18 bg-[#111A2E] p-1.5 text-slate-300 hover:text-white cursor-pointer"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <div className="space-y-3 text-xs text-slate-200 leading-relaxed">
-              <div className="rounded-xl border border-emerald-500/30 bg-emerald-950/25 p-3">
-                <div className="font-black text-emerald-300">🧑‍🚀 MÜRETTEBAT &amp; ÖZEL ROLLER</div>
-                <p className="mt-1">
-                  Pusula okunu takip edip tüm gemi görevlerini tamamla veya şüpheliyi toplantıda oylayıp uzaya fırlat! <strong>Mühendis</strong> havalandırmayı kullanabilir; <strong>Bilim İnsanı</strong> her yerden Vitals [C] ile nabızları izler.
+            <div className="space-y-2.5 text-xs text-slate-200 leading-relaxed">
+              <div className="rounded-xl border border-emerald-500/25 bg-[#111A2E] p-3">
+                <div className="font-black text-emerald-300">MÜRETTEBAT &amp; ÖZEL ROLLER</div>
+                <p className="mt-1 text-slate-300">
+                  Görevleri tamamla veya sahtekârı oylayarak uzaya fırlat! <strong className="text-white">Mühendis [V]</strong> havalandırmayı kullanır, <strong className="text-white">Bilim İnsanı [C]</strong> canlı EKG nabızlarını izler, <strong className="text-amber-300">Şerif [F]</strong> sahtekârı vurabilir (masuma ateş ederse kendi düşer), ilk ölen masum <strong className="text-cyan-300">Koruyucu Melek [C]</strong> olarak canlılara gizli kalkan verir!
                 </p>
               </div>
-              <div className="rounded-xl border border-rose-500/30 bg-rose-950/25 p-3">
-                <div className="font-black text-rose-300">🔪 SAHTEKÂR &amp; ŞEKİL DEĞİŞTİREN</div>
-                <p className="mt-1">
-                  Tenha odalarda avlan [Q], havalandırmadan kaç [V], ışık/reaktör/O₂ sabotajı başlat [F] veya <strong>Şekil Değiştiren [X]</strong> olarak başkasının kılığına girip suçu onun üstüne at!
+              <div className="rounded-xl border border-rose-500/25 bg-[#111A2E] p-3">
+                <div className="font-black text-rose-300">SAHTEKÂR &amp; ŞEKİL DEĞİŞTİREN</div>
+                <p className="mt-1 text-slate-300">
+                  Tenha odalarda avlan <strong className="text-white">[Q]</strong>, havalandırmadan kaç <strong className="text-white">[V]</strong>, ışık/reaktör/O₂/iletişim sabotajı başlat <strong className="text-white">[F]</strong> veya <strong className="text-fuchsia-300">Şekil Değiştiren [X]</strong> olarak başkasının kılığına girip suçu ona at!
                 </p>
               </div>
-              <div className="rounded-xl border border-sky-500/30 bg-sky-950/25 p-3 font-mono text-[11px]">
-                <div className="mb-1 font-bold text-sky-300">⌨️ KISAYOLLAR</div>
-                WASD / Oklar: Yürü • <strong>E</strong>: Kullan / Görev / Laptop • <strong>R</strong>: Ceset Raporla • <strong>TAB</strong>: Harita • <strong>Q</strong>: Öldür • <strong>V</strong>: Vent • <strong>F</strong>: Sabotaj • <strong>X</strong>: Şekil Değiştir • <strong>C</strong>: Vitals
+              <div className="rounded-xl border border-fuchsia-500/25 bg-[#111A2E] p-3">
+                <div className="font-black text-fuchsia-300">SOYTARI (TARAFSIZ)</div>
+                <p className="mt-1 text-slate-300">
+                  Ne mürettebat ne sahtekâr! Tek hedefi toplantıda oylanarak uzaya fırlatılmak — fırlatılırsa tek başına kazanır!
+                </p>
+              </div>
+              <div className="rounded-xl border border-slate-400/18 bg-[#0E172A] p-3 font-mono text-[11px] text-slate-300">
+                <div className="mb-1 font-bold text-cyan-300">KISAYOLLAR</div>
+                WASD / Oklar: Yürü • <strong className="text-white">E</strong>: Kullan/Görev • <strong className="text-white">R</strong>: Bildir • <strong className="text-white">TAB</strong>: Harita • <strong className="text-white">Q</strong>: Öldür • <strong className="text-white">V</strong>: Havalandır • <strong className="text-white">F</strong>: Sabotaj / Şerif • <strong className="text-white">X</strong>: Kılık • <strong className="text-white">C</strong>: Vitals / Kalkan
               </div>
             </div>
           </div>
@@ -550,38 +565,39 @@ export const AmongSunMainMenu: React.FC<AmongSunMainMenuProps> = ({
       {modal === 'stats' && (
         <div
           onClick={() => setModal('none')}
-          className="fixed inset-0 z-40 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-40 flex items-center justify-center bg-[#02050c]/82 p-4 backdrop-blur-md"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-xl rounded-2xl border-2 border-amber-400/45 bg-[#08121c]/95 p-5 shadow-2xl"
+            className="w-full max-w-xl rounded-2xl border border-slate-400/22 bg-[#0B1220]/96 p-5 shadow-[0_24px_80px_rgba(0,0,0,0.75)]"
           >
-            <div className="mb-3 flex items-center justify-between border-b border-slate-800 pb-2.5">
+            <div className="mb-3 flex items-center justify-between border-b border-slate-400/14 pb-2.5">
               <div className="flex items-center gap-2 font-display text-base font-black text-amber-300">
-                <Award className="h-5 w-5" /> KARİYER &amp; BAŞARIMLAR
+                <Award className="h-5 w-5" /> KARİYER &amp; BAŞARIMLAR ({save.unlockedAchievements.length}/{AMONG_ACHIEVEMENTS.length})
               </div>
               <button
                 type="button"
                 onClick={() => setModal('none')}
-                className="rounded-lg bg-slate-800 p-1.5 text-slate-300 hover:text-white cursor-pointer"
+                className="rounded-lg border border-slate-400/18 bg-[#111A2E] p-1.5 text-slate-300 hover:text-white cursor-pointer"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <div className="mb-4 grid grid-cols-4 gap-2 text-center font-mono">
+            <div className="mb-4 grid grid-cols-5 gap-2 text-center font-mono tabular-nums">
               {[
                 { label: 'Maç', val: save.matchesPlayed, col: 'text-white' },
-                { label: 'Mürettebat', val: save.crewWins, col: 'text-emerald-300' },
+                { label: 'Mürettebat', val: save.crewWins, col: 'text-emerald-400' },
                 { label: 'Sahtekâr', val: save.impostorWins, col: 'text-rose-400' },
+                { label: 'Soytarı', val: save.jesterWins, col: 'text-fuchsia-300' },
                 { label: 'Görev', val: save.tasksCompleted, col: 'text-amber-300' },
               ].map((s) => (
-                <div key={s.label} className="rounded-xl border border-slate-800 bg-slate-950/75 p-2.5">
-                  <div className={`text-lg font-black ${s.col}`}>{s.val}</div>
+                <div key={s.label} className="rounded-xl border border-slate-400/16 bg-[#111A2E] p-2">
+                  <div className={`text-base font-black ${s.col}`}>{s.val}</div>
                   <div className="text-[10px] text-slate-400">{s.label}</div>
                 </div>
               ))}
             </div>
-            <div className="grid max-h-60 grid-cols-1 gap-2 overflow-y-auto sm:grid-cols-2 pr-1">
+            <div className="grid max-h-64 grid-cols-1 gap-2 overflow-y-auto sm:grid-cols-2 pr-1">
               {AMONG_ACHIEVEMENTS.map((ach) => {
                 const unlocked = save.unlockedAchievements.includes(ach.id);
                 return (
@@ -589,8 +605,8 @@ export const AmongSunMainMenu: React.FC<AmongSunMainMenuProps> = ({
                     key={ach.id}
                     className={`rounded-xl border p-2.5 text-xs ${
                       unlocked
-                        ? 'border-emerald-400/45 bg-emerald-950/30 text-emerald-100'
-                        : 'border-slate-800 bg-slate-950/60 text-slate-400 opacity-70'
+                        ? 'border-emerald-400/35 bg-emerald-500/10 text-emerald-100'
+                        : 'border-slate-400/14 bg-[#111A2E]/80 text-slate-400 opacity-70'
                     }`}
                   >
                     <div className="font-bold">

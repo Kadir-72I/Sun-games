@@ -455,6 +455,17 @@ export type AmongClientAction =
     }
   | { type: 'cast_vote'; targetId: string }; // playerId or 'skip'
 
+export interface DropshipPose {
+  playerId: string;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  facing: 1 | -1;
+  moving: boolean;
+  inLaptop: boolean;
+}
+
 export interface AmongRoomMember {
   id: string;
   name: string;

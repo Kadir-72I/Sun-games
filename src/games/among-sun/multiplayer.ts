@@ -12,6 +12,7 @@ import type {
   AmongRoomListing,
   AmongRoomState,
   AmongSimulationCheckpoint,
+  DropshipPose,
   PublicAmongView,
 } from './types';
 
@@ -41,6 +42,8 @@ export interface AmongMpCallbacks {
     checkpoint?: AmongSimulationCheckpoint | null,
   ) => void;
   onBotTakeover?: (playerId: string, playerName: string, active: boolean) => void;
+  onDropshipPose?: (pose: DropshipPose) => void;
+  onDropshipPosesSnapshot?: (poses: DropshipPose[]) => void;
 }
 
 export class AmongMpClient {
@@ -89,6 +92,11 @@ export class AmongMpClient {
             this.cb.onHostView?.(msg.view as PublicAmongView);
           } else if (t === 'client_action' && msg.action) {
             this.cb.onClientAction?.(fromId, msg.action as AmongClientAction);
+          } else if (t === 'dropship_pose' && msg.pose) {
+            this.cb.onDropshipPose?.({
+              ...(msg.pose as DropshipPose),
+              playerId: fromId,
+            });
           }
         } catch {
           // ignore
@@ -339,6 +347,10 @@ export class AmongMpClient {
         this.cb.onClientAction?.(msg.fromId, msg.action as AmongClientAction);
       } else if (t === 'host_view' && msg.view) {
         this.cb.onHostView?.(msg.view as PublicAmongView);
+      } else if (t === 'dropship_pose' && msg.pose) {
+        this.cb.onDropshipPose?.(msg.pose as DropshipPose);
+      } else if (t === 'dropship_poses' && Array.isArray(msg.poses)) {
+        this.cb.onDropshipPosesSnapshot?.(msg.poses as DropshipPose[]);
       } else if (t === 'error') {
         const errText =
           typeof msg.message === 'string'
@@ -455,6 +467,10 @@ export class AmongMpClient {
 
   sendHostCheckpoint(checkpoint: AmongSimulationCheckpoint): void {
     this.send({ type: 'host_checkpoint', checkpoint }, true);
+  }
+
+  sendDropshipPose(pose: Omit<DropshipPose, 'playerId'>, droppable = true): void {
+    this.send({ type: 'dropship_pose', pose }, droppable);
   }
 
   sendHostView(view: PublicAmongView, targetPlayerId?: string): void {

@@ -2,11 +2,11 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
+  Info,
   Megaphone,
   MessageSquare,
-  Send,
-  Shield,
-  Skull,
+  Radio,
+  Stamp,
   X,
 } from 'lucide-react';
 import { amongAudio } from '../audio';
@@ -24,6 +24,13 @@ interface MeetingModalProps {
     roomId?: RoomId,
   ) => void;
   onVote: (targetId: string) => void;
+}
+
+function formatMatchTimestamp(sec: number): string {
+  const safe = Math.max(0, Math.floor(sec));
+  const m = String(Math.floor(safe / 60)).padStart(2, '0');
+  const s = String(safe % 60).padStart(2, '0');
+  return `${m}:${s}`;
 }
 
 const AstronautPortraitCanvas: React.FC<{
@@ -74,6 +81,12 @@ export const MeetingModal: React.FC<MeetingModalProps> = ({
   const verdictSoundPlayedRef = useRef(false);
 
   const me = view.actors.find((a) => a.id === view.myId);
+  const actorById = useMemo(() => {
+    const map = new Map<string, (typeof view.actors)[number]>();
+    for (const a of view.actors) map.set(a.id, a);
+    return map;
+  }, [view.actors]);
+
   const isRevealPhase = Boolean(meeting && meeting.voteRevealEndsAt !== null);
   const canVote =
     Boolean(meeting) &&
@@ -100,7 +113,7 @@ export const MeetingModal: React.FC<MeetingModalProps> = ({
     }
   }, [meeting?.chat.length]);
 
-  // Authentic Among Us sequential vote tally: order all votes so they stamp in 1-by-1!
+  // Sequential vote tally: order all votes so they stamp in 1-by-1
   const orderedVoteEntries = useMemo(() => {
     if (!meeting) return [];
     const list: { voter: (typeof view.actors)[number]; targetId: string }[] = [];
@@ -116,7 +129,6 @@ export const MeetingModal: React.FC<MeetingModalProps> = ({
       ? Math.max(0, view.simTime - (meeting?.voteRevealStartedAt ?? view.simTime))
       : 0;
 
-  // Reveal 1 vote stamp every 0.28s (authentic Among Us plop-plop-plop tally!)
   const visibleVoteCount = isRevealPhase
     ? Math.min(orderedVoteEntries.length, Math.floor(revealElapsed / 0.28) + 1)
     : 0;
@@ -127,7 +139,6 @@ export const MeetingModal: React.FC<MeetingModalProps> = ({
       (visibleVoteCount >= orderedVoteEntries.length &&
         revealElapsed >= orderedVoteEntries.length * 0.28 + 0.35));
 
-  // Determine tally winner / tie for the dramatic final Verdict Stamp!
   const tallySummary = useMemo(() => {
     const counts = new Map<string, number>();
     for (const entry of orderedVoteEntries) {
@@ -152,7 +163,6 @@ export const MeetingModal: React.FC<MeetingModalProps> = ({
     return { counts, topId, topCount, tied, ejectedActor };
   }, [orderedVoteEntries, view.actors]);
 
-  // Play crisp ascending plop sound as each vote lands, then final verdict chord!
   useEffect(() => {
     if (!isRevealPhase) {
       lastPoppedCountRef.current = 0;
@@ -169,7 +179,6 @@ export const MeetingModal: React.FC<MeetingModalProps> = ({
     }
   }, [isRevealPhase, visibleVoteCount, allVotesLanded, tallySummary.ejectedActor]);
 
-  // Group currently-revealed votes per target
   const visibleVotesByTarget = useMemo(() => {
     const map = new Map<string, (typeof view.actors)[number][]>();
     const slice = orderedVoteEntries.slice(0, visibleVoteCount);
@@ -181,7 +190,6 @@ export const MeetingModal: React.FC<MeetingModalProps> = ({
     return map;
   }, [orderedVoteEntries, visibleVoteCount]);
 
-  // Recently speaking actor IDs (for live speech pulse on vote cards)
   const activeSpeakerIds = useMemo(() => {
     const set = new Set<string>();
     if (!meeting) return set;
@@ -207,6 +215,28 @@ export const MeetingModal: React.FC<MeetingModalProps> = ({
   const totalAliveCount = view.actors.filter((a) => a.alive).length;
   const votedCount = Object.keys(meeting.votes).length;
 
+  // Circular SVG progress ring for top-right timer pill
+  const timerLabel = isRevealPhase
+    ? 'AÇILIYOR'
+    : discussionLeft > 0
+      ? 'TARTIŞMA'
+      : 'OYLAMA';
+  const timerValue = isRevealPhase ? revealLeft : discussionLeft > 0 ? discussionLeft : votingLeft;
+  const timerMax = isRevealPhase
+    ? 3
+    : discussionLeft > 0
+      ? Math.max(1, view.settings.discussionSec)
+      : Math.max(1, view.settings.votingSec);
+  const timerRatio = Math.max(0, Math.min(1, timerValue / timerMax));
+  const timerUrgent = !isRevealPhase && discussionLeft <= 0 && votingLeft <= 10;
+  const ringR = 8.5;
+  const ringCirc = 2 * Math.PI * ringR;
+  const ringStroke = timerUrgent
+    ? '#ef4444'
+    : discussionLeft > 0
+      ? '#f59e0b'
+      : '#22d3ee';
+
   const submitChat = (e: React.FormEvent) => {
     e.preventDefault();
     const clean = draft.trim();
@@ -217,93 +247,119 @@ export const MeetingModal: React.FC<MeetingModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#02050c]/88 p-2.5 sm:p-5 backdrop-blur-md">
-      <div className="relative flex max-h-[93vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border-2 border-sky-400/50 bg-[#060f1a]/95 text-slate-100 shadow-[0_0_55px_rgba(14,165,233,0.22)]">
-        {/* Holographic Top Scan Accent */}
-        <div className="pointer-events-none absolute inset-x-0 top-0 h-0.5 bg-gradient-to-r from-transparent via-sky-400 to-transparent opacity-80" />
-
-        {/* === TOP MEETING TABLET HEADER === */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-sky-500/25 bg-[#040a12] px-4 py-3 sm:px-5">
-          <div className="flex items-center gap-3 min-w-0">
-            <div
-              className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border ${
-                meeting.reason === 'body'
-                  ? 'border-rose-500/60 bg-rose-950/60 text-rose-400'
-                  : 'border-amber-400/60 bg-amber-950/50 text-amber-300'
-              }`}
-            >
-              {meeting.reason === 'body' ? (
-                <Skull className="h-5 w-5" />
-              ) : (
-                <AlertTriangle className="h-5 w-5" />
+      <div className="relative flex max-h-[93vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-slate-400/22 bg-[#0B1220]/96 text-slate-100 shadow-[0_24px_80px_rgba(0,0,0,0.75)]">
+        {/* === TOP SPACE-STATION TABLET HEADER === */}
+        <div className="grid grid-cols-1 items-center gap-2.5 border-b border-slate-400/14 bg-[#0E172A]/95 px-4 py-3 sm:px-6 md:grid-cols-3">
+          {/* Left: Incident Pill + Room/Caller Context */}
+          <div className="flex flex-col items-start gap-1 min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-0.5 font-mono text-[11px] font-black tracking-wider ${
+                  meeting.reason === 'body'
+                    ? 'border-rose-500/50 bg-rose-500/15 text-rose-300'
+                    : 'border-amber-400/50 bg-amber-500/15 text-amber-300'
+                }`}
+              >
+                {meeting.reason === 'body' ? (
+                  <Radio className="h-3.5 w-3.5 animate-pulse" />
+                ) : (
+                  <AlertTriangle className="h-3.5 w-3.5 animate-pulse" />
+                )}
+                {meeting.reason === 'body' ? 'CESET RAPORLANDI' : 'ACİL TOPLANTI'}
+              </span>
+              {meeting.reason === 'body' && meeting.victimColorId && (
+                <span
+                  className="rounded-md border border-white/25 px-1.5 py-0.5 font-mono text-[10px] font-black text-white"
+                  style={{ backgroundColor: COLOR_BY_ID[meeting.victimColorId]?.body ?? '#ef4444' }}
+                >
+                  {meeting.victimName}
+                </span>
               )}
             </div>
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="truncate font-display text-sm sm:text-lg font-black tracking-wide text-white">
-                  {meeting.reason === 'body'
-                    ? `CESET RAPORLANDI — ${meeting.victimName} (${meeting.bodyRoomName ?? 'Koridor'})`
-                    : `ACİL TOPLANTI — Çağıran: ${meeting.callerName}`}
-                </h2>
-                {meeting.reason === 'body' && meeting.victimColorId && (
-                  <span
-                    className="rounded-md border border-white/25 px-1.5 py-0.5 font-mono text-[10px] font-black text-white"
-                    style={{ backgroundColor: COLOR_BY_ID[meeting.victimColorId]?.body ?? '#ef4444' }}
-                  >
-                    {COLOR_BY_ID[meeting.victimColorId]?.name ?? meeting.victimColorId}
-                  </span>
-                )}
-              </div>
-              <p className="text-[11px] text-sky-200/70">
-                {isRevealPhase
-                  ? allVotesLanded
-                    ? 'Oylama sonuçlandı! Hava kilidi hazırlanıyor...'
-                    : 'Oylar tek tek açılıyor...'
-                  : discussionLeft > 0
-                    ? 'Tartışma aşaması: İstediğini yaz — botlar her cümleni analiz edip ona göre oy verir!'
-                    : `Oylama açık (${votedCount}/${totalAliveCount} oy kullanıldı). Şüpheliyi seç veya oyu atla!`}
-              </p>
+            <div className="truncate text-[11px] font-medium text-slate-400">
+              {meeting.reason === 'body'
+                ? `${meeting.bodyRoomName ?? 'Koridor'} • İhbar Eden: ${meeting.callerName}`
+                : `Kafeterya • Çağıran: ${meeting.callerName}`}
             </div>
           </div>
 
-          <div className="flex items-center gap-2 font-mono text-xs font-black">
-            {isRevealPhase ? (
-              <span className="rounded-lg border border-sky-400/75 bg-sky-500/20 px-3 py-1.5 text-sky-200 shadow-[0_0_16px_rgba(56,189,248,0.35)] animate-pulse">
-                📊 OYLAR AÇILIYOR: {revealLeft}s
+          {/* Center: Title + Stage Sub-Badge */}
+          <div className="flex flex-col items-start md:items-center text-left md:text-center">
+            <h2 className="font-display text-base sm:text-xl font-black tracking-[0.06em] text-white">
+              AMONG SUN — ACİL TOPLANTI
+            </h2>
+            <span className="mt-1 rounded-md border border-slate-400/16 bg-[#141F34] px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase tracking-[0.12em] text-slate-300">
+              {isRevealPhase
+                ? allVotesLanded
+                  ? 'KARAR KESİNLEŞTİ • HAVA KİLİDİ HAZIRLANIYOR'
+                  : 'OYLAR TEK TEK AÇILIYOR'
+                : discussionLeft > 0
+                  ? 'TARTIŞMA AŞAMASI • DELİLLERİ PAYLAŞIN'
+                  : 'KİMİN SAHTEKÂR OLDUĞUNU TARTIŞIN VE OY VERİN'}
+            </span>
+          </div>
+
+          {/* Right: Circular SVG Progress-Ring Timer Pill */}
+          <div className="flex items-center md:justify-end">
+            <div
+              className={`inline-flex items-center gap-2.5 rounded-full border px-3.5 py-1.5 font-mono text-xs font-black tabular-nums transition ${
+                timerUrgent
+                  ? 'border-rose-500/80 bg-rose-950/50 text-rose-200 shadow-[0_0_20px_rgba(239,68,68,0.32)] animate-pulse'
+                  : discussionLeft > 0 && !isRevealPhase
+                    ? 'border-amber-400/65 bg-amber-950/30 text-amber-200 shadow-[0_0_16px_rgba(245,158,11,0.2)]'
+                    : 'border-cyan-400/70 bg-[#081524] text-cyan-200 shadow-[0_0_20px_rgba(34,211,238,0.24)]'
+              }`}
+            >
+              <svg viewBox="0 0 22 22" className="h-5 w-5 -rotate-90 shrink-0">
+                <circle
+                  cx="11"
+                  cy="11"
+                  r={ringR}
+                  fill="none"
+                  stroke="rgba(148,163,184,0.22)"
+                  strokeWidth="2.5"
+                />
+                <circle
+                  cx="11"
+                  cy="11"
+                  r={ringR}
+                  fill="none"
+                  stroke={ringStroke}
+                  strokeWidth="2.5"
+                  strokeDasharray={ringCirc}
+                  strokeDashoffset={ringCirc * (1 - timerRatio)}
+                  strokeLinecap="round"
+                />
+              </svg>
+              <span>
+                {timerLabel}: {timerValue}s
               </span>
-            ) : discussionLeft > 0 ? (
-              <span className="rounded-lg border border-amber-400/60 bg-amber-500/15 px-3 py-1.5 text-amber-300">
-                💬 TARTIŞMA: {discussionLeft}s
-              </span>
-            ) : (
-              <span className="rounded-lg border border-emerald-400/60 bg-emerald-500/15 px-3 py-1.5 text-emerald-300">
-                🗳️ OYLAMA: {votingLeft}s
-              </span>
-            )}
+            </div>
           </div>
         </div>
 
-        {/* === DRAMATIC FINAL VOTE TALLY VERDICT BANNER (Authentic Among Us Post-Vote Stamp!) === */}
+        {/* === FINAL VERDICT BANNER (Shown once all sequential votes land) === */}
         {isRevealPhase && allVotesLanded && (
           <div
-            className={`border-b-2 px-4 py-2.5 text-center font-mono text-xs sm:text-sm font-black tracking-wider transition-all ${
+            className={`border-b px-4 py-2 text-center font-mono text-xs sm:text-sm font-black tracking-wider ${
               tallySummary.ejectedActor
-                ? 'border-rose-500/70 bg-gradient-to-r from-rose-950/90 via-rose-900/85 to-rose-950/90 text-rose-100'
-                : 'border-sky-400/60 bg-gradient-to-r from-slate-900/95 via-sky-950/90 to-slate-900/95 text-sky-200'
+                ? 'border-rose-500/50 bg-rose-950/70 text-rose-100'
+                : 'border-cyan-400/35 bg-cyan-950/45 text-cyan-200'
             }`}
           >
             {tallySummary.ejectedActor
-              ? `🚀 KARAR KESİNLEŞTİ: ${tallySummary.ejectedActor.name.toUpperCase()} (${tallySummary.topCount} OY) UZAYA FIRLATILIYOR!`
+              ? `KARAR KESİNLEŞTİ: ${tallySummary.ejectedActor.name.toUpperCase()} (${tallySummary.topCount} OY) UZAYA FIRLATILIYOR!`
               : tallySummary.tied
-                ? '⚖️ OYLAR EŞİT ÇIKTI — KİMSE FIRLATILMADI!'
-                : '⏭️ ÇOĞUNLUK OYU ATLADI — KİMSE FIRLATILMADI!'}
+                ? 'OYLAR EŞİT ÇIKTI — KİMSE FIRLATILMADI!'
+                : 'ÇOĞUNLUK PAS GEÇTİ — KİMSE FIRLATILMADI!'}
           </div>
         )}
 
-        {/* === MAIN 2-COLUMN TABLET BODY === */}
-        <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-12">
-          {/* LEFT: PLAYER CARDS & SEQUENTIAL ANIMATED VOTE TALLY */}
-          <div className="flex flex-col border-b border-sky-500/20 p-3.5 sm:p-4 lg:col-span-7 lg:border-b-0 lg:border-r overflow-y-auto">
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        {/* === MAIN 2-COLUMN TABLET BODY (~56% VOTING LEFT | ~44% CHAT RIGHT) === */}
+        <div className="grid min-h-0 flex-1 grid-cols-1 gap-3.5 p-3.5 sm:p-4 lg:grid-cols-12 overflow-y-auto lg:overflow-hidden">
+          {/* LEFT PANEL: 2-COLUMN VOTING GRID + SKIP BAR */}
+          <div className="flex min-h-0 flex-col rounded-xl border border-slate-400/14 bg-[#0E172A]/85 p-3 lg:col-span-7">
+            <div className="grid flex-1 grid-cols-1 gap-2.5 overflow-y-auto pr-0.5 sm:grid-cols-2 content-start">
               {view.actors.map((a) => {
                 const col = COLOR_BY_ID[a.colorId] ?? COLOR_BY_ID.red;
                 const hasVoted = Boolean(meeting.votes[a.id]);
@@ -320,20 +376,20 @@ export const MeetingModal: React.FC<MeetingModalProps> = ({
                 return (
                   <div
                     key={a.id}
-                    className={`relative flex flex-col justify-between gap-1.5 rounded-xl border p-2.5 transition-all duration-300 ${
+                    className={`relative flex flex-col justify-between gap-2 rounded-xl border p-2.5 transition-all duration-200 ${
                       !a.alive
-                        ? 'border-slate-800/80 bg-[#040910] opacity-55'
+                        ? 'border-slate-700/50 bg-[#0B1220]/75 opacity-60'
                         : isVerdictEjected
-                          ? 'border-rose-400 bg-rose-950/65 scale-[1.03] shadow-[0_0_26px_rgba(244,63,94,0.5)]'
+                          ? 'border-rose-400 bg-rose-950/60 shadow-[0_0_24px_rgba(239,68,68,0.42)]'
                           : isSelected
-                            ? 'border-emerald-400 bg-emerald-950/45 shadow-[0_0_16px_rgba(16,185,129,0.22)]'
+                            ? 'border-cyan-400/80 bg-[#15253E] shadow-[0_0_18px_rgba(34,211,238,0.2)]'
                             : isRevealPhase && votersForThis.length > 0
-                              ? 'border-rose-400/65 bg-rose-950/30'
-                              : 'border-sky-500/20 bg-[#0a1625]/90 hover:border-sky-400/50'
+                              ? 'border-rose-500/50 bg-rose-950/25'
+                              : 'border-slate-400/16 bg-[#141F34]/95 hover:border-slate-400/35'
                     }`}
                   >
                     {isVerdictEjected && (
-                      <div className="pointer-events-none absolute -right-1 -top-2 rotate-6 rounded-md border-2 border-rose-300 bg-rose-600 px-2 py-0.5 font-mono text-[10px] font-black text-white shadow-lg">
+                      <div className="pointer-events-none absolute -right-1 -top-2 rotate-6 rounded-md border border-rose-300 bg-rose-600 px-2 py-0.5 font-mono text-[9px] font-black text-white shadow-lg">
                         ATILIYOR!
                       </div>
                     )}
@@ -341,7 +397,7 @@ export const MeetingModal: React.FC<MeetingModalProps> = ({
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2.5 min-w-0">
                         {/* Real Canvas Astronaut Portrait */}
-                        <div className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-white/15 bg-[#050c15] overflow-hidden">
+                        <div className="relative flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-slate-400/15 bg-[#0A111F]">
                           <AstronautPortraitCanvas
                             colorId={a.colorId}
                             hatId={a.hatId}
@@ -350,116 +406,122 @@ export const MeetingModal: React.FC<MeetingModalProps> = ({
                             size={44}
                           />
                           {!a.alive && (
-                            <div className="absolute inset-0 flex items-center justify-center bg-rose-950/55">
-                              <X className="h-7 w-7 text-rose-500 stroke-[3]" />
+                            <div className="absolute inset-0 flex items-center justify-center bg-rose-950/50">
+                              <X className="h-6 w-6 text-rose-500 stroke-[3]" />
                             </div>
-                          )}
-                          {isCaller && a.alive && (
-                            <span
-                              title="Toplantıyı Çağıran"
-                              className="absolute -right-0.5 -top-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-amber-400 text-[#090d14] shadow"
-                            >
-                              <Megaphone className="h-2.5 w-2.5" />
-                            </span>
                           )}
                         </div>
 
-                        <div className="min-w-0">
+                        <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1.5">
                             <span
-                              className={`truncate text-xs font-extrabold ${
+                              className={`truncate text-xs sm:text-[13px] font-extrabold ${
                                 isImpostorAlly ? 'text-rose-400' : 'text-white'
                               }`}
                             >
                               {a.name}
+                              {a.id === view.myId ? ' (Sen)' : ''}
                             </span>
-                            {a.id === view.myId && (
-                              <span className="rounded bg-sky-500/25 px-1 py-0.5 text-[9px] font-black text-sky-300">
-                                SEN
-                              </span>
-                            )}
                             {a.alive && !isRevealPhase && (isSpeaking || isTypingNow) && (
-                              <span className="inline-flex items-center rounded-full bg-sky-400/20 px-1.5 py-0.5 text-[9px] font-bold text-sky-300 animate-pulse">
+                              <span className="inline-flex items-center rounded-full bg-cyan-400/15 px-1.5 py-0.5 text-[9px] font-bold text-cyan-300 animate-pulse">
                                 {isTypingNow ? '✎' : '💬'}
                               </span>
                             )}
                           </div>
 
-                          <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-slate-400">
-                            <span className="inline-flex items-center gap-1">
-                              <span
-                                className="h-2 w-2 rounded-full"
-                                style={{ backgroundColor: col.body }}
-                              />
-                              {col.name}
-                            </span>
-                            {!a.alive && <span className="font-bold text-rose-400">• ÖLÜ</span>}
-                            {a.alive && hasVoted && !isRevealPhase && (
-                              <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 font-mono text-[9px] font-black text-emerald-300">
-                                ✓ OY VERDİ
+                          {/* Status Row: Dead / Voted / Vote Action / Color */}
+                          <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                            {!a.alive ? (
+                              <span className="inline-flex items-center gap-1 rounded-md border border-rose-500/45 bg-rose-500/15 px-2 py-0.5 font-mono text-[10px] font-black text-rose-300">
+                                × ÖLÜ
+                              </span>
+                            ) : hasVoted && !isRevealPhase ? (
+                              <span className="inline-flex items-center gap-1 rounded-md border border-emerald-400/45 bg-emerald-500/15 px-2 py-0.5 font-mono text-[10px] font-black text-emerald-300">
+                                ✓ OYLADI
+                              </span>
+                            ) : canVote ? (
+                              isSelected ? (
+                                <div className="flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      onVote(a.id);
+                                      setSelectedVote(null);
+                                    }}
+                                    className="inline-flex items-center gap-1 rounded-md bg-emerald-500 px-2 py-0.5 font-mono text-[10px] font-black text-[#03140b] hover:bg-emerald-400 cursor-pointer"
+                                  >
+                                    <Check className="h-3 w-3" /> Onayla
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setSelectedVote(null)}
+                                    className="rounded-md border border-rose-500/50 bg-rose-950/70 p-0.5 text-rose-300 hover:bg-rose-900 cursor-pointer"
+                                    title="Vazgeç"
+                                  >
+                                    <X className="h-3.5 w-3.5" />
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedVote(a.id)}
+                                  className="rounded-md border border-cyan-400/60 bg-cyan-400/15 px-2.5 py-0.5 font-mono text-[10px] font-black text-cyan-200 transition hover:bg-cyan-400/25 hover:border-cyan-300 cursor-pointer"
+                                >
+                                  [ OYLA ]
+                                </button>
+                              )
+                            ) : (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-medium text-slate-400">
+                                <span
+                                  className="h-2 w-2 rounded-full"
+                                  style={{ backgroundColor: col.body }}
+                                />
+                                {col.name}
                               </span>
                             )}
                           </div>
                         </div>
                       </div>
 
-                      {/* Vote Action Buttons */}
-                      {canVote && a.alive && (
-                        <div className="flex shrink-0 items-center gap-1">
-                          {isSelected ? (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  onVote(a.id);
-                                  setSelectedVote(null);
-                                }}
-                                className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 px-2.5 py-1.5 text-[11px] font-black text-[#03120a] hover:bg-emerald-400 cursor-pointer"
-                              >
-                                <Check className="h-3.5 w-3.5" /> Onayla
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setSelectedVote(null)}
-                                className="rounded-lg border border-rose-500/50 bg-rose-950/60 p-1.5 text-rose-300 hover:bg-rose-900 cursor-pointer"
-                                title="Vazgeç"
-                              >
-                                <X className="h-3.5 w-3.5" />
-                              </button>
-                            </>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => setSelectedVote(a.id)}
-                              className="rounded-lg border border-sky-500/35 bg-sky-950/40 px-2.5 py-1.5 text-[11px] font-bold text-sky-200 hover:border-emerald-400 hover:text-emerald-200 cursor-pointer"
-                            >
-                              Oyla
-                            </button>
-                          )}
-                        </div>
-                      )}
-
-                      {/* Reveal Phase Live Vote Count Badge */}
-                      {isRevealPhase && votersForThis.length > 0 && (
-                        <span className="shrink-0 rounded-lg border border-rose-400/70 bg-rose-500/30 px-2 py-0.5 font-mono text-xs font-black text-rose-100">
-                          {votersForThis.length} OY
-                        </span>
-                      )}
+                      {/* Right Corner Icon: Caller Megaphone / Voted Stamp Emblem / Reveal Count */}
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {isCaller && a.alive && !isRevealPhase && (
+                          <span
+                            title="Toplantıyı Çağıran"
+                            className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-400/20 bg-[#0E172A] text-slate-300"
+                          >
+                            <Megaphone className="h-3.5 w-3.5" />
+                          </span>
+                        )}
+                        {a.alive && hasVoted && !isRevealPhase && (
+                          <span
+                            title="Oy Kullandı"
+                            className="flex h-8 w-8 items-center justify-center rounded-full border border-emerald-400/35 bg-emerald-500/10 text-emerald-400/75"
+                          >
+                            <Stamp className="h-4 w-4" />
+                          </span>
+                        )}
+                        {isRevealPhase && votersForThis.length > 0 && (
+                          <span className="rounded-lg border border-rose-500/60 bg-rose-500/25 px-2 py-0.5 font-mono text-xs font-black tabular-nums text-rose-100">
+                            {votersForThis.length} OY
+                          </span>
+                        )}
+                      </div>
                     </div>
 
                     {/* Sequential Mini Astronaut Voter Stamps (Pop in 1 by 1!) */}
                     {isRevealPhase && votersForThis.length > 0 && (
-                      <div className="mt-1 flex flex-wrap items-center gap-1.5 border-t border-white/10 pt-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-400/15 pt-1.5">
                         {votersForThis.map((voter) => {
                           const vc = COLOR_BY_ID[voter.colorId] ?? COLOR_BY_ID.red;
                           return (
                             <span
                               key={voter.id}
                               title={`${voter.name} (${vc.name}) oy verdi`}
-                              className="inline-flex items-center gap-1 rounded-full border border-white/40 pr-2 pl-0.5 py-0.5 text-[10px] font-black text-white shadow-md animate-[bounce_0.35s_ease-out_1]"
+                              className="inline-flex items-center gap-1 rounded-full border border-white/35 py-0.5 pl-0.5 pr-2 text-[10px] font-black text-white shadow-sm animate-[bounce_0.35s_ease-out_1]"
                               style={{ backgroundColor: vc.body }}
                             >
-                              <span className="rounded-full bg-black/35 overflow-hidden">
+                              <span className="overflow-hidden rounded-full bg-black/35">
                                 <AstronautPortraitCanvas
                                   colorId={voter.colorId}
                                   hatId={voter.hatId}
@@ -479,249 +541,263 @@ export const MeetingModal: React.FC<MeetingModalProps> = ({
               })}
             </div>
 
-            {/* Bottom Skip Bar & Animated Skip Tally Row */}
-            <div className="mt-3.5 rounded-xl border border-sky-500/25 bg-[#040a12] p-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="text-xs text-slate-300">
-                  {isRevealPhase ? (
-                    <span className="font-bold text-sky-300">
-                      ⏭️ Oyu Atlayanlar (SKIP): {skipVoters.length}
-                    </span>
-                  ) : myVote ? (
-                    <span className="font-bold text-emerald-300">
-                      ✓ Oyun kilitlendi:{' '}
-                      {myVote === 'skip'
-                        ? 'OYU ATLADIN'
-                        : view.actors.find((a) => a.id === myVote)?.name ?? myVote}
-                    </span>
-                  ) : !me?.alive ? (
-                    <span className="text-rose-300">👻 Hayaletler oy kullanamaz.</span>
-                  ) : discussionLeft > 0 ? (
-                    <span>Oylama {discussionLeft} saniye sonra açılacak...</span>
-                  ) : (
-                    <span>Şüpheliyi seç veya oyu atla.</span>
-                  )}
-                </div>
-
-                {canVote && (
+            {/* Full-Width Bottom PAS GEÇ (SKIP) Bar */}
+            <div className="mt-3 rounded-xl border border-slate-400/18 bg-[#111A2E] p-2.5">
+              <div className="flex items-center justify-between gap-2">
+                {canVote ? (
                   <button
                     type="button"
                     onClick={() => {
                       onVote('skip');
                       setSelectedVote(null);
                     }}
-                    className="rounded-lg border border-sky-400/45 bg-slate-800 px-4 py-2 text-xs font-black text-white hover:border-emerald-400 hover:bg-slate-700 cursor-pointer"
+                    className="flex flex-1 items-center justify-between rounded-lg border border-slate-400/25 bg-[#162238] px-4 py-2 font-mono text-xs font-black tracking-wider text-slate-100 transition hover:border-cyan-400/60 hover:bg-[#1b2b47] cursor-pointer"
                   >
-                    ⏭️ OYU ATLA (SKIP)
+                    <span className="mx-auto">PAS GEÇ (SKIP)</span>
                   </button>
+                ) : (
+                  <div className="flex flex-1 items-center justify-between px-2 font-mono text-xs">
+                    <span className="font-bold text-slate-300">
+                      {isRevealPhase
+                        ? 'PAS GEÇ (SKIP)'
+                        : myVote
+                          ? `✓ Oyun kilitlendi: ${
+                              myVote === 'skip'
+                                ? 'PAS GEÇTİN'
+                                : view.actors.find((a) => a.id === myVote)?.name ?? myVote
+                            }`
+                          : !me?.alive
+                            ? 'Hayaletler oy kullanamaz'
+                            : `Oylama ${discussionLeft}s sonra açılacak...`}
+                    </span>
+                    {isRevealPhase && (
+                      <span className="font-black text-emerald-400 tabular-nums">
+                        ✓ {skipVoters.length} Oy
+                      </span>
+                    )}
+                  </div>
                 )}
               </div>
 
-              {isRevealPhase && (
-                <div className="mt-2 flex flex-wrap gap-1.5 min-h-[24px]">
-                  {skipVoters.length === 0 ? (
-                    <span className="text-[11px] italic text-slate-500">
-                      {allVotesLanded ? 'Kimse oyu atlamadı.' : 'Sayılıyor...'}
-                    </span>
-                  ) : (
-                    skipVoters.map((voter) => {
-                      const vc = COLOR_BY_ID[voter.colorId] ?? COLOR_BY_ID.red;
-                      return (
-                        <span
-                          key={voter.id}
-                          title={`${voter.name} oyu atladı`}
-                          className="inline-flex items-center gap-1 rounded-full border border-white/40 pr-2 pl-0.5 py-0.5 text-[10px] font-black text-white shadow animate-[bounce_0.35s_ease-out_1]"
-                          style={{ backgroundColor: vc.body }}
-                        >
-                          <span className="rounded-full bg-black/35 overflow-hidden">
-                            <AstronautPortraitCanvas
-                              colorId={voter.colorId}
-                              hatId={voter.hatId}
-                              alive={true}
-                              size={18}
-                            />
-                          </span>
-                          {voter.name}
+              {isRevealPhase && skipVoters.length > 0 && (
+                <div className="mt-2 flex flex-wrap gap-1.5 border-t border-slate-400/12 pt-2">
+                  {skipVoters.map((voter) => {
+                    const vc = COLOR_BY_ID[voter.colorId] ?? COLOR_BY_ID.red;
+                    return (
+                      <span
+                        key={voter.id}
+                        title={`${voter.name} pas geçti`}
+                        className="inline-flex items-center gap-1 rounded-full border border-white/35 py-0.5 pl-0.5 pr-2 text-[10px] font-black text-white shadow animate-[bounce_0.35s_ease-out_1]"
+                        style={{ backgroundColor: vc.body }}
+                      >
+                        <span className="overflow-hidden rounded-full bg-black/35">
+                          <AstronautPortraitCanvas
+                            colorId={voter.colorId}
+                            hatId={voter.hatId}
+                            skinId={voter.skinId}
+                            alive={true}
+                            size={18}
+                          />
                         </span>
-                      );
-                    })
-                  )}
+                        {voter.name}
+                      </span>
+                    );
+                  })}
                 </div>
               )}
             </div>
           </div>
 
-          {/* RIGHT: READABLE CHAT + TYPING INDICATOR + QUICK DEDUCTION CHIPS (WITH "ÖNÜMDE ÖLDÜRDÜ!") */}
-          <div className="flex min-h-[300px] flex-col p-3.5 sm:p-4 lg:col-span-5 bg-[#040b14]/70">
-            <div className="mb-2 flex items-center justify-between text-xs font-bold text-sky-300">
-              <span className="inline-flex items-center gap-1.5">
-                <MessageSquare className="h-4 w-4" />
-                Toplantı İletişim Kanalı {!me?.alive ? '(👻 Hayalet Görünür)' : ''}
-              </span>
-              <span className="font-mono text-[10px] text-slate-400">
-                {meeting.chat.length} mesaj
-              </span>
+          {/* RIGHT PANEL: TARTIŞMA SOHBETİ + COMPACT SINGLE-ROW QUICK CLAIMS */}
+          <div className="flex min-h-[320px] flex-col rounded-xl border border-slate-400/14 bg-[#0E172A]/85 p-3 lg:col-span-5">
+            {/* Chat Panel Header */}
+            <div className="mb-2.5 flex items-center justify-between border-b border-slate-400/12 pb-2">
+              <div className="inline-flex items-center gap-2 font-mono text-xs font-black tracking-wider text-slate-200">
+                <MessageSquare className="h-3.5 w-3.5 text-cyan-400" />
+                TARTIŞMA SOHBETİ
+              </div>
+              {!me?.alive ? (
+                <span className="rounded-md border border-purple-400/40 bg-purple-500/15 px-2 py-0.5 font-mono text-[10px] font-bold text-purple-200">
+                  👻 HAYALET KANALI
+                </span>
+              ) : (
+                <span className="rounded-md border border-slate-400/18 bg-[#141F34] px-2 py-0.5 font-mono text-[10px] font-bold tabular-nums text-slate-300">
+                  {meeting.chat.length} MESAJ
+                </span>
+              )}
             </div>
 
-            {/* Chat Feed */}
+            {/* Scrollable Message Feed with Miniature Hatted Avatars + MM:SS Timestamps */}
             <div
               ref={chatRef}
-              className="flex-1 space-y-2 overflow-y-auto rounded-xl border border-sky-500/20 bg-[#030810] p-3 max-h-60 lg:max-h-[275px]"
+              className="flex-1 space-y-2 overflow-y-auto pr-1 max-h-60 lg:max-h-none"
             >
               {meeting.chat.map((m) => {
                 const col = COLOR_BY_ID[m.colorId];
+                const senderActor = actorById.get(m.fromId);
                 const isMine = m.fromId === view.myId;
-                return (
-                  <div
-                    key={m.id}
-                    className={`rounded-xl px-3 py-2 text-xs leading-relaxed ${
-                      m.fromId === 'system'
-                        ? 'border border-amber-500/40 bg-amber-950/35 text-amber-200 font-semibold'
-                        : m.isGhost
-                          ? 'border border-sky-500/30 bg-sky-950/25 text-sky-200 italic'
-                          : isMine
-                            ? 'border border-emerald-500/35 bg-emerald-950/30 text-emerald-50'
-                            : 'border border-white/10 bg-[#0b1624] text-slate-100'
-                    }`}
-                  >
-                    <div className="mb-0.5 flex items-center gap-1.5">
-                      {m.fromId !== 'system' && (
-                        <span
-                          className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full border border-white/40"
-                          style={{ backgroundColor: col?.body ?? '#38bdf8' }}
-                        />
-                      )}
-                      <span
-                        className="font-extrabold text-[11px]"
-                        style={{
-                          color: m.fromId === 'system' ? '#fbbf24' : col?.body ?? '#38bdf8',
-                        }}
-                      >
-                        {m.isGhost ? '👻 ' : ''}
-                        {m.fromName}
+                const timeText = formatMatchTimestamp(m.ts);
+
+                if (m.fromId === 'system') {
+                  return (
+                    <div
+                      key={m.id}
+                      className="flex items-center justify-between gap-2 rounded-lg border border-amber-400/30 bg-amber-500/10 px-3 py-1.5 text-[11px] font-semibold text-amber-200"
+                    >
+                      <span>{m.text}</span>
+                      <span className="shrink-0 font-mono text-[10px] tabular-nums text-amber-300/70">
+                        {timeText}
                       </span>
                     </div>
-                    <div className="pl-0.5">{m.text}</div>
+                  );
+                }
+
+                return (
+                  <div key={m.id} className="flex items-start gap-2">
+                    <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full border border-slate-400/20 bg-[#0A111F]">
+                      <AstronautPortraitCanvas
+                        colorId={m.colorId || senderActor?.colorId || 'cyan'}
+                        hatId={senderActor?.hatId ?? 'none'}
+                        skinId={senderActor?.skinId}
+                        alive={!m.isGhost}
+                        size={30}
+                      />
+                    </div>
+                    <div
+                      className={`min-w-0 flex-1 rounded-xl border px-3 py-2 text-xs leading-relaxed ${
+                        m.isGhost
+                          ? 'border-purple-400/30 bg-purple-950/30 text-purple-100 italic'
+                          : isMine
+                            ? 'border-cyan-400/30 bg-[#14253B] text-slate-100'
+                            : 'border-slate-400/14 bg-[#141F34]/90 text-slate-100'
+                      }`}
+                    >
+                      <div className="mb-0.5 flex items-center justify-between gap-2">
+                        <span
+                          className="truncate text-[11px] font-extrabold"
+                          style={{ color: col?.body ?? '#38bdf8' }}
+                        >
+                          {m.isGhost ? '👻 ' : ''}
+                          {m.fromName}
+                          {col ? ` (${col.name})` : ''}
+                        </span>
+                        <span className="shrink-0 font-mono text-[10px] tabular-nums text-slate-500">
+                          {timeText}
+                        </span>
+                      </div>
+                      <div className="break-words text-slate-200">{m.text}</div>
+                    </div>
                   </div>
                 );
               })}
             </div>
 
-            {/* Live Bot Typing Indicator Bar */}
-            <div className="mt-1.5 flex h-5 items-center gap-2 px-1 text-[11px] text-sky-300/90">
+            {/* Live Bot Typing Indicator */}
+            <div className="mt-1.5 flex h-5 items-center gap-2 px-0.5 text-[11px] text-cyan-300/90">
               {meeting.typingActors.length > 0 && !isRevealPhase ? (
                 <>
                   <span className="inline-flex gap-0.5">
-                    <span className="h-1.5 w-1.5 rounded-full bg-sky-400 animate-bounce" />
-                    <span className="h-1.5 w-1.5 rounded-full bg-sky-400 animate-bounce [animation-delay:120ms]" />
-                    <span className="h-1.5 w-1.5 rounded-full bg-sky-400 animate-bounce [animation-delay:240ms]" />
+                    <span className="h-1.5 w-1.5 rounded-full bg-cyan-400 animate-bounce" />
+                    <span className="h-1.5 w-1.5 rounded-full bg-cyan-400 animate-bounce [animation-delay:120ms]" />
+                    <span className="h-1.5 w-1.5 rounded-full bg-cyan-400 animate-bounce [animation-delay:240ms]" />
                   </span>
                   <span className="truncate font-semibold">
                     {meeting.typingActors.map((t) => t.name).join(', ')} yazıyor...
                   </span>
                 </>
               ) : (
-                <span className="text-[10px] text-slate-400">
-                  Her şeyi serbest yazabilirsin (örn: &quot;Kırmızı önümde öldürdü!&quot;, &quot;Mavi temiz&quot;, &quot;Skip atlayalım&quot;)
+                <span className="truncate text-[10px] text-slate-500">
+                  Serbest yazabilirsin — botlar ifadelerini analiz ederek oy verir.
                 </span>
               )}
             </div>
 
-            {/* Compact 1-Click Deduction Quick-Claim Panel (Includes "ÖNÜMDE ÖLDÜRDÜ!") */}
+            {/* Compact Target/Room Selector + Single-Row Quick-Claim Pills */}
             {me?.alive && !view.isSpectator && !isRevealPhase && (
-              <div className="mt-1.5 space-y-2 rounded-xl border border-sky-500/25 bg-[#081320] p-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-sky-300">
-                    <Shield className="h-3.5 w-3.5 text-emerald-400" />
-                    Hızlı İfade (Botları İkna Et)
-                  </div>
+              <div className="mt-1.5 space-y-1.5 border-t border-slate-400/12 pt-2">
+                <div className="flex items-center gap-1.5">
+                  <select
+                    value={claimTargetId}
+                    onChange={(e) => setClaimTargetId(e.target.value)}
+                    aria-label="Hedef oyuncu"
+                    className="min-w-0 flex-1 rounded-lg border border-slate-400/20 bg-[#141F34] px-2 py-1 text-[11px] font-bold text-slate-100 focus:border-cyan-400 focus:outline-none"
+                  >
+                    {aliveOthers.map((o) => {
+                      const oc = COLOR_BY_ID[o.colorId] ?? COLOR_BY_ID.red;
+                      return (
+                        <option key={o.id} value={o.id}>
+                          Hedef: {o.name} ({oc.name})
+                        </option>
+                      );
+                    })}
+                  </select>
                   <select
                     value={claimRoomId}
                     onChange={(e) => setClaimRoomId(e.target.value as RoomId)}
-                    className="rounded-md border border-sky-500/30 bg-[#040a12] px-2 py-0.5 text-[10px] font-bold text-sky-100"
-                    title="Alibi odanı seç"
+                    aria-label="Alibi odası"
+                    className="w-[125px] shrink-0 rounded-lg border border-slate-400/20 bg-[#141F34] px-2 py-1 text-[11px] font-bold text-slate-200 focus:border-cyan-400 focus:outline-none"
                   >
                     {ROOMS.map((r) => (
                       <option key={r.id} value={r.id}>
-                        📍 {r.name}
+                        {r.name}
                       </option>
                     ))}
                   </select>
                 </div>
 
-                {/* Clickable Target Pills */}
-                <div className="flex flex-wrap gap-1">
-                  {aliveOthers.map((o) => {
-                    const oc = COLOR_BY_ID[o.colorId] ?? COLOR_BY_ID.red;
-                    const active = claimTargetId === o.id;
-                    return (
-                      <button
-                        key={o.id}
-                        type="button"
-                        onClick={() => setClaimTargetId(o.id)}
-                        className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold transition cursor-pointer ${
-                          active
-                            ? 'border-white bg-white/15 text-white scale-[1.03]'
-                            : 'border-white/15 bg-[#040a12] text-slate-300 hover:border-sky-400/50'
-                        }`}
-                      >
-                        <span
-                          className="h-2.5 w-2.5 rounded-full"
-                          style={{ backgroundColor: oc.body }}
-                        />
-                        {o.name}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {/* Primary Eyewitness Kill Callout Button! */}
-                <button
-                  type="button"
-                  disabled={!claimTargetId}
-                  onClick={() => onQuickClaim('kill_saw', claimTargetId)}
-                  className="w-full rounded-lg border border-rose-300/60 bg-gradient-to-r from-rose-700 to-red-600 px-2.5 py-1.5 text-[11px] font-black text-white shadow hover:from-rose-600 hover:to-red-500 disabled:opacity-40 cursor-pointer"
-                >
-                  🔪 ÖNÜMDE ÖLDÜRDÜ! (Gözümle Gördüm)
-                </button>
-
-                <div className="grid grid-cols-2 gap-1.5 text-[11px] font-extrabold">
+                {/* Single-Row Compact Deduction Pills */}
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    disabled={!claimTargetId}
+                    onClick={() => onQuickClaim('kill_saw', claimTargetId)}
+                    className="rounded-full border border-rose-500/50 bg-rose-500/15 px-2.5 py-1 text-[10px] font-extrabold text-rose-200 transition hover:bg-rose-500/25 disabled:opacity-40 cursor-pointer"
+                  >
+                    🔪 Önümde Öldürdü
+                  </button>
                   <button
                     type="button"
                     disabled={!claimTargetId}
                     onClick={() => onQuickClaim('accuse', claimTargetId)}
-                    className="rounded-lg bg-rose-600/85 px-2 py-1.5 text-white hover:bg-rose-500 disabled:opacity-40 cursor-pointer"
+                    className="rounded-full border border-slate-400/22 bg-[#141F34] px-2.5 py-1 text-[10px] font-bold text-slate-200 transition hover:border-rose-400/60 hover:text-rose-200 disabled:opacity-40 cursor-pointer"
                   >
-                    🚨 Şüpheli!
+                    Şüpheli
                   </button>
                   <button
                     type="button"
                     disabled={!claimTargetId}
                     onClick={() => onQuickClaim('vent_saw', claimTargetId)}
-                    className="rounded-lg bg-amber-500/90 px-2 py-1.5 text-[#081018] hover:bg-amber-400 disabled:opacity-40 cursor-pointer"
+                    className="rounded-full border border-slate-400/22 bg-[#141F34] px-2.5 py-1 text-[10px] font-bold text-amber-200 transition hover:border-amber-400/60 disabled:opacity-40 cursor-pointer"
                   >
-                    🕳️ Ventten Çıktı!
+                    Vent Gördüm
                   </button>
                   <button
                     type="button"
                     disabled={!claimTargetId}
                     onClick={() => onQuickClaim('vouch', claimTargetId)}
-                    className="rounded-lg bg-emerald-600/85 px-2 py-1.5 text-white hover:bg-emerald-500 disabled:opacity-40 cursor-pointer"
+                    className="rounded-full border border-slate-400/22 bg-[#141F34] px-2.5 py-1 text-[10px] font-bold text-emerald-300 transition hover:border-emerald-400/60 disabled:opacity-40 cursor-pointer"
                   >
-                    ✅ Temiz / Kefilim
+                    Temiz / Kefil
                   </button>
                   <button
                     type="button"
                     onClick={() => onQuickClaim('alibi', undefined, claimRoomId)}
-                    className="rounded-lg border border-sky-500/40 bg-sky-950/60 px-2 py-1.5 text-sky-200 hover:border-sky-300 cursor-pointer"
+                    className="rounded-full border border-slate-400/22 bg-[#141F34] px-2.5 py-1 text-[10px] font-bold text-cyan-200 transition hover:border-cyan-400/60 cursor-pointer"
                   >
-                    📍 Alibi Bildir
+                    Alibi Bildir
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onChat('Nerede oldu? Kim kimi gördü?')}
+                    className="rounded-full border border-slate-400/22 bg-[#141F34] px-2.5 py-1 text-[10px] font-bold text-slate-300 transition hover:border-slate-300/50 cursor-pointer"
+                  >
+                    Nerede?
                   </button>
                 </div>
               </div>
             )}
 
-            {/* Free Chat Input */}
+            {/* Free Chat Input + [ GÖNDER ] */}
             {!view.isSpectator && !isRevealPhase && (
               <form onSubmit={submitChat} className="mt-2 flex gap-2">
                 <input
@@ -729,22 +805,32 @@ export const MeetingModal: React.FC<MeetingModalProps> = ({
                   maxLength={160}
                   value={draft}
                   onChange={(e) => setDraft(e.target.value)}
-                  placeholder={
-                    me?.alive
-                      ? 'İstediğini yaz: "Kırmızı önümde öldürdü", "Mavi temiz", "Skip"...'
-                      : 'Hayalet sohbeti...'
-                  }
-                  className="min-w-0 flex-1 rounded-xl border border-sky-500/30 bg-[#030810] px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-sky-400 focus:outline-none"
+                  placeholder={me?.alive ? 'Bir mesaj yazın...' : 'Hayalet sohbetine yazın...'}
+                  className="min-w-0 flex-1 rounded-xl border border-slate-400/20 bg-[#0A111F] px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none"
                 />
                 <button
                   type="submit"
-                  className="inline-flex items-center gap-1 rounded-xl bg-sky-500 px-3.5 py-2 text-xs font-black text-[#03101a] hover:bg-sky-400 cursor-pointer"
+                  className="shrink-0 rounded-xl border border-cyan-400/65 bg-cyan-400/18 px-3.5 py-2 font-mono text-[11px] font-black tracking-wider text-cyan-200 transition hover:bg-cyan-400/28 hover:border-cyan-300 cursor-pointer"
                 >
-                  <Send className="h-3.5 w-3.5" />
+                  [ GÖNDER ]
                 </button>
               </form>
             )}
           </div>
+        </div>
+
+        {/* === FOOTER TELEMETRY STRIP === */}
+        <div className="flex items-center justify-center gap-2 border-t border-slate-400/12 bg-[#080F1C] px-4 py-2 font-mono text-[11px] text-slate-400 tabular-nums">
+          <Info className="h-3.5 w-3.5 text-slate-500 shrink-0" />
+          <span>
+            {isRevealPhase
+              ? allVotesLanded
+                ? 'Oylama tamamlandı • Hava kilidine geçiliyor'
+                : 'Oylar sayılıyor...'
+              : discussionLeft > 0
+                ? `Tartışma aşaması devam ediyor • Oylama ${discussionLeft}s sonra açılacak`
+                : `Tartışma aşaması sona erdi • Oylama devam ediyor (${votedCount}/${totalAliveCount} oy)`}
+          </span>
         </div>
       </div>
     </div>

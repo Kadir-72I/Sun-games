@@ -14,8 +14,10 @@ import {
 import { computeVisibilityPolygon, hasLineOfSight } from '../src/games/among-sun/visibility.ts';
 import { AMONG_PETS, AMONG_SKINS } from '../src/games/among-sun/constants.ts';
 import { PetFollowerTracker } from '../src/games/among-sun/cosmeticsRenderer.ts';
+import { reconcileDropshipActors } from '../src/games/among-sun/dropshipState.ts';
 import { computeAmongCameraZoom, screenToWorldAmong } from '../src/games/among-sun/renderer.ts';
 import { AmongSunSimulation } from '../src/games/among-sun/simulation.ts';
+import { parseClientMessage } from '../server/mpCommon.ts';
 
 test('AMONG SUN map has 11 rooms, walkable spawns, valid vents, and waypoint navigation', () => {
   assert.equal(ROOMS.length, 11);
@@ -937,4 +939,115 @@ test('8 Skins & 6 Pets serialize through Shapeshifter disguise, DeadBody, PetFol
   const ventView = restored.buildViewForPlayer(rShifter.id, false);
   const ventPets = tracker.updateAndCollect(ventView.actors, ventView.bodies, 0.016);
   assert.equal(ventPets.some((p) => p.ownerId === rShifter.id), false);
+});
+
+test('Dropship actor reconciliation preserves live positions during countdowns & cosmetics and places MP peers at remote poses', () => {
+  const initialSpecs = [
+    {
+      id: 'p_local',
+      name: 'Astronot',
+      colorId: 'green',
+      hatId: 'captain',
+      skinId: 'pilot',
+      petId: 'mini_crew',
+      isMe: true,
+      isHuman: true,
+    },
+    {
+      id: 'p_bot1',
+      name: 'Nova',
+      colorId: 'cyan',
+      hatId: 'none',
+      skinId: 'none',
+      petId: 'none',
+      isMe: false,
+      isHuman: false,
+    },
+  ];
+
+  const first = reconcileDropshipActors([], initialSpecs, 0, true, {});
+  assert.equal(first.actors.length, 2);
+
+  // Simulate players walking around cabin & pets trailing them before countdown starts
+  first.actors[0].x = 512;
+  first.actors[0].y = 338;
+  first.actors[0].petX = 486;
+  first.actors[0].petY = 342;
+  first.actors[0].spawnedAt = 0;
+  first.actors[1].x = 340;
+  first.actors[1].y = 290;
+  first.actors[1].spawnedAt = 0.16;
+
+  // Reconcile across cosmetic update + new MP human friend arriving with a live dropship_pose!
+  const updatedSpecs = [
+    { ...initialSpecs[0], colorId: 'red', hatId: 'crown', skinId: 'cyber', petId: 'robo_bot' },
+    initialSpecs[1],
+    {
+      id: 'p_friend',
+      name: 'Kuzey',
+      colorId: 'orange',
+      hatId: 'ninja',
+      skinId: 'suit',
+      petId: 'space_cat',
+      isMe: false,
+      isHuman: true,
+    },
+  ];
+  const remotePoses = {
+    p_friend: {
+      playerId: 'p_friend',
+      x: 590,
+      y: 265,
+      vx: 1,
+      vy: 0,
+      facing: 1,
+      moving: true,
+      inLaptop: true,
+    },
+  };
+
+  const next = reconcileDropshipActors(first.actors, updatedSpecs, 14.2, false, remotePoses);
+  assert.equal(next.newlyArrivedName, 'Kuzey');
+  assert.equal(next.actors.length, 3);
+
+  // Existing local player & bot MUST keep exact live coordinates, pet position, and original spawnedAt!
+  const localAfter = next.actors.find((a) => a.id === 'p_local');
+  const botAfter = next.actors.find((a) => a.id === 'p_bot1');
+  const friendAfter = next.actors.find((a) => a.id === 'p_friend');
+  assert.ok(localAfter && botAfter && friendAfter);
+
+  assert.equal(localAfter.x, 512);
+  assert.equal(localAfter.y, 338);
+  assert.equal(localAfter.petX, 486);
+  assert.equal(localAfter.petY, 342);
+  assert.equal(localAfter.spawnedAt, 0);
+  assert.equal(localAfter.colorId, 'red');
+  assert.equal(localAfter.skinId, 'cyber');
+  assert.equal(localAfter.petId, 'robo_bot');
+
+  assert.equal(botAfter.x, 340);
+  assert.equal(botAfter.y, 290);
+  assert.equal(botAfter.spawnedAt, 0.16);
+
+  // Newly joined MP human spawns directly at their live remote dropship_pose without bench beam-in!
+  assert.equal(friendAfter.x, 590);
+  assert.equal(friendAfter.y, 265);
+  assert.equal(friendAfter.inLaptop, true);
+  assert.equal(friendAfter.beamSoundPlayed, true);
+});
+
+test('Server mpCommon parseClientMessage accepts dropship_pose, host_checkpoint, and rtc_signal', () => {
+  const poseMsg = parseClientMessage(
+    JSON.stringify({
+      type: 'dropship_pose',
+      pose: { x: 460, y: 290, vx: 1, vy: 0, facing: 1, moving: true, inLaptop: false },
+    }),
+  );
+  assert.equal(poseMsg?.type, 'dropship_pose');
+
+  const cpMsg = parseClientMessage(JSON.stringify({ type: 'host_checkpoint', checkpoint: { v: 1 } }));
+  assert.equal(cpMsg?.type, 'host_checkpoint');
+
+  const rtcMsg = parseClientMessage(JSON.stringify({ type: 'rtc_signal', toId: 'p2', payload: {} }));
+  assert.equal(rtcMsg?.type, 'rtc_signal');
 });
