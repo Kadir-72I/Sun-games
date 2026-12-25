@@ -1,4 +1,5 @@
 import { brawlAudio } from './audio';
+import type { KoEffectFx } from './brawlerSprites';
 import { BOT_NAMES, BRAWLER_LIST, BRAWLERS, scaleStatByLevel } from './data';
 import { createArenaMap, TILE_SIZE } from './maps';
 import type {
@@ -125,6 +126,7 @@ export class SunBrawlSimulation {
   public decals: GroundDecalFx[] = [];
   public ball: BallEntity | null = null;
   public particles: ParticleFx[] = [];
+  public koEffects: KoEffectFx[] = [];
   public lightningArcs: LightningArcFx[] = [];
   public floatingTexts: FloatingTextFx[] = [];
   public killFeed: KillFeedItem[] = [];
@@ -225,6 +227,10 @@ export class SunBrawlSimulation {
     if (this.pendingNetEvents.length < 28) {
       this.pendingNetEvents.push(ev);
     }
+  }
+
+  public getBrokenTileIndices(): Iterable<number> {
+    return this.brokenTileSet;
   }
 
   public getTile(col: number, row: number): TileKind {
@@ -2280,7 +2286,7 @@ export class SunBrawlSimulation {
     }
     const dmg = Math.round(rawDmg * mul);
     victim.hp = Math.max(0, victim.hp - dmg);
-    victim.hitFlashTimer = 0.14;
+    victim.hitFlashTimer = 0.085;
     victim.hitTilt = (Math.random() < 0.5 ? -1 : 1) * (isSuper || isCrit ? 0.34 : 0.19);
     victim.outOfCombatSec = 0;
     victim.revealedTimer = 1.6;
@@ -2365,7 +2371,19 @@ export class SunBrawlSimulation {
     victim.deaths += 1;
     victim.respawnTimer = 4.5;
     victim.burstQueue = [];
-    // Dramatic Double KO Shockwave Ring + Starburst!
+    // Dramatic 0.45s KO Elimination Effect + Shockwave Ring!
+    const kAng = killer ? Math.atan2(victim.y - killer.y, victim.x - killer.x) : victim.facing + Math.PI;
+    this.koEffects.push({
+      x: victim.x,
+      y: victim.y,
+      vx: Math.cos(kAng) * 140,
+      vy: Math.sin(kAng) * 140,
+      brawlerId: victim.brawlerId,
+      facing: victim.facing,
+      color: BRAWLERS[victim.brawlerId].primaryColor,
+      ttl: 0.45,
+      maxTtl: 0.45,
+    });
     this.pushNetEvent({ kind: 'kill', x: victim.x, y: victim.y, color: BRAWLERS[victim.brawlerId].primaryColor });
     this.spawnBurst(victim.x, victim.y, BRAWLERS[victim.brawlerId].primaryColor, 30, true);
     this.particles.push({
@@ -3805,6 +3823,15 @@ export class SunBrawlSimulation {
   }
 
   private stepFx(dt: number): void {
+    for (let i = this.koEffects.length - 1; i >= 0; i--) {
+      const ko = this.koEffects[i];
+      ko.ttl -= dt;
+      ko.x += ko.vx * dt;
+      ko.y += ko.vy * dt;
+      ko.vx *= Math.pow(0.08, dt);
+      ko.vy *= Math.pow(0.08, dt);
+      if (ko.ttl <= 0) this.koEffects.splice(i, 1);
+    }
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
       p.ttl -= dt;
@@ -4002,6 +4029,7 @@ export class SunBrawlSimulation {
         if (idx >= 0 && idx < this.map.tiles.length && this.map.tiles[idx] !== 'floor') {
           this.map.tiles[idx] = 'floor';
         }
+        this.brokenTileSet.add(idx);
       }
     }
 
@@ -4073,6 +4101,17 @@ export class SunBrawlSimulation {
         } else if (ev.kind === 'wall_break') {
           this.spawnWallRubble(ev.x, ev.y, false);
         } else if (ev.kind === 'kill') {
+          this.koEffects.push({
+            x: ev.x,
+            y: ev.y,
+            vx: 0,
+            vy: -40,
+            brawlerId: 'roxy',
+            facing: 0,
+            color: ev.color,
+            ttl: 0.45,
+            maxTtl: 0.45,
+          });
           this.spawnBurst(ev.x, ev.y, ev.color, 26, true);
           this.addDecal('scorch', ev.x, ev.y, 40, 8);
           if (nearLocal) brawlAudio.playElimination();

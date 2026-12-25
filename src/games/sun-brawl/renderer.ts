@@ -1,5 +1,20 @@
-import { getBrawlAssets } from './assets';
+import {
+  drawKoEffect,
+  drawStylizedBrawler,
+  drawStylizedTurret,
+  type BrawlerDrawOpts,
+} from './brawlerSprites';
 import { BRAWLERS } from './data';
+import {
+  drawAnimatedWater,
+  drawArmoredHeistSafe,
+  drawAutoTiledWalls,
+  drawBrokenTileRubble,
+  drawMergedBushes,
+  drawSpecialFloorTile,
+  drawToxicGasClouds,
+  getBiomeFloorCanvas,
+} from './mapArt';
 import { TILE_SIZE } from './maps';
 import type { SunBrawlSimulation } from './simulation';
 import type { BrawlerId, BrawlPinKind, FighterEntity } from './types';
@@ -10,8 +25,6 @@ export interface ActiveAimPreview {
   dist: number;
   cancelled: boolean;
 }
-
-const floorPatternCache = new Map<string, CanvasPattern | null>();
 
 function roundRect(
   ctx: CanvasRenderingContext2D,
@@ -26,11 +39,7 @@ function roundRect(
 }
 
 /**
- * Draws the existing AI-illustrated transparent PNG sprite for a Brawler (UNTAMPERED art!)
- * layered with lively 2.5D procedural animation:
- * - Breathing Idle sway when standing still
- * - Speed-proportional Stride Hop + Directional Lean + Squash & Stretch + Shadow Scaling when walking/running
- * - Sharp Attack Recoil snap, Super Cast golden surge pose, and Hit Knock-Tilt wobble!
+ * Draws our 360-degree animated 2.5D stylized Brawl Stars character (replaces old static PNGs).
  */
 export function drawBrawlerCharacter(
   ctx: CanvasRenderingContext2D,
@@ -40,250 +49,9 @@ export function drawBrawlerCharacter(
   facing: number,
   walkCycle: number,
   scale = 1,
-  opts?: {
-    hitFlash?: boolean;
-    hitTilt?: number;
-    shield?: boolean;
-    poison?: boolean;
-    burn?: boolean;
-    hyper?: boolean;
-    respawnBeam?: number;
-    jumpKind?: FighterEntity['jumpKind'];
-    timeSec?: number;
-    alpha?: number;
-    jumpZ?: number;
-    recoil?: number;
-    speedRatio?: number;
-    idlePhase?: number;
-    superCast?: number;
-  },
+  opts?: BrawlerDrawOpts,
 ): void {
-  const spec = BRAWLERS[brawlerId];
-  const jumpZ = opts?.jumpZ ?? 0;
-  const alpha = opts?.alpha ?? 1;
-  const recoil = opts?.recoil ?? 0;
-  const speedRatio = Math.max(0, Math.min(1.2, opts?.speedRatio ?? 0));
-  const idlePhase = opts?.idlePhase ?? 0;
-  const hitTilt = opts?.hitTilt ?? 0;
-  const superCast = opts?.superCast ?? 0;
-  const hyper = Boolean(opts?.hyper);
-  const respawnBeam = opts?.respawnBeam ?? 0;
-  const tNow = opts?.timeSec ?? idlePhase;
-  const assets = getBrawlAssets();
-  const sprite = assets.brawlers[brawlerId];
-
-  ctx.save();
-  ctx.globalAlpha = alpha;
-
-  // Respawn Sky-Pillar Teleport Beam!
-  if (respawnBeam > 0) {
-    const beamRatio = Math.min(1, respawnBeam / 0.78);
-    ctx.save();
-    const beamW = 36 * scale * beamRatio;
-    const beamGrad = ctx.createLinearGradient(x - beamW, y, x + beamW, y);
-    beamGrad.addColorStop(0, 'rgba(56, 189, 248, 0)');
-    beamGrad.addColorStop(0.5, `rgba(224, 242, 254, ${0.78 * beamRatio})`);
-    beamGrad.addColorStop(1, 'rgba(56, 189, 248, 0)');
-    ctx.fillStyle = beamGrad;
-    ctx.fillRect(x - beamW, y - 280 * scale, beamW * 2, 296 * scale);
-    ctx.restore();
-  }
-
-  // Compute Idle Breathing vs Running Stride Kinematics
-  const isMoving = speedRatio > 0.08;
-  const strideWave = Math.sin(walkCycle);
-  const hopHeight = isMoving ? Math.abs(strideWave) * 7.8 * speedRatio * scale : 0;
-  const breath = Math.sin(idlePhase);
-  const idleY = isMoving ? 0 : breath * 1.8 * scale;
-  const superLift = superCast > 0 ? Math.sin(Math.min(1, superCast * 2.5) * Math.PI) * 10 * scale : 0;
-  const dropInZ = respawnBeam > 0.35 ? ((respawnBeam - 0.35) / 0.43) * 90 * scale : 0;
-
-  // Dynamic Ground Contact Oval Shadow (shrinks cleanly with jump & stride hop!)
-  const totalAir = jumpZ + hopHeight + superLift + dropInZ;
-  const shScale = Math.max(0.38, 1 - totalAir / 160) * (isMoving ? 1 - Math.abs(strideWave) * 0.14 : 1 + breath * 0.04);
-  ctx.fillStyle = 'rgba(10, 15, 30, 0.42)';
-  ctx.beginPath();
-  ctx.ellipse(x, y + 16 * scale, 23 * scale * shScale, 11.5 * scale * shScale, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Squash & Stretch + Forward Lean + Attack Recoil + Hit Knock-Tilt!
-  const runStretchY = isMoving ? 1 + Math.cos(walkCycle * 2) * 0.085 * speedRatio : 1 + breath * 0.036;
-  const runSquashX = isMoving ? 1 - Math.cos(walkCycle * 2) * 0.068 * speedRatio : 1 - breath * 0.028;
-  const recoilSquashX = 1 + recoil * 0.11;
-  const recoilStretchY = 1 - recoil * 0.08;
-  const superScale = 1 + (superCast > 0 ? 0.12 * Math.min(1, superCast * 2.5) : 0) + (hyper ? 0.06 : 0);
-
-  const flipX = Math.cos(facing) < 0 ? -1 : 1;
-  const forwardLean = isMoving ? flipX * (0.075 * speedRatio + strideWave * 0.085 * speedRatio) : breath * 0.022;
-  const totalTilt = forwardLean + hitTilt - flipX * recoil * 0.11;
-
-  // Apply fire recoil opposite to facing
-  const rx = -Math.cos(facing) * recoil * 7.5 * scale;
-  const ry = -Math.sin(facing) * recoil * 7.5 * scale;
-
-  ctx.translate(x + rx, y - jumpZ - dropInZ - hopHeight - idleY - superLift + ry);
-
-  // PURPLE HYPERCHARGE FLAME AURA behind Hero!
-  if (hyper) {
-    ctx.save();
-    const hPulse = 1 + Math.sin(tNow * 14) * 0.08;
-    const hg = ctx.createRadialGradient(0, -12 * scale, 6, 0, -12 * scale, 52 * scale * hPulse);
-    hg.addColorStop(0, 'rgba(232, 121, 249, 0.78)');
-    hg.addColorStop(0.5, 'rgba(168, 85, 247, 0.42)');
-    hg.addColorStop(1, 'rgba(168, 85, 247, 0)');
-    ctx.fillStyle = hg;
-    ctx.beginPath();
-    ctx.arc(0, -12 * scale, 52 * scale * hPulse, 0, Math.PI * 2);
-    ctx.fill();
-    // Rising jagged purple flame tongues
-    for (let fl = 0; fl < 5; fl++) {
-      const fx = (fl - 2) * 11 * scale + Math.sin(tNow * 12 + fl * 1.8) * 3;
-      const fh = (22 + Math.sin(tNow * 16 + fl * 2.3) * 8) * scale;
-      ctx.fillStyle = fl % 2 === 0 ? 'rgba(217, 70, 239, 0.62)' : 'rgba(192, 132, 252, 0.52)';
-      ctx.beginPath();
-      ctx.moveTo(fx - 7 * scale, 8 * scale);
-      ctx.quadraticCurveTo(fx, -fh, fx + 7 * scale, 8 * scale);
-      ctx.closePath();
-      ctx.fill();
-    }
-    ctx.restore();
-  }
-
-  // Signature Mid-Air Super Visuals!
-  if (jumpZ > 12 && opts?.jumpKind === 'titan_slam') {
-    ctx.save();
-    const mg = ctx.createRadialGradient(0, -10 * scale, 8, 0, -10 * scale, 48 * scale);
-    mg.addColorStop(0, 'rgba(254, 240, 138, 0.7)');
-    mg.addColorStop(0.6, 'rgba(249, 115, 22, 0.45)');
-    mg.addColorStop(1, 'rgba(239, 68, 68, 0)');
-    ctx.fillStyle = mg;
-    ctx.beginPath();
-    ctx.arc(0, -10 * scale, 48 * scale, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-  } else if (jumpZ > 12 && opts?.jumpKind === 'phantom_storm') {
-    ctx.save();
-    ctx.rotate(tNow * 10);
-    ctx.strokeStyle = 'rgba(74, 222, 128, 0.8)';
-    ctx.lineWidth = 4;
-    ctx.setLineDash([12, 8]);
-    ctx.beginPath();
-    ctx.arc(0, -10 * scale, 34 * scale, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.setLineDash([]);
-    ctx.restore();
-  }
-
-  // Golden Energized Aura behind Hero during Super Cast!
-  if (superCast > 0) {
-    ctx.save();
-    const g = ctx.createRadialGradient(0, -12 * scale, 6, 0, -12 * scale, 48 * scale);
-    g.addColorStop(0, 'rgba(254, 240, 138, 0.85)');
-    g.addColorStop(0.55, 'rgba(250, 204, 21, 0.42)');
-    g.addColorStop(1, 'rgba(250, 204, 21, 0)');
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.arc(0, -12 * scale, 48 * scale, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-  }
-
-  if (sprite && sprite.complete && sprite.naturalWidth > 0) {
-    ctx.save();
-    // Anchor rotation/squash at feet for natural cartoon weight!
-    ctx.translate(0, 14 * scale);
-    ctx.rotate(totalTilt);
-    ctx.scale(flipX * runSquashX * recoilSquashX * superScale, runStretchY * recoilStretchY * superScale);
-    ctx.translate(0, -14 * scale);
-
-    const drawH = 74 * scale;
-    const drawW = (sprite.naturalWidth / sprite.naturalHeight) * drawH;
-
-    if (opts?.hitFlash) {
-      ctx.filter = 'brightness(2.8) contrast(1.1)';
-    } else if (hyper) {
-      ctx.filter = 'brightness(1.22) saturate(1.45) drop-shadow(0 0 8px #d946ef)';
-    } else if (superCast > 0) {
-      ctx.filter = 'brightness(1.28) saturate(1.25)';
-    } else if (opts?.poison) {
-      ctx.filter = 'hue-rotate(45deg) saturate(1.4)';
-    }
-
-    ctx.drawImage(sprite, -drawW * 0.5, -drawH * 0.72, drawW, drawH);
-    ctx.filter = 'none';
-    ctx.restore();
-  } else {
-    // Clean stylized vector fallback while image streams
-    ctx.save();
-    ctx.scale(scale, scale);
-    ctx.fillStyle = opts?.hitFlash ? '#ffffff' : spec.primaryColor;
-    ctx.strokeStyle = '#111827';
-    ctx.lineWidth = 3.5;
-    roundRect(ctx, -16, -12, 32, 26, 10);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = '#fed7aa';
-    ctx.beginPath();
-    ctx.arc(0, -18, 14, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.restore();
-  }
-
-  // Snipa Umbrella Canopy while mid-air escaping!
-  if (jumpZ > 10 && opts?.jumpKind === 'snipa_escape') {
-    ctx.save();
-    ctx.translate(0, -48 * scale);
-    ctx.fillStyle = '#ec4899';
-    ctx.strokeStyle = '#0f172a';
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.arc(0, 6 * scale, 26 * scale, Math.PI, 0);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = '#fbcfe8';
-    ctx.beginPath();
-    ctx.arc(0, 6 * scale, 13 * scale, Math.PI, 0);
-    ctx.closePath();
-    ctx.fill();
-    ctx.restore();
-  }
-
-  // Active Shield Bubble (Titan Gadget / Respawn protection)
-  if (opts?.shield) {
-    ctx.strokeStyle = '#38bdf8';
-    ctx.fillStyle = 'rgba(56, 189, 248, 0.22)';
-    ctx.lineWidth = 3.5;
-    ctx.beginPath();
-    ctx.arc(0, -10 * scale, 32 * scale, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-  }
-
-  // Active Poison Ring
-  if (opts?.poison) {
-    ctx.strokeStyle = '#4ade80';
-    ctx.lineWidth = 2.8;
-    ctx.setLineDash([5, 5]);
-    ctx.beginPath();
-    ctx.arc(0, -10 * scale, 29 * scale, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.setLineDash([]);
-  }
-
-  // Active Burn Ring
-  if (opts?.burn) {
-    ctx.strokeStyle = '#fb923c';
-    ctx.lineWidth = 3;
-    ctx.setLineDash([6, 4]);
-    ctx.beginPath();
-    ctx.arc(0, -10 * scale, 31 * scale, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.setLineDash([]);
-  }
-
-  ctx.restore();
+  drawStylizedBrawler(ctx, brawlerId, x, y, facing, walkCycle, scale, opts);
 }
 
 export function computeBrawlCameraZoom(viewW: number, viewH: number): number {
@@ -304,11 +72,18 @@ export function renderBrawlArena(
   const local = sim.getLocalFighter();
   const shakeX = sim.screenShake > 0.2 ? (Math.random() - 0.5) * sim.screenShake : 0;
   const shakeY = sim.screenShake > 0.2 ? (Math.random() - 0.5) * sim.screenShake : 0;
-  const assets = getBrawlAssets();
 
-  // Outer Backdrop
+  // Outer Backdrop matched to all 5 Biomes!
   ctx.fillStyle =
-    sim.map.theme === 'mine' ? '#24133a' : sim.map.theme === 'stadium' ? '#173b1a' : '#733e1c';
+    sim.map.id === 'crystal_mine'
+      ? '#211535'
+      : sim.map.id === 'super_stadium'
+        ? '#173b1a'
+        : sim.map.id === 'heist_vault'
+          ? '#161e2e'
+          : sim.map.id === 'knockout_ruins'
+            ? '#664825'
+            : '#733e1c';
   ctx.fillRect(0, 0, viewW, viewH);
 
   ctx.save();
@@ -327,137 +102,32 @@ export function renderBrawlArena(
   const minR = Math.max(0, Math.floor((camY - halfVisH) / TILE_SIZE) - 1);
   const maxR = Math.min(sim.map.rows - 1, Math.ceil((camY + halfVisH) / TILE_SIZE) + 1);
 
-  // === 1. HAND-PAINTED AI TEXTURED ARENA FLOOR ===
-  const floorImg = assets.floors[sim.map.theme];
-  if (floorImg && floorImg.complete && floorImg.naturalWidth > 0) {
-    let pat = floorPatternCache.get(sim.map.theme);
-    if (pat === undefined) {
-      pat = ctx.createPattern(floorImg, 'repeat');
-      floorPatternCache.set(sim.map.theme, pat);
-    }
-    if (pat) {
-      ctx.fillStyle = pat;
-      ctx.fillRect(0, 0, sim.worldWidth, sim.worldHeight);
-    }
+  // === 1. OFFSCREEN-CACHED 5-BIOME ARENA FLOOR (1 BLIT / FRAME!) ===
+  const cachedFloor = getBiomeFloorCanvas(sim.map);
+  if (cachedFloor) {
+    ctx.drawImage(cachedFloor, 0, 0);
   } else {
-    ctx.fillStyle =
-      sim.map.theme === 'stadium' ? '#5ec258' : sim.map.theme === 'mine' ? '#866da4' : '#e4bc73';
+    ctx.fillStyle = '#e4bc73';
     ctx.fillRect(0, 0, sim.worldWidth, sim.worldHeight);
   }
 
-  // Subtle tile grid readability + Special Floor Tiles (Water, Goals, Gem Mine)
+  // Persistent Broken Wall Rubble Marks on floor
+  drawBrokenTileRubble(ctx, sim.getBrokenTileIndices(), sim.map.cols, minC, maxC, minR, maxR);
+
+  // Shimmering Water + Interactive Special Floor Tiles (Goals, Gem Mine, Jump Pads, Speed Tiles)
+  const getTileBound = (c: number, r: number) => sim.getTile(c, r);
+  drawAnimatedWater(ctx, getTileBound, minC, maxC, minR, maxR, timeSec);
   for (let r = minR; r <= maxR; r++) {
     for (let c = minC; c <= maxC; c++) {
-      const tx = c * TILE_SIZE;
-      const ty = r * TILE_SIZE;
       const tile = sim.getTile(c, r);
-
-      if (tile === 'water') {
-        ctx.fillStyle = '#0284c7';
-        ctx.fillRect(tx, ty, TILE_SIZE + 0.5, TILE_SIZE + 0.5);
-        ctx.fillStyle = '#0ea5e9';
-        roundRect(ctx, tx + 3, ty + 3, TILE_SIZE - 6, TILE_SIZE - 6, 8);
-        ctx.fill();
-        ctx.fillStyle = 'rgba(224, 242, 254, 0.55)';
-        const wave = Math.sin(timeSec * 3.5 + c + r) * 5;
-        roundRect(ctx, tx + 9 + wave, ty + 14, 24, 5, 3);
-        ctx.fill();
-        roundRect(ctx, tx + 17 - wave, ty + 35, 22, 5, 3);
-        ctx.fill();
-      } else if (tile === 'goal_blue' || tile === 'goal_red') {
-        ctx.fillStyle = tile === 'goal_blue' ? 'rgba(14,165,233,0.48)' : 'rgba(244,63,94,0.48)';
-        ctx.fillRect(tx, ty, TILE_SIZE, TILE_SIZE);
-        ctx.strokeStyle = 'rgba(255,255,255,0.85)';
-        ctx.lineWidth = 2;
-        for (let g = 0; g < TILE_SIZE; g += 14) {
-          ctx.beginPath();
-          ctx.moveTo(tx + g, ty);
-          ctx.lineTo(tx + g, ty + TILE_SIZE);
-          ctx.moveTo(tx, ty + g);
-          ctx.lineTo(tx + TILE_SIZE, ty + g);
-          ctx.stroke();
-        }
-      } else if (tile === 'gem_mine') {
-        // Ornate glowing crystal shaft
-        ctx.fillStyle = '#1e0b36';
-        roundRect(ctx, tx + 2, ty + 2, TILE_SIZE - 4, TILE_SIZE - 4, 10);
-        ctx.fill();
-        ctx.strokeStyle = '#d8b4fe';
-        ctx.lineWidth = 3.5;
-        ctx.stroke();
-        const pulse = 0.55 + Math.sin(timeSec * 4.5) * 0.28;
-        ctx.fillStyle = `rgba(192, 132, 252, ${pulse})`;
-        ctx.beginPath();
-        ctx.arc(tx + TILE_SIZE * 0.5, ty + TILE_SIZE * 0.5, 16, 0, Math.PI * 2);
-        ctx.fill();
-      } else if (tile === 'jump_pad') {
-        // Interactive Spring Jump Pad with pulsing gold/cyan chevrons!
-        const cxJ = tx + TILE_SIZE * 0.5;
-        const cyJ = ty + TILE_SIZE * 0.5;
-        const jPulse = 0.5 + 0.5 * Math.sin(timeSec * 6.5);
-        ctx.fillStyle = '#1e293b';
-        ctx.strokeStyle = '#0f172a';
-        ctx.lineWidth = 3;
-        roundRect(ctx, tx + 4, ty + 4, TILE_SIZE - 8, TILE_SIZE - 8, 12);
-        ctx.fill();
-        ctx.stroke();
-        ctx.fillStyle = '#facc15';
-        roundRect(ctx, tx + 9, ty + 9, TILE_SIZE - 18, TILE_SIZE - 18, 9);
-        ctx.fill();
-        // Aim chevron toward map center
-        const angToCenter = Math.atan2(sim.worldHeight * 0.5 - cyJ, sim.worldWidth * 0.5 - cxJ);
-        ctx.save();
-        ctx.translate(cxJ, cyJ);
-        ctx.rotate(angToCenter);
-        ctx.strokeStyle = '#0f172a';
-        ctx.lineWidth = 4;
-        ctx.lineCap = 'round';
-        ctx.lineJoin = 'round';
-        const shift = jPulse * 4 - 2;
-        ctx.beginPath();
-        ctx.moveTo(-6 + shift, -9);
-        ctx.lineTo(5 + shift, 0);
-        ctx.lineTo(-6 + shift, 9);
-        ctx.stroke();
-        ctx.restore();
-        // Outer spring glow ring
-        ctx.strokeStyle = `rgba(56, 189, 248, ${0.45 + jPulse * 0.45})`;
-        ctx.lineWidth = 2.5;
-        ctx.beginPath();
-        ctx.arc(cxJ, cyJ, 21 + jPulse * 4, 0, Math.PI * 2);
-        ctx.stroke();
-      } else if (tile === 'speed_tile') {
-        // Electric Cyan Speed Booster Pad with scrolling chevrons!
-        ctx.fillStyle = 'rgba(14, 165, 233, 0.34)';
-        roundRect(ctx, tx + 3, ty + 3, TILE_SIZE - 6, TILE_SIZE - 6, 9);
-        ctx.fill();
-        ctx.strokeStyle = 'rgba(56, 189, 248, 0.85)';
-        ctx.lineWidth = 2.2;
-        ctx.stroke();
-        const scroll = ((timeSec * 42) % 16) - 8;
-        ctx.save();
-        ctx.beginPath();
-        ctx.rect(tx + 5, ty + 5, TILE_SIZE - 10, TILE_SIZE - 10);
-        ctx.clip();
-        ctx.strokeStyle = '#bae6fd';
-        ctx.lineWidth = 3;
-        ctx.lineCap = 'round';
-        for (let k = -1; k <= 1; k++) {
-          const ox = tx + TILE_SIZE * 0.5 + k * 14 + scroll;
-          const oy = ty + TILE_SIZE * 0.5;
-          ctx.beginPath();
-          ctx.moveTo(ox - 5, oy - 9);
-          ctx.lineTo(ox + 3, oy);
-          ctx.lineTo(ox - 5, oy + 9);
-          ctx.stroke();
-        }
-        ctx.restore();
+      if (tile === 'goal_blue' || tile === 'goal_red' || tile === 'gem_mine' || tile === 'jump_pad' || tile === 'speed_tile') {
+        drawSpecialFloorTile(ctx, sim.map, tile, c, r, timeSec, sim.gemSpawnTimer);
       }
     }
   }
 
-  // Crisp Stadium Pitch Lines (Brawl Ball) + Theme Environmental Decor (Cacti, Mine Rails/Crystals, Stadium Bleachers/Flags)
-  drawMapEnvironmentDecor(ctx, sim, minC, maxC, minR, maxR, timeSec);
+  // Perimeter Animated Props (Stadium Bleachers/Flags, Mine Crystals/Lanterns, Canyon Cacti)
+  drawMapEnvironmentDecor(ctx, sim, timeSec);
 
   // Persistent Ground Decals (Craters, Scorch, Cracked Earth, Toxic Puddles!)
   for (const dc of sim.decals) {
@@ -561,76 +231,8 @@ export function renderBrawlArena(
     drawProAimTelegraph(ctx, sim, local, aim, timeSec);
   }
 
-  // === 4. HIGH-CRAFT 2.5D EXTRUDED WALLS & STEEL BLOCKS ===
-  const extrudeH = 18;
-  for (let r = minR; r <= maxR; r++) {
-    for (let c = minC; c <= maxC; c++) {
-      const tile = sim.getTile(c, r);
-      if (tile !== 'wall' && tile !== 'steel') continue;
-      const tx = c * TILE_SIZE;
-      const ty = r * TILE_SIZE;
-
-      // Ground drop shadow
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.30)';
-      roundRect(ctx, tx + 5, ty + 9, TILE_SIZE, TILE_SIZE - 2, 8);
-      ctx.fill();
-
-      // Front 3D shaded wall face
-      ctx.fillStyle =
-        tile === 'steel'
-          ? '#1e293b'
-          : sim.map.theme === 'mine'
-            ? '#4c1d95'
-            : sim.map.theme === 'stadium'
-              ? '#9a3412'
-              : '#92400e';
-      roundRect(ctx, tx, ty - 2, TILE_SIZE, TILE_SIZE + 2, 7);
-      ctx.fill();
-      ctx.strokeStyle = '#0f172a';
-      ctx.lineWidth = 3;
-      ctx.stroke();
-
-      // Raised sunlit beveled top cap
-      const topGrad = ctx.createLinearGradient(tx, ty - extrudeH, tx, ty + TILE_SIZE - extrudeH);
-      if (tile === 'steel') {
-        topGrad.addColorStop(0, '#94a3b8');
-        topGrad.addColorStop(1, '#475569');
-      } else if (sim.map.theme === 'mine') {
-        topGrad.addColorStop(0, '#a855f7');
-        topGrad.addColorStop(1, '#6d28d9');
-      } else if (sim.map.theme === 'stadium') {
-        topGrad.addColorStop(0, '#fbbf24');
-        topGrad.addColorStop(1, '#d97706');
-      } else {
-        topGrad.addColorStop(0, '#f59e0b');
-        topGrad.addColorStop(1, '#b45309');
-      }
-      ctx.fillStyle = topGrad;
-      roundRect(ctx, tx + 2, ty - extrudeH, TILE_SIZE - 4, TILE_SIZE - 4, 9);
-      ctx.fill();
-      ctx.strokeStyle = '#0f172a';
-      ctx.lineWidth = 3;
-      ctx.stroke();
-
-      // Crisp specular top highlight + rivet/brick seam
-      ctx.fillStyle = 'rgba(255,255,255,0.28)';
-      roundRect(ctx, tx + 8, ty - extrudeH + 5, TILE_SIZE - 16, 7, 3);
-      ctx.fill();
-      if (tile === 'steel') {
-        ctx.fillStyle = '#cbd5e1';
-        for (const [rx, ry] of [
-          [11, 11],
-          [TILE_SIZE - 11, 11],
-          [11, TILE_SIZE - 15],
-          [TILE_SIZE - 11, TILE_SIZE - 15],
-        ]) {
-          ctx.beginPath();
-          ctx.arc(tx + rx, ty - extrudeH + ry, 2.5, 0, Math.PI * 2);
-          ctx.fill();
-        }
-      }
-    }
-  }
+  // === 4. AUTO-TILED SEAMLESS 2.5D WALLS & RIVETED STEEL BLOCKS ===
+  drawAutoTiledWalls(ctx, sim.map, getTileBound, minC, maxC, minR, maxR);
 
   // === 5. POWER CUBE CRATES (Showdown!) ===
   for (const cr of sim.crates) {
@@ -683,101 +285,9 @@ export function renderBrawlArena(
     ctx.restore();
   }
 
-  // === 5B. HEIST GOLDEN SAFES (45,000 HP Armored Vaults with Crack Stages!) ===
+  // === 5B. ARMORED 2.5D HEIST SAFES (60% / 25% Cracks, Smoke & Sparks!) ===
   for (const sf of sim.safes) {
-    if (sf.hp <= 0) continue;
-    const pct = sf.hp / sf.maxHp;
-    const isBlue = sf.team === 'blue';
-    ctx.save();
-    ctx.translate(sf.x, sf.y);
-
-    // Team pedestal glow
-    ctx.fillStyle = isBlue ? 'rgba(56, 189, 248, 0.24)' : 'rgba(244, 63, 94, 0.24)';
-    ctx.beginPath();
-    ctx.ellipse(0, 14, 42, 22, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Drop shadow
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.42)';
-    roundRect(ctx, -31, -18, 66, 52, 10);
-    ctx.fill();
-
-    // Front vault steel body
-    ctx.fillStyle = sf.hitFlash > 0 ? '#ffffff' : isBlue ? '#1d4ed8' : '#be123c';
-    ctx.strokeStyle = '#0f172a';
-    ctx.lineWidth = 3.8;
-    roundRect(ctx, -32, -24, 64, 52, 10);
-    ctx.fill();
-    ctx.stroke();
-
-    // Raised Golden Armored Lid
-    const lidGrad = ctx.createLinearGradient(0, -44, 0, 4);
-    lidGrad.addColorStop(0, sf.hitFlash > 0 ? '#ffffff' : '#fef08a');
-    lidGrad.addColorStop(0.55, sf.hitFlash > 0 ? '#ffffff' : '#eab308');
-    lidGrad.addColorStop(1, sf.hitFlash > 0 ? '#ffffff' : '#b45309');
-    ctx.fillStyle = lidGrad;
-    roundRect(ctx, -32, -42, 64, 46, 10);
-    ctx.fill();
-    ctx.stroke();
-
-    // Vault Lock Dial Wheel in center
-    ctx.fillStyle = '#334155';
-    ctx.beginPath();
-    ctx.arc(0, -18, 13, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.strokeStyle = '#fde047';
-    ctx.lineWidth = 2.6;
-    for (let sp = 0; sp < 4; sp++) {
-      const a = (sp / 4) * Math.PI * 2 + timeSec * 0.4;
-      ctx.beginPath();
-      ctx.moveTo(0, -18);
-      ctx.lineTo(Math.cos(a) * 9, -18 + Math.sin(a) * 9);
-      ctx.stroke();
-    }
-
-    // Progressive Damage Cracks as Safe HP drops!
-    if (pct < 0.7) {
-      ctx.strokeStyle = '#0f172a';
-      ctx.lineWidth = 2.6;
-      ctx.beginPath();
-      ctx.moveTo(-24, -34);
-      ctx.lineTo(-10, -24);
-      ctx.lineTo(-18, -12);
-      ctx.stroke();
-    }
-    if (pct < 0.4) {
-      ctx.strokeStyle = '#0f172a';
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.moveTo(22, -36);
-      ctx.lineTo(11, -22);
-      ctx.lineTo(20, -6);
-      ctx.stroke();
-    }
-    if (pct < 0.18) {
-      ctx.strokeStyle = '#f97316';
-      ctx.lineWidth = 2.2;
-      ctx.beginPath();
-      ctx.moveTo(-22, -6);
-      ctx.lineTo(0, -16);
-      ctx.lineTo(18, -28);
-      ctx.stroke();
-    }
-
-    // Bold Overhead Safe HP Bar + Percentage
-    const bw = 74;
-    ctx.fillStyle = '#0f172a';
-    roundRect(ctx, -bw * 0.5 - 2, -64, bw + 4, 15, 5);
-    ctx.fill();
-    ctx.fillStyle = isBlue ? '#38bdf8' : '#f43f5e';
-    roundRect(ctx, -bw * 0.5, -62, bw * Math.max(0, pct), 11, 3);
-    ctx.fill();
-    ctx.font = '900 10px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillStyle = '#ffffff';
-    ctx.fillText(`${Math.ceil(sf.hp).toLocaleString('tr-TR')} (${Math.ceil(pct * 100)}%)`, 0, -53);
-    ctx.restore();
+    drawArmoredHeistSafe(ctx, sf, timeSec);
   }
 
   // === 6. PICKUPS (Glowing Power Cubes & Sparkling Gems!) ===
@@ -828,39 +338,17 @@ export function renderBrawlArena(
     ctx.restore();
   }
 
-  // === 7. TURRETS ===
+  // === 7. 2.5D ANIMATED SPARK PLASMA TURRETS ===
   for (const t of sim.turrets) {
-    ctx.save();
-    ctx.translate(t.x, t.y);
-    ctx.fillStyle = 'rgba(15,23,42,0.34)';
-    ctx.beginPath();
-    ctx.ellipse(0, 13, 19, 9, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = t.hitFlash > 0 ? '#ffffff' : t.team === 'red' ? '#f43f5e' : '#0284c7';
-    ctx.strokeStyle = '#0f172a';
-    ctx.lineWidth = 3.5;
-    ctx.beginPath();
-    ctx.arc(0, 0, 19, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.rotate(t.angle);
-    ctx.fillStyle = '#38bdf8';
-    roundRect(ctx, 4, -6, 24, 12, 4);
-    ctx.fill();
-    ctx.stroke();
-    ctx.restore();
-
-    ctx.fillStyle = '#0f172a';
-    roundRect(ctx, t.x - 22, t.y - 34, 44, 8, 3);
-    ctx.fill();
-    ctx.fillStyle = t.team === 'red' ? '#fb7185' : '#38bdf8';
-    roundRect(ctx, t.x - 20, t.y - 32, 40 * Math.max(0, t.hp / t.maxHp), 4, 2);
-    ctx.fill();
+    drawStylizedTurret(ctx, t, timeSec);
   }
 
-  // === 8. FIGHTERS (AI Transparent Sprites, Y-Sorted!) ===
+  // === 7B. 0.45s KO ELIMINATION EFFECTS ===
+  for (const ko of sim.koEffects) {
+    drawKoEffect(ctx, ko, timeSec);
+  }
+
+  // === 8. 360-DEGREE ANIMATED 2.5D FIGHTERS (Y-Sorted!) ===
   const sortedFighters = [...sim.fighters].sort((a, b) => a.y - b.y);
   for (const f of sortedFighters) {
     if (!f.alive) continue;
@@ -869,63 +357,74 @@ export function renderBrawlArena(
       if (Math.hypot(f.x - local.x, f.y - local.y) > TILE_SIZE * 3.2) continue;
     }
 
-    // Afterimage Ghost Trails behind fighter (Hypercharge / Dash / Jump / Speed)!
+    // Stylized Afterimage Ghost Trails (Hypercharge / Dash / Jump / Speed)!
     if (f.afterimages.length > 0) {
       for (const ai of f.afterimages) {
         ctx.save();
-        ctx.globalAlpha = Math.max(0, ai.alpha * 0.52);
-        const aiSprite = assets.brawlers[f.brawlerId];
-        if (aiSprite && aiSprite.complete && aiSprite.naturalWidth > 0) {
-          const drawH = 72;
-          const drawW = (aiSprite.naturalWidth / aiSprite.naturalHeight) * drawH;
-          ctx.translate(ai.x, ai.y - ai.jumpZ);
-          ctx.scale(Math.cos(ai.facing) < 0 ? -1 : 1, 1);
-          ctx.filter = `drop-shadow(0 0 8px ${ai.color}) saturate(1.8)`;
-          ctx.drawImage(aiSprite, -drawW * 0.5, -drawH * 0.72, drawW, drawH);
-          ctx.filter = 'none';
-        } else {
-          ctx.fillStyle = ai.color;
-          ctx.beginPath();
-          ctx.arc(ai.x, ai.y - ai.jumpZ - 10, 18, 0, Math.PI * 2);
-          ctx.fill();
-        }
+        ctx.globalAlpha = Math.max(0, ai.alpha * 0.42);
+        ctx.fillStyle = ai.color;
+        ctx.beginPath();
+        ctx.ellipse(ai.x, ai.y - ai.jumpZ - 12, 16, 22, 0, 0, Math.PI * 2);
+        ctx.fill();
         ctx.restore();
       }
     }
 
-    // Glowing Ground Ring, Rotating Golden SUPER Halo, Purple HYPERCHARGE Halo & Star Power Star!
+    // Crisp Ground Team Ring + Local Directional Pointer + Super & Hypercharge Halos!
     if (f.jumpZ < 10) {
       ctx.save();
-      ctx.translate(f.x, f.y + 12);
-      if (f.hyperTimer > 0) {
+      ctx.translate(f.x, f.y + 13);
+      if (f.hyperTimer > 0 || f.hyperCharge >= 100) {
         ctx.save();
-        ctx.scale(1, 0.56);
-        ctx.rotate(-timeSec * 5.2);
+        ctx.scale(1, 0.54);
+        ctx.rotate(-timeSec * (f.hyperTimer > 0 ? 5.6 : 2.8));
         ctx.strokeStyle = '#e879f9';
-        ctx.lineWidth = 5.5;
-        ctx.setLineDash([14, 6]);
+        ctx.lineWidth = f.hyperTimer > 0 ? 5 : 3.5;
+        ctx.setLineDash([12, 6]);
         ctx.beginPath();
-        ctx.arc(0, 0, 38, 0, Math.PI * 2);
+        ctx.arc(0, 0, 35, 0, Math.PI * 2);
         ctx.stroke();
         ctx.restore();
       }
       if (f.superCharge >= 100) {
         ctx.save();
-        ctx.scale(1, 0.56);
-        ctx.rotate(timeSec * 3.2);
+        ctx.scale(1, 0.54);
+        ctx.rotate(timeSec * 3.4);
         ctx.strokeStyle = '#facc15';
-        ctx.lineWidth = 4.5;
-        ctx.setLineDash([12, 7]);
+        ctx.lineWidth = 4.2;
+        ctx.setLineDash([12, 6]);
         ctx.beginPath();
-        ctx.arc(0, 0, 32, 0, Math.PI * 2);
+        ctx.arc(0, 0, 30, 0, Math.PI * 2);
         ctx.stroke();
         ctx.restore();
       }
-      ctx.strokeStyle = f.hyperTimer > 0 ? '#d946ef' : f.isPlayer ? '#4ade80' : isAlly ? '#38bdf8' : '#fb7185';
-      ctx.lineWidth = 3.8;
+      ctx.strokeStyle = f.hyperTimer > 0 ? '#d946ef' : f.isPlayer ? '#38bdf8' : isAlly ? '#60a5fa' : '#fb7185';
+      ctx.lineWidth = f.isPlayer ? 4 : 3.4;
       ctx.beginPath();
-      ctx.ellipse(0, 0, 24, 13, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, 0, 23, 12.5, 0, 0, Math.PI * 2);
       ctx.stroke();
+
+      // Local player crisp white-blue facing pointer chevron on ground ring
+      if (f.isPlayer) {
+        const px = Math.cos(f.facing) * 27;
+        const py = Math.sin(f.facing) * 14.5;
+        ctx.save();
+        ctx.translate(px, py);
+        ctx.rotate(f.facing);
+        ctx.fillStyle = '#e0f2fe';
+        ctx.strokeStyle = '#0284c7';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(8, 0);
+        ctx.lineTo(-3, -5);
+        ctx.lineTo(-1, 0);
+        ctx.lineTo(-3, 5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+
       if (f.hasStarPower) {
         ctx.font = '900 12px sans-serif';
         ctx.textAlign = 'center';
@@ -947,35 +446,82 @@ export function renderBrawlArena(
       shield: f.shieldTimer > 0,
       poison: f.poisonTimer > 0,
       burn: f.burnTimer > 0,
+      slow: f.slowTimer > 0,
       hyper: f.hyperTimer > 0,
       respawnBeam: f.respawnBeamTimer,
       jumpKind: f.jumpKind,
       timeSec,
-      alpha: f.inBush && isAlly ? 0.6 : 1.0,
+      alpha: f.inBush && isAlly ? 0.58 : 1.0,
       jumpZ: f.jumpZ,
       recoil: f.recoilKick,
-      speedRatio: Math.min(1.2, moveSpd / Math.max(1, maxSpd)),
+      speedRatio: Math.min(1.25, moveSpd / Math.max(1, maxSpd)),
       idlePhase: f.idlePhase,
       superCast: f.superCastTimer,
     });
 
+    // Stealth eye indicator when friendly fighter is concealed inside a bush!
+    if (f.inBush && isAlly && f.revealedTimer <= 0) {
+      ctx.save();
+      ctx.translate(f.x, f.y - f.jumpZ - 42);
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 11, 6.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#86efac';
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+      ctx.fillStyle = '#86efac';
+      ctx.beginPath();
+      ctx.arc(0, 0, 3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
     drawFighterOverhead(ctx, f, Boolean(isAlly), timeSec);
   }
 
-  // === 9. SOCCER BALL ===
+  // === 9. SPINNING SOCCER BALL WITH SUPER FLAME/PURPLE LIGHT TRAIL ===
   if (sim.ball) {
     const b = sim.ball;
+    const bSpd = Math.hypot(b.vx, b.vy);
     ctx.save();
-    ctx.translate(b.x, b.y);
-    if (b.superKickTimer > 0) {
-      ctx.fillStyle = 'rgba(250, 204, 21, 0.5)';
+    // Super Kick fiery/purple additive motion trail!
+    if (b.superKickTimer > 0 && bSpd > 60) {
+      const ba = Math.atan2(b.vy, b.vx);
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.translate(b.x, b.y);
+      ctx.rotate(ba);
+      const tGrad = ctx.createLinearGradient(-68, 0, 0, 0);
+      tGrad.addColorStop(0, 'rgba(217, 70, 239, 0)');
+      tGrad.addColorStop(0.55, 'rgba(249, 115, 22, 0.7)');
+      tGrad.addColorStop(1, 'rgba(254, 240, 138, 0.95)');
+      ctx.fillStyle = tGrad;
       ctx.beginPath();
-      ctx.arc(0, 0, b.radius + 11, 0, Math.PI * 2);
+      ctx.moveTo(0, -14);
+      ctx.lineTo(-68, 0);
+      ctx.lineTo(0, 14);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
+    ctx.translate(b.x, b.y);
+    // Ground shadow
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.35)';
+    ctx.beginPath();
+    ctx.ellipse(0, 11, b.radius * 0.9, b.radius * 0.45, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (b.superKickTimer > 0) {
+      ctx.fillStyle = 'rgba(250, 204, 21, 0.45)';
+      ctx.beginPath();
+      ctx.arc(0, 0, b.radius + 10, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.fillStyle = '#ffffff';
     ctx.strokeStyle = '#0f172a';
-    ctx.lineWidth = 3.5;
+    ctx.lineWidth = 3.2;
     ctx.beginPath();
     ctx.arc(0, 0, b.radius, 0, Math.PI * 2);
     ctx.fill();
@@ -991,43 +537,19 @@ export function renderBrawlArena(
     ctx.restore();
   }
 
-  // === 10. LUSH SWAYING BUSHES ===
-  for (let r = minR; r <= maxR; r++) {
-    for (let c = minC; c <= maxC; c++) {
-      if (sim.getTile(c, r) !== 'bush') continue;
-      const tx = c * TILE_SIZE + TILE_SIZE * 0.5;
-      const ty = r * TILE_SIZE + TILE_SIZE * 0.5;
-      const nearLocal = local && Math.hypot(local.x - tx, local.y - ty) < TILE_SIZE * 2.1;
-      const sway = Math.sin(timeSec * 2.5 + c * 0.9 + r * 0.7) * 2.4;
-
-      ctx.save();
-      ctx.globalAlpha = nearLocal ? 0.38 : 0.96;
-      // Dark bush shadow base
-      ctx.fillStyle = '#14532d';
-      ctx.beginPath();
-      ctx.arc(tx + sway, ty + 2, 23, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Main vibrant foliage clusters
-      ctx.fillStyle = sim.map.theme === 'mine' ? '#16a34a' : '#22c55e';
-      ctx.strokeStyle = '#052e16';
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.arc(tx - 12 + sway, ty - 4, 17, 0, Math.PI * 2);
-      ctx.arc(tx + 12 + sway, ty - 4, 17, 0, Math.PI * 2);
-      ctx.arc(tx + sway, ty - 14, 19, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-
-      // Sunlit leaf highlights + cute flower dots
-      ctx.fillStyle = '#86efac';
-      ctx.beginPath();
-      ctx.arc(tx - 4 + sway, ty - 17, 7, 0, Math.PI * 2);
-      ctx.arc(tx + 11 + sway, ty - 8, 5.5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    }
-  }
+  // === 10. NEIGHBOR-MERGED SWAYING MULTI-TONE BUSHES ===
+  drawMergedBushes(
+    ctx,
+    sim.map,
+    getTileBound,
+    local ? local.x : null,
+    local ? local.y : null,
+    minC,
+    maxC,
+    minR,
+    maxR,
+    timeSec,
+  );
 
   // === 11. BRAWLER-SPECIFIC PROJECTILES & LOBBED DYNAMITE ===
   for (const p of sim.projectiles) {
@@ -1184,26 +706,33 @@ export function renderBrawlArena(
       ctx.stroke();
       ctx.setLineDash([]);
     } else {
-      // Roxy / Revolt / Turret Bullets with Bright Tracer Streak!
+      // Roxy / Revolt / Turret Bullets with Additive Bright Core & Plasma Tracer!
       ctx.rotate(ang);
-      ctx.strokeStyle = p.isSuper ? 'rgba(250, 204, 21, 0.65)' : 'rgba(253, 224, 71, 0.45)';
-      ctx.lineWidth = p.radius * 1.15;
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const trGrad = ctx.createLinearGradient(-p.radius * 3.8, 0, p.radius, 0);
+      trGrad.addColorStop(0, 'rgba(255, 255, 255, 0)');
+      trGrad.addColorStop(0.6, p.isSuper ? 'rgba(250, 204, 21, 0.75)' : p.color);
+      trGrad.addColorStop(1, '#ffffff');
+      ctx.strokeStyle = trGrad;
+      ctx.lineWidth = p.radius * 1.45;
       ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.moveTo(-p.radius * 2.8, 0);
+      ctx.moveTo(-p.radius * 3.6, 0);
       ctx.lineTo(0, 0);
       ctx.stroke();
+      ctx.restore();
 
       ctx.fillStyle = p.color;
       ctx.strokeStyle = '#0f172a';
-      ctx.lineWidth = 2.6;
+      ctx.lineWidth = 2.4;
       ctx.beginPath();
-      ctx.ellipse(0, 0, p.radius * 1.25, p.radius * 0.85, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, 0, p.radius * 1.3, p.radius * 0.85, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
-      ctx.fillStyle = 'rgba(255,255,255,0.75)';
+      ctx.fillStyle = '#ffffff';
       ctx.beginPath();
-      ctx.arc(p.radius * 0.2, -p.radius * 0.2, p.radius * 0.35, 0, Math.PI * 2);
+      ctx.arc(p.radius * 0.25, -p.radius * 0.15, p.radius * 0.42, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.restore();
@@ -1249,20 +778,9 @@ export function renderBrawlArena(
     ctx.restore();
   }
 
-  // === 12. SHOWDOWN & KNOCKOUT POISON GAS ===
+  // === 12. BUBBLING ROLLING TOXIC POISON GAS CLOUDS (SHOWDOWN & KNOCKOUT) ===
   if ((sim.mode === 'showdown' || sim.mode === 'knockout') && sim.gasMargin > 4) {
-    const ww = sim.worldWidth;
-    const wh = sim.worldHeight;
-    const m = sim.gasMargin;
-    ctx.fillStyle = 'rgba(22, 163, 74, 0.48)';
-    ctx.fillRect(0, 0, ww, m);
-    ctx.fillRect(0, wh - m, ww, m);
-    ctx.fillRect(0, m, m, wh - m * 2);
-    ctx.fillRect(ww - m, m, m, wh - m * 2);
-
-    ctx.strokeStyle = '#4ade80';
-    ctx.lineWidth = 6;
-    ctx.strokeRect(m, m, ww - m * 2, wh - m * 2);
+    drawToxicGasClouds(ctx, sim.worldWidth, sim.worldHeight, sim.gasMargin, timeSec);
   }
 
   // === 13. UPGRADED PARTICLES (MUZZLE FLASH, NOTES, RUBBLE BRICKS, CONFETTI, SMOKE) & FLOATING TEXT ===
@@ -1391,15 +909,19 @@ export function renderBrawlArena(
   }
 
   for (const ft of sim.floatingTexts) {
+    const life = 1 - Math.max(0, ft.ttl / Math.max(0.01, ft.maxTtl));
+    const pop = life < 0.16 ? 0.65 + (life / 0.16) * 0.55 : life < 0.3 ? 1.2 - ((life - 0.16) / 0.14) * 0.2 : 1;
     ctx.save();
-    ctx.globalAlpha = Math.min(1, (ft.ttl / ft.maxTtl) * 1.4);
+    ctx.globalAlpha = Math.min(1, (ft.ttl / ft.maxTtl) * 1.45);
+    ctx.translate(ft.x, ft.y);
+    ctx.scale(pop, pop);
     ctx.font = `900 ${Math.round(17 * ft.scale)}px sans-serif`;
     ctx.textAlign = 'center';
     ctx.lineWidth = 4.5;
     ctx.strokeStyle = '#0f172a';
-    ctx.strokeText(ft.text, ft.x, ft.y);
+    ctx.strokeText(ft.text, 0, 0);
     ctx.fillStyle = ft.color;
-    ctx.fillText(ft.text, ft.x, ft.y);
+    ctx.fillText(ft.text, 0, 0);
     ctx.restore();
   }
 
@@ -1809,43 +1331,25 @@ function drawBrawlPinBubble(
 }
 
 /**
- * Deterministic theme-specific arena props & floor detail:
- * - Canyon: Saguaro cacti, desert rocks, subtle floor sandstone cracks & pebbles
- * - Mine: Wooden minecart railway tracks, glowing amethyst crystal spires & warm lantern posts
- * - Stadium: Crisp pitch lines, colorful bleachers/stands, fluttering corner flags & floodlight cones
+ * Animated perimeter arena props per biome (static floor textures, pitch markings,
+ * rails, ruins tiles & vault plates are pre-rendered in mapArt.ts OffscreenCanvas cache):
+ * - Stadium: Cheering bleachers, fluttering corner flags & floodlight cones
+ * - Crystal Mine: Pulsing amethyst crystal clusters & warm lantern pools
+ * - Heist Vault: Pulsing security laser beacons along corners
+ * - Knockout Ruins: Floating desert embers & perimeter temple lanterns
+ * - Wild Canyon: Stylized cartoon saguaro cacti framing the desert canyon
  */
 function drawMapEnvironmentDecor(
   ctx: CanvasRenderingContext2D,
   sim: SunBrawlSimulation,
-  minC: number,
-  maxC: number,
-  minR: number,
-  maxR: number,
   timeSec: number,
 ): void {
   const ww = sim.worldWidth;
   const wh = sim.worldHeight;
 
-  if (sim.map.theme === 'stadium') {
-    // 1. Crisp Stadium Pitch Markings
+  if (sim.map.id === 'super_stadium') {
     ctx.save();
-    ctx.strokeStyle = 'rgba(255,255,255,0.82)';
-    ctx.lineWidth = 4.5;
-    ctx.beginPath();
-    ctx.moveTo(ww * 0.5, TILE_SIZE);
-    ctx.lineTo(ww * 0.5, wh - TILE_SIZE);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(ww * 0.5, wh * 0.5, 96, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.fillStyle = 'rgba(255,255,255,0.85)';
-    ctx.beginPath();
-    ctx.arc(ww * 0.5, wh * 0.5, 7, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeRect(TILE_SIZE, wh * 0.5 - 168, 165, 336);
-    ctx.strokeRect(ww - TILE_SIZE - 165, wh * 0.5 - 168, 165, 336);
-
-    // 2. Colorful Tiered Stadium Bleachers along Top & Bottom Outer Edges
+    // 1. Colorful Tiered Stadium Bleachers along Top & Bottom Outer Edges
     const drawBleacherRow = (yBase: number, flip: number) => {
       for (let x = TILE_SIZE; x < ww - TILE_SIZE; x += 64) {
         ctx.fillStyle = '#1e293b';
@@ -1868,7 +1372,7 @@ function drawMapEnvironmentDecor(
     drawBleacherRow(-44, 1);
     drawBleacherRow(wh + 10, -1);
 
-    // 3. Fluttering Corner Flags
+    // 2. Fluttering Corner Flags
     const corners: [number, number, string][] = [
       [TILE_SIZE + 8, TILE_SIZE + 8, '#38bdf8'],
       [TILE_SIZE + 8, wh - TILE_SIZE - 8, '#38bdf8'],
@@ -1892,7 +1396,7 @@ function drawMapEnvironmentDecor(
       ctx.fill();
     }
 
-    // 4. Warm Corner Floodlight Cones
+    // 3. Warm Corner Floodlight Cones
     const lights: [number, number, number, number][] = [
       [TILE_SIZE, TILE_SIZE, ww * 0.25, wh * 0.3],
       [ww - TILE_SIZE, TILE_SIZE, ww * 0.75, wh * 0.3],
@@ -1901,7 +1405,7 @@ function drawMapEnvironmentDecor(
     ];
     for (const [lx, ly, tx, ty] of lights) {
       const g = ctx.createRadialGradient(lx, ly, 10, tx, ty, 260);
-      g.addColorStop(0, 'rgba(254, 249, 195, 0.22)');
+      g.addColorStop(0, 'rgba(254, 249, 195, 0.20)');
       g.addColorStop(1, 'rgba(254, 249, 195, 0)');
       ctx.fillStyle = g;
       ctx.beginPath();
@@ -1912,29 +1416,9 @@ function drawMapEnvironmentDecor(
     return;
   }
 
-  if (sim.map.theme === 'mine') {
+  if (sim.map.id === 'crystal_mine') {
     ctx.save();
-    // 1. Authentic Minecart Railroad Tracks leading vertically through the Crystal Shaft!
-    const railX = ww * 0.5;
-    ctx.fillStyle = '#5c3a21';
-    for (let y = TILE_SIZE + 8; y < wh - TILE_SIZE - 8; y += 22) {
-      if (Math.abs(y - wh * 0.5) < 42) continue;
-      ctx.fillRect(railX - 24, y, 48, 7);
-    }
-    ctx.strokeStyle = '#cbd5e1';
-    ctx.lineWidth = 4;
-    ctx.beginPath();
-    ctx.moveTo(railX - 15, TILE_SIZE);
-    ctx.lineTo(railX - 15, wh * 0.5 - 38);
-    ctx.moveTo(railX + 15, TILE_SIZE);
-    ctx.lineTo(railX + 15, wh * 0.5 - 38);
-    ctx.moveTo(railX - 15, wh * 0.5 + 38);
-    ctx.lineTo(railX - 15, wh - TILE_SIZE);
-    ctx.moveTo(railX + 15, wh * 0.5 + 38);
-    ctx.lineTo(railX + 15, wh - TILE_SIZE);
-    ctx.stroke();
-
-    // 2. Glowing Amethyst Crystal Clusters & Warm Lantern Posts along outer rim!
+    // Glowing Amethyst Crystal Clusters & Warm Lantern Posts along outer rim!
     const pulse = 0.72 + Math.sin(timeSec * 3.5) * 0.25;
     const drawCrystalCluster = (cx: number, cy: number) => {
       ctx.save();
@@ -1966,7 +1450,6 @@ function drawMapEnvironmentDecor(
       drawCrystalCluster(x, -14);
       drawCrystalCluster(x + TILE_SIZE * 2, wh + 18);
     }
-    // Warm Mine Lantern Glow Pools near corners
     for (const [lx, ly] of [
       [TILE_SIZE * 1.5, TILE_SIZE * 1.5],
       [ww - TILE_SIZE * 1.5, TILE_SIZE * 1.5],
@@ -1974,7 +1457,7 @@ function drawMapEnvironmentDecor(
       [ww - TILE_SIZE * 1.5, wh - TILE_SIZE * 1.5],
     ]) {
       const lg = ctx.createRadialGradient(lx, ly, 4, lx, ly, 85);
-      lg.addColorStop(0, `rgba(253, 224, 71, ${0.32 * pulse})`);
+      lg.addColorStop(0, `rgba(253, 224, 71, ${0.30 * pulse})`);
       lg.addColorStop(1, 'rgba(253, 224, 71, 0)');
       ctx.fillStyle = lg;
       ctx.beginPath();
@@ -1985,36 +1468,50 @@ function drawMapEnvironmentDecor(
     return;
   }
 
-  // Canyon Theme (*Vahşi Kanyon*): Deterministic Floor Pebbles/Cracks + Perimeter Saguaro Cacti!
-  ctx.save();
-  for (let r = minR; r <= maxR; r++) {
-    for (let c = minC; c <= maxC; c++) {
-      if (sim.getTile(c, r) !== 'floor') continue;
-      const hash = ((c * 73856093) ^ (r * 19349663)) >>> 0;
-      if (hash % 7 === 0) {
-        const px = c * TILE_SIZE + 14 + (hash % 28);
-        const py = r * TILE_SIZE + 14 + ((hash >> 4) % 28);
-        ctx.fillStyle = 'rgba(120, 53, 15, 0.22)';
-        ctx.beginPath();
-        ctx.ellipse(px, py, 5, 3, 0.3, 0, Math.PI * 2);
-        ctx.fill();
-      } else if (hash % 13 === 0) {
-        const px = c * TILE_SIZE + 18;
-        const py = r * TILE_SIZE + 26;
-        ctx.strokeStyle = 'rgba(120, 53, 15, 0.24)';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(px - 8, py - 4);
-        ctx.lineTo(px, py);
-        ctx.lineTo(px + 9, py - 2);
-        ctx.moveTo(px, py);
-        ctx.lineTo(px + 4, py + 7);
-        ctx.stroke();
-      }
+  if (sim.map.id === 'heist_vault') {
+    ctx.save();
+    const blink = 0.55 + Math.sin(timeSec * 5) * 0.45;
+    for (const [lx, ly, col] of [
+      [TILE_SIZE * 1.3, TILE_SIZE * 1.3, 'rgba(56, 189, 248,'],
+      [TILE_SIZE * 1.3, wh - TILE_SIZE * 1.3, 'rgba(56, 189, 248,'],
+      [ww - TILE_SIZE * 1.3, TILE_SIZE * 1.3, 'rgba(251, 113, 133,'],
+      [ww - TILE_SIZE * 1.3, wh - TILE_SIZE * 1.3, 'rgba(251, 113, 133,'],
+    ] as [number, number, string][]) {
+      const bg = ctx.createRadialGradient(lx, ly, 3, lx, ly, 76);
+      bg.addColorStop(0, `${col} ${0.32 * blink})`);
+      bg.addColorStop(1, `${col} 0)`);
+      ctx.fillStyle = bg;
+      ctx.beginPath();
+      ctx.arc(lx, ly, 76, 0, Math.PI * 2);
+      ctx.fill();
     }
+    ctx.restore();
+    return;
   }
 
-  // Stylized Cartoon Saguaro Cacti & Desert Rocks framing the Canyon!
+  if (sim.map.id === 'knockout_ruins') {
+    ctx.save();
+    const torchPulse = 0.72 + Math.sin(timeSec * 6.5) * 0.25;
+    for (const [tx, ty] of [
+      [TILE_SIZE * 1.4, TILE_SIZE * 1.4],
+      [ww - TILE_SIZE * 1.4, TILE_SIZE * 1.4],
+      [TILE_SIZE * 1.4, wh - TILE_SIZE * 1.4],
+      [ww - TILE_SIZE * 1.4, wh - TILE_SIZE * 1.4],
+    ]) {
+      const tg = ctx.createRadialGradient(tx, ty, 4, tx, ty, 72);
+      tg.addColorStop(0, `rgba(251, 146, 60, ${0.35 * torchPulse})`);
+      tg.addColorStop(1, 'rgba(251, 146, 60, 0)');
+      ctx.fillStyle = tg;
+      ctx.beginPath();
+      ctx.arc(tx, ty, 72, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+    return;
+  }
+
+  // Wild Canyon: Stylized Cartoon Saguaro Cacti framing the Desert Canyon!
+  ctx.save();
   const drawCactus = (cx: number, cy: number) => {
     ctx.save();
     ctx.translate(cx, cy);

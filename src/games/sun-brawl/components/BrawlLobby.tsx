@@ -473,12 +473,8 @@ export const BrawlLobby: React.FC<BrawlLobbyProps> = ({
             title="Oyuncu Adını Düzenle"
             className="group flex -skew-x-6 items-center gap-2 rounded-xl border-3 border-black bg-[#1b2b52] px-2.5 py-1.5 shadow-[0_4px_0_#000] transition hover:brightness-110"
           >
-            <div className="h-9 w-9 skew-x-6 overflow-hidden rounded-lg border-2 border-black bg-gradient-to-b from-amber-300 to-orange-500">
-              <img
-                src={`/assets/sun-brawl/brawlers/${selectedSpec.id}.png`}
-                alt={selectedSpec.name}
-                className="h-full w-full object-contain"
-              />
+            <div className="flex h-9 w-9 skew-x-6 items-center justify-center overflow-hidden rounded-lg border-2 border-black bg-gradient-to-b from-amber-300 to-orange-500">
+              <BrawlerCanvasPortrait brawlerId={selectedSpec.id} size={36} animate={false} />
             </div>
             <div className="skew-x-6 text-left">
               <div className="max-w-[96px] truncate text-xs font-black leading-tight text-white">
