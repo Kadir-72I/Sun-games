@@ -1,5 +1,42 @@
 const KEY_PREFIX = 'sun-games:v1:game:';
 const SAVE_SCHEMA_VERSION = 1;
+const cloudSyncTimers = new Map<string, number>();
+
+function scheduleCloudPush(gameId: string, data: unknown): void {
+  if (typeof window === 'undefined') return;
+  const prev = cloudSyncTimers.get(gameId);
+  if (prev !== undefined) window.clearTimeout(prev);
+  const t = window.setTimeout(() => {
+    cloudSyncTimers.delete(gameId);
+    void import('./supabaseDirectory')
+      .then((m) => m.pushCloudGameSave(gameId, data))
+      .catch(() => {});
+  }, 1500);
+  cloudSyncTimers.set(gameId, t);
+}
+
+/** Pulls all saved game progress from Supabase Cloud into the fast local cache. */
+export async function syncSavesFromCloud(): Promise<number> {
+  try {
+    const m = await import('./supabaseDirectory');
+    const cloud = await m.pullAllCloudGameSaves();
+    let count = 0;
+    for (const [gameId, data] of Object.entries(cloud)) {
+      if (!data || typeof data !== 'object' || Array.isArray(data)) continue;
+      localStorage.setItem(
+        `${KEY_PREFIX}${gameId}`,
+        JSON.stringify({ schemaVersion: SAVE_SCHEMA_VERSION, data }),
+      );
+      count += 1;
+    }
+    if (count > 0 && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('sun-games-save-updated', { detail: { gameId: '*' } }));
+    }
+    return count;
+  } catch {
+    return 0;
+  }
+}
 
 function normalizeSave<T>(value: unknown, fallback: T): T {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return structuredClone(fallback);
@@ -22,6 +59,7 @@ export function loadGameSave<T>(gameId: string, fallback: T): T {
 export function saveGameSave<T>(gameId: string, data: T): boolean {
   try {
     localStorage.setItem(`${KEY_PREFIX}${gameId}`, JSON.stringify({ schemaVersion: SAVE_SCHEMA_VERSION, data }));
+    scheduleCloudPush(gameId, data);
     queueMicrotask(() => {
       window.dispatchEvent(new CustomEvent('sun-games-save-updated', { detail: { gameId } }));
     });
@@ -34,6 +72,9 @@ export function saveGameSave<T>(gameId: string, data: T): boolean {
 export function clearGameSave(gameId: string): void {
   try {
     localStorage.removeItem(`${KEY_PREFIX}${gameId}`);
+    void import('./supabaseDirectory')
+      .then((m) => m.clearCloudGameSaves(gameId))
+      .catch(() => {});
     queueMicrotask(() => {
       window.dispatchEvent(new CustomEvent('sun-games-save-updated', { detail: { gameId } }));
     });
@@ -56,6 +97,9 @@ export function clearAllSaves(): number {
       localStorage.removeItem(k);
       removed++;
     }
+    void import('./supabaseDirectory')
+      .then((m) => m.clearCloudGameSaves())
+      .catch(() => {});
     window.dispatchEvent(new CustomEvent('sun-games-save-updated', { detail: { gameId: '*' } }));
   } catch {
     // ignore

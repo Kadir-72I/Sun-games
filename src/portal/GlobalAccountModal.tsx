@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Cloud, LogIn, LogOut, User, UserPlus, X } from 'lucide-react';
 import { loadMpProfile, updateMpProfile } from '../engine/mpProfile';
+import { syncSavesFromCloud } from '../engine/storage';
 import { getSupabaseClient, isSupabaseConfigured } from '../engine/supabaseClient';
 import { syncCloudProfile } from '../engine/supabaseDirectory';
 
@@ -49,6 +50,7 @@ export const GlobalAccountModal: React.FC<GlobalAccountModalProps> = ({ onClose 
           updateMpProfile({ name: displayName.trim() });
         }
         await syncCloudProfile(loadMpProfile());
+        await syncSavesFromCloud();
         setUserEmail(data.user?.email ?? email.trim());
         setMsg({ text: 'Global hesap oluşturuldu ve buluta eşitlendi!', ok: true });
       } else {
@@ -63,6 +65,7 @@ export const GlobalAccountModal: React.FC<GlobalAccountModalProps> = ({ onClose 
         const nick = String(data.user?.user_metadata?.display_name ?? '').trim();
         if (nick) updateMpProfile({ name: nick });
         await syncCloudProfile(loadMpProfile());
+        await syncSavesFromCloud();
         setUserEmail(data.user?.email ?? email.trim());
         setMsg({ text: 'Giriş başarılı — profilin eşitlendi!', ok: true });
       }

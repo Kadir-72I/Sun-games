@@ -13,9 +13,14 @@ function readEnv(key: string): string {
   }
 }
 
-const SUPABASE_URL = readEnv('VITE_SUPABASE_URL');
+const DEFAULT_SUPABASE_URL = 'https://byvpskjqtzqbhukxxpdx.supabase.co';
+const DEFAULT_SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_7al0fhd9d9NNrg9yykOkVQ_v496GW-A';
+
+const SUPABASE_URL = readEnv('VITE_SUPABASE_URL') || DEFAULT_SUPABASE_URL;
 const SUPABASE_KEY =
-  readEnv('VITE_SUPABASE_PUBLISHABLE_KEY') || readEnv('VITE_SUPABASE_ANON_KEY');
+  readEnv('VITE_SUPABASE_PUBLISHABLE_KEY') ||
+  readEnv('VITE_SUPABASE_ANON_KEY') ||
+  DEFAULT_SUPABASE_PUBLISHABLE_KEY;
 
 let singletonClient: SupabaseClient | null = null;
 let sessionPromise: Promise<string | null> | null = null;

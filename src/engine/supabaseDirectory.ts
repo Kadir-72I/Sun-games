@@ -316,3 +316,61 @@ export async function recordCloudMatchResult(params: {
     return { ok: false, eloDelta: 0 };
   }
 }
+
+export async function pushCloudGameSave(gameId: string, data: unknown): Promise<boolean> {
+  const client = getSupabaseClient();
+  if (!client) return false;
+  const uid = await ensureSupabaseUser();
+  if (!uid) return false;
+  try {
+    const { error } = await client.from('sun_game_saves').upsert(
+      {
+        user_id: uid,
+        game_id: gameId,
+        save_data: data,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'user_id,game_id' },
+    );
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
+export async function pullAllCloudGameSaves(): Promise<Record<string, unknown>> {
+  const client = getSupabaseClient();
+  if (!client) return {};
+  const uid = await ensureSupabaseUser();
+  if (!uid) return {};
+  try {
+    const { data, error } = await client
+      .from('sun_game_saves')
+      .select('game_id,save_data')
+      .eq('user_id', uid);
+    if (error || !Array.isArray(data)) return {};
+    const out: Record<string, unknown> = {};
+    for (const row of data as Array<{ game_id?: string; save_data?: unknown }>) {
+      if (row.game_id && row.save_data && typeof row.save_data === 'object') {
+        out[row.game_id] = row.save_data;
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export async function clearCloudGameSaves(gameId?: string): Promise<void> {
+  const client = getSupabaseClient();
+  if (!client) return;
+  const uid = await ensureSupabaseUser();
+  if (!uid) return;
+  try {
+    let q = client.from('sun_game_saves').delete().eq('user_id', uid);
+    if (gameId) q = q.eq('game_id', gameId);
+    await q;
+  } catch {
+    // ignore
+  }
+}

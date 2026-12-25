@@ -3,7 +3,6 @@ import {
   Clock,
   Cloud,
   Globe,
-  HardDrive,
   Keyboard,
   LayoutGrid,
   List,
@@ -19,9 +18,9 @@ import type { GameManifest } from '../engine/types';
 import { formatPlayTime } from '../engine/math';
 import { coreAudio } from '../engine/audio';
 import { buildApiUrl } from '../engine/mpUtils';
+import { syncSavesFromCloud } from '../engine/storage';
 import { AdminPanelModal } from './AdminPanelModal';
 import { AudioPopover } from './AudioPopover';
-import { BackupModal } from './BackupModal';
 import { GameAchievementsModal } from './GameAchievementsModal';
 import { GlobalAccountModal } from './GlobalAccountModal';
 import { MultiplayerHubModal } from './MultiplayerHubModal';
@@ -68,7 +67,6 @@ export function SunMark({
 export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
   const [theme, setTheme] = usePortalTheme();
   const isSnow = theme === 'winter-snow';
-  const [backupOpen, setBackupOpen] = useState(false);
   const [adminOpen, setAdminOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [announcement, setAnnouncement] = useState<string | null>(null);
@@ -118,6 +116,10 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
       alive = false;
       window.clearInterval(t);
     };
+  }, []);
+
+  useEffect(() => {
+    void syncSavesFromCloud();
   }, []);
 
   useEffect(() => {
@@ -475,18 +477,13 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
           </div>
 
           <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => {
-                coreAudio.ensureContext();
-                coreAudio.playUiClick(600);
-                setBackupOpen(true);
-              }}
-              className="flex flex-1 items-center justify-center gap-1.5 rounded-md border border-[var(--p-border-strong)] bg-[var(--p-surface-3)] px-2.5 py-1.5 text-xs font-medium text-[var(--p-text)] transition hover:border-[var(--p-accent-border)] hover:bg-[var(--p-surface-hover)] cursor-pointer"
+            <div
+              title="Tüm oyun kayıtların otomatik olarak Supabase bulutuna kaydediliyor."
+              className="flex flex-1 items-center justify-center gap-1.5 rounded-md border border-emerald-500/35 bg-emerald-500/12 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-300"
             >
-              <HardDrive className="h-3.5 w-3.5 text-[var(--p-accent-bright)]" />
-              Yedek
-            </button>
+              <Cloud className="h-3.5 w-3.5" />
+              Bulut Kayıt Aktif
+            </div>
             <button
               type="button"
               onClick={() => setFxEnabled((v) => !v)}
@@ -893,7 +890,6 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
           </button>
         </div>
       )}
-      {backupOpen && <BackupModal onClose={() => setBackupOpen(false)} />}
       {adminOpen && (
         <AdminPanelModal
           onClose={() => setAdminOpen(false)}
