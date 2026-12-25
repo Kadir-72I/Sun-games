@@ -351,16 +351,16 @@ export function SolarisGame(_props: GameComponentProps) {
           )}
 
           {paused && !levelChoices && !runSummary && (
-            <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/75 backdrop-blur-md p-6">
-              <div className="w-full max-w-sm rounded-3xl bg-[#141020] border border-amber-400/30 p-7 text-center shadow-2xl">
-                <h2 className="font-display text-2xl font-extrabold text-amber-100">
+            <div className="absolute inset-0 z-30 flex items-center justify-center bg-[#0B0E17]/78 backdrop-blur-md p-6">
+              <div className="w-full max-w-sm rounded-2xl bg-[#121726] border border-white/[0.09] p-6 text-center shadow-2xl">
+                <h2 className="font-display text-xl font-extrabold text-white tracking-wide uppercase">
                   Oyun Duraklatıldı
                 </h2>
-                <p className="text-xs text-amber-200/60 mt-1">
+                <p className="text-xs text-slate-400 mt-1">
                   Devam etmek için ESC’ye basabilirsin.
                 </p>
 
-                <div className="space-y-3 mt-6">
+                <div className="space-y-2.5 mt-6">
                   <button
                     type="button"
                     onClick={() => {
@@ -368,7 +368,7 @@ export function SolarisGame(_props: GameComponentProps) {
                       setPaused(false);
                       if (simRef.current) simRef.current.paused = false;
                     }}
-                    className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-amber-400 to-orange-500 text-stone-950 font-extrabold text-sm flex items-center justify-center gap-2 cursor-pointer"
+                    className="w-full py-3 rounded-xl bg-[#F59E0B] hover:bg-amber-400 text-[#0B0E17] font-display font-extrabold text-sm flex items-center justify-center gap-2 transition cursor-pointer"
                   >
                     <Play className="w-4 h-4 fill-current" />
                     Devam Et
@@ -379,7 +379,7 @@ export function SolarisGame(_props: GameComponentProps) {
                       coreAudio.playUiClick(640);
                       startRun(selectedHero, selectedBiome, selectedDifficulty);
                     }}
-                    className="w-full py-3 rounded-2xl bg-white/8 hover:bg-amber-500/15 border border-white/15 text-amber-100 font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer"
+                    className="w-full py-2.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.09] text-slate-200 font-semibold text-sm flex items-center justify-center gap-2 transition cursor-pointer"
                   >
                     <RotateCcw className="w-4 h-4 text-amber-400" />
                     Yeniden Başlat
@@ -390,10 +390,10 @@ export function SolarisGame(_props: GameComponentProps) {
                       coreAudio.playUiClick(520);
                       stopAndReturnToHub();
                     }}
-                    className="w-full py-3 rounded-2xl bg-white/5 hover:bg-rose-500/15 border border-white/10 text-amber-100/80 font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer"
+                    className="w-full py-2.5 rounded-xl bg-white/[0.03] hover:bg-red-500/10 border border-white/[0.07] hover:border-red-500/30 text-slate-300 font-semibold text-sm flex items-center justify-center gap-2 transition cursor-pointer"
                   >
-                    <Home className="w-4 h-4 text-rose-400" />
-                    Güneş Sığınağına Dön
+                    <Home className="w-4 h-4 text-slate-400" />
+                    Lobiye Dön
                   </button>
                 </div>
               </div>

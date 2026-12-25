@@ -29,6 +29,9 @@ export type BoonId =
   | 'dash_blast'
   | 'crit_spark'
   | 'shield_pulse'
+  | 'solar_decoy'
+  | 'crit_vortex'
+  | 'ember_streak'
   | 'double_level'
   | 'supernova_heart'
   | 'time_lord'
@@ -73,6 +76,8 @@ export interface HeroDefinition {
   summary: string;
   primaryName: string;
   primaryShort: string;
+  passiveName: string;
+  passiveDesc: string;
   activeName: string;
   activeShort: string;
   activeCooldown: number;

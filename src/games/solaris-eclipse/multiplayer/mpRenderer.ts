@@ -1,5 +1,8 @@
 import { clamp, TAU } from '../../../engine/math';
-import { getBiomeById } from '../data';
+import { getBiomeById, getHeroById } from '../data';
+import { getBiomeFloorCache } from '../floorTextures';
+import { drawBossSprite, drawCrescentSlash, drawEnemySprite, drawHeroSprite } from '../sprites';
+import type { HeroId } from '../types';
 import type { MpWorldSnapshot } from './protocol';
 
 export function renderMultiplayerWorld(
@@ -13,6 +16,7 @@ export function renderMultiplayerWorld(
 ): void {
   const biome = getBiomeById(snap.biomeId);
   const pal = biome.palette;
+  const floorCache = getBiomeFloorCache(ctx, biome.id);
 
   ctx.fillStyle = pal.bg;
   ctx.fillRect(0, 0, w, h);
@@ -20,49 +24,44 @@ export function renderMultiplayerWorld(
   ctx.save();
   ctx.translate(w * 0.5 - camX, h * 0.5 - camY);
 
-  // 1. Arena Floor
+  // 1. Offscreen-Cached Living Biome Arena Floor + Center Mosaic
   const arenaR = snap.arenaRadius;
-  const grad = ctx.createRadialGradient(0, 0, 80, 0, 0, arenaR);
-  grad.addColorStop(0, pal.floorB);
-  grad.addColorStop(0.75, pal.floorA);
-  grad.addColorStop(1, pal.bg);
-  ctx.fillStyle = grad;
-  ctx.beginPath();
-  ctx.arc(0, 0, arenaR, 0, TAU);
-  ctx.fill();
-
   ctx.save();
   ctx.beginPath();
   ctx.arc(0, 0, arenaR, 0, TAU);
   ctx.clip();
 
-  const tile = 110;
-  const startX = Math.floor((camX - w * 0.65) / tile) * tile;
-  const endX = camX + w * 0.65;
-  const startY = Math.floor((camY - h * 0.65) / tile) * tile;
-  const endY = camY + h * 0.65;
-  ctx.strokeStyle = pal.grid;
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  for (let x = startX; x <= endX; x += tile) {
-    ctx.moveTo(x, startY);
-    ctx.lineTo(x, endY);
+  if (floorCache.pattern) {
+    ctx.fillStyle = floorCache.pattern;
+    ctx.fillRect(camX - w * 0.7, camY - h * 0.7, w * 1.4, h * 1.4);
+  } else {
+    ctx.fillStyle = pal.floorA;
+    ctx.fillRect(-arenaR, -arenaR, arenaR * 2, arenaR * 2);
   }
-  for (let y = startY; y <= endY; y += tile) {
-    ctx.moveTo(startX, y);
-    ctx.lineTo(endX, y);
+
+  const mosaicHalf = floorCache.mosaicCanvas.width * 0.5;
+  if (Math.abs(camX) < mosaicHalf + w * 0.6 && Math.abs(camY) < mosaicHalf + h * 0.6) {
+    ctx.drawImage(floorCache.mosaicCanvas, -mosaicHalf, -mosaicHalf);
   }
-  ctx.stroke();
 
   ctx.strokeStyle = pal.rune;
-  [0.25, 0.55, 0.85, 0.99].forEach((f, idx) => {
-    ctx.lineWidth = idx === 3 ? 4 : 1.5;
-    ctx.setLineDash(idx === 1 ? [16, 12] : []);
+  [0.3, 0.62, 0.88].forEach((f, idx) => {
+    ctx.lineWidth = idx === 2 ? 2.2 : 1.4;
+    ctx.setLineDash(idx === 1 ? [18, 14] : [8, 12]);
     ctx.beginPath();
     ctx.arc(0, 0, arenaR * f, 0, TAU);
     ctx.stroke();
   });
   ctx.setLineDash([]);
+
+  // Outward-darkening Eclipse Mist Rim
+  const rimGrad = ctx.createRadialGradient(0, 0, arenaR * 0.82, 0, 0, arenaR);
+  rimGrad.addColorStop(0, 'rgba(0,0,0,0)');
+  rimGrad.addColorStop(1, 'rgba(3, 2, 8, 0.84)');
+  ctx.fillStyle = rimGrad;
+  ctx.beginPath();
+  ctx.arc(0, 0, arenaR, 0, TAU);
+  ctx.fill();
   ctx.restore();
 
   // Outer glowing rim
@@ -111,46 +110,64 @@ export function renderMultiplayerWorld(
     ctx.fillText(label, rn.x, rn.y + 4);
   }
 
-  // 3. Enemies
+  // 3. Enemies & Bosses (Shared Phase 2 Sprite Silhouettes!)
+  const firstPlayer = snap.players.find((pl) => !pl.downed) ?? snap.players[0];
   for (const e of snap.enemies) {
-    const rad = Math.max(2, e.radius);
-    ctx.save();
-    ctx.translate(e.x, e.y);
-    ctx.fillStyle = e.hitFlash ? '#ffffff' : e.color;
-    ctx.beginPath();
-    ctx.arc(0, 0, rad, 0, TAU);
-    ctx.fill();
-    ctx.fillStyle = e.coreColor;
-    ctx.beginPath();
-    ctx.arc(0, 0, Math.max(1, rad * 0.45), 0, TAU);
-    ctx.fill();
-    ctx.restore();
+    const facing = firstPlayer ? Math.atan2(firstPlayer.y - e.y, firstPlayer.x - e.x) : 0;
+    if (e.kind === 'boss') {
+      const bossType = e.name === 'AZRATH' ? 'azrath' : e.name === 'NOCTIS' ? 'noctis' : 'malakor';
+      drawBossSprite(ctx, {
+        bossType,
+        x: e.x,
+        y: e.y,
+        radius: Math.max(24, e.radius),
+        facingAngle: facing,
+        elapsed: snap.elapsed,
+        color: e.color,
+        coreColor: e.coreColor,
+        phase: e.bossPhase || 1,
+        hitFlash: e.hitFlash ? 0.06 : 0,
+        introTimer: 0,
+        phaseInvulnTimer: 0,
+      });
+    } else {
+      drawEnemySprite(ctx, {
+        kind: e.kind,
+        x: e.x,
+        y: e.y,
+        radius: Math.max(8, e.radius),
+        facingAngle: facing,
+        animPhase: snap.elapsed * 5 + e.id,
+        elapsed: snap.elapsed,
+        color: e.color,
+        coreColor: e.coreColor,
+        hitFlash: e.hitFlash ? 0.06 : 0,
+      });
 
-    if (e.hp < e.maxHp && e.kind !== 'boss') {
-      const bw = e.radius * 2;
-      ctx.fillStyle = 'rgba(0,0,0,0.65)';
-      ctx.fillRect(e.x - bw * 0.5, e.y - e.radius - 10, bw, 4);
-      ctx.fillStyle = '#f43f5e';
-      ctx.fillRect(e.x - bw * 0.5, e.y - e.radius - 10, bw * clamp(e.hp / e.maxHp, 0, 1), 4);
+      if (e.hp < e.maxHp) {
+        const bw = e.radius * 2;
+        ctx.fillStyle = 'rgba(0,0,0,0.68)';
+        ctx.fillRect(e.x - bw * 0.5, e.y - e.radius - 12, bw, 4);
+        ctx.fillStyle = '#f43f5e';
+        ctx.fillRect(e.x - bw * 0.5, e.y - e.radius - 12, bw * clamp(e.hp / e.maxHp, 0, 1), 4);
+      }
     }
   }
 
-  // 4. Players + Revive Rings + Orbitals + Auras + Nameplates
+  // 4. Players (Shared Top-Down Hero Warrior Art + Orbitals + Nameplates)
   for (const p of snap.players) {
-    // Aura ring
     if (p.auraRadius > 0 && !p.downed) {
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
-      ctx.strokeStyle = 'rgba(52, 211, 153, 0.4)';
+      ctx.strokeStyle = 'rgba(52, 211, 153, 0.45)';
       ctx.lineWidth = 2;
       ctx.setLineDash([10, 8]);
       ctx.beginPath();
-      ctx.arc(p.x, p.y, p.auraRadius, 0, TAU);
+      ctx.arc(p.x, p.y, p.auraRadius, snap.elapsed * 0.6, snap.elapsed * 0.6 + TAU);
       ctx.stroke();
       ctx.restore();
     }
 
-    // Downed Revive Circle (Co-op)
     if (p.downed && snap.mode === 'coop') {
       ctx.save();
       ctx.strokeStyle = 'rgba(244, 63, 94, 0.7)';
@@ -171,48 +188,28 @@ export function renderMultiplayerWorld(
       ctx.restore();
     }
 
-    // Player body
+    const heroDef = getHeroById(p.heroId);
     ctx.save();
-    ctx.translate(p.x, p.y);
-    ctx.globalAlpha = p.downed ? 0.45 : 1;
-
-    if (p.shield > 0 && !p.downed) {
-      ctx.strokeStyle = '#fde047';
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.arc(0, 0, 27, 0, TAU);
-      ctx.stroke();
-    }
-
-    // Aim chevron
-    if (!p.downed) {
-      ctx.save();
-      ctx.rotate(p.aimAngle);
-      ctx.fillStyle = p.color;
-      ctx.beginPath();
-      ctx.moveTo(31, 0);
-      ctx.lineTo(23, 5);
-      ctx.lineTo(23, -5);
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
-    }
-
-    ctx.fillStyle = '#181228';
-    ctx.strokeStyle = p.id === localPlayerId ? '#ffffff' : p.color;
-    ctx.lineWidth = p.id === localPlayerId ? 3.5 : 2.5;
-    ctx.beginPath();
-    ctx.arc(0, 0, 19, 0, TAU);
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.fillStyle = p.color;
-    ctx.beginPath();
-    ctx.arc(0, 0, 10, 0, TAU);
-    ctx.fill();
+    if (p.downed) ctx.globalAlpha = 0.42;
+    drawHeroSprite(ctx, {
+      heroId: (p.heroId as HeroId) || 'paladin',
+      x: p.x,
+      y: p.y,
+      radius: 19,
+      aimAngle: p.aimAngle,
+      walkPhase: snap.elapsed * 9,
+      moveAngle: p.aimAngle,
+      isMoving: !p.downed,
+      attackSwing: 0,
+      swingDir: 1,
+      elapsed: snap.elapsed,
+      color: p.color,
+      secondaryColor: heroDef.secondaryColor,
+      shield: p.downed ? 0 : p.shield,
+    });
     ctx.restore();
 
-    // Orbitals
+    // Orbitals (Rotating Solar Blades!)
     if (p.orbitalsCount > 0 && !p.downed) {
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
@@ -220,10 +217,22 @@ export function renderMultiplayerWorld(
         const a = p.orbitalAngle + (i / p.orbitalsCount) * TAU;
         const ox = p.x + Math.cos(a) * 95;
         const oy = p.y + Math.sin(a) * 95;
+        ctx.save();
+        ctx.translate(ox, oy);
+        ctx.rotate(a + Math.PI * 0.5);
         ctx.fillStyle = '#fbbf24';
         ctx.beginPath();
-        ctx.arc(ox, oy, 10, 0, TAU);
+        ctx.moveTo(15, 0);
+        ctx.lineTo(-6, -4.5);
+        ctx.lineTo(-9, 0);
+        ctx.lineTo(-6, 4.5);
+        ctx.closePath();
         ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.ellipse(2, 0, 7, 1.8, 0, 0, TAU);
+        ctx.fill();
+        ctx.restore();
       }
       ctx.restore();
     }
@@ -233,46 +242,55 @@ export function renderMultiplayerWorld(
     ctx.textAlign = 'center';
     ctx.font = '700 12px "Inter", sans-serif';
     ctx.fillStyle = p.downed ? '#fb7185' : p.id === localPlayerId ? '#fef08a' : '#e2e8f0';
-    ctx.fillText(p.downed ? `${p.name} (DÜŞTÜ)` : p.name, p.x, p.y - 34);
+    ctx.fillText(p.downed ? `${p.name} (DÜŞTÜ)` : p.name, p.x, p.y - 38);
 
     const bw = 54;
-    ctx.fillStyle = 'rgba(0,0,0,0.7)';
-    ctx.fillRect(p.x - bw * 0.5, p.y - 28, bw, 5);
+    ctx.fillStyle = 'rgba(0,0,0,0.72)';
+    ctx.fillRect(p.x - bw * 0.5, p.y - 31, bw, 5);
     ctx.fillStyle = snap.mode === 'pvp' && p.id !== localPlayerId ? '#f43f5e' : '#34d399';
-    ctx.fillRect(p.x - bw * 0.5, p.y - 28, bw * clamp(p.hp / Math.max(1, p.maxHp), 0, 1), 5);
+    ctx.fillRect(p.x - bw * 0.5, p.y - 31, bw * clamp(p.hp / Math.max(1, p.maxHp), 0, 1), 5);
     ctx.restore();
   }
 
-  // 5. Slashes
-  ctx.save();
-  ctx.globalCompositeOperation = 'lighter';
+  // 5. Tapered Crescent Slashes
   for (const s of snap.slashes) {
-    ctx.save();
-    ctx.translate(s.x, s.y);
-    ctx.rotate(s.angle);
-    ctx.globalAlpha = s.ratio;
-    ctx.strokeStyle = s.color;
-    ctx.lineWidth = 18 * s.ratio;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.arc(0, 0, s.r, -s.arc * 0.5, s.arc * 0.5);
-    ctx.stroke();
-    ctx.restore();
+    drawCrescentSlash(ctx, s.x, s.y, s.angle, s.arc, s.r, s.color, s.ratio);
   }
 
-  // 6. Projectiles
+  // 6. High-Contrast Projectiles
   for (const pr of snap.projectiles) {
-    ctx.fillStyle = pr.color;
-    ctx.beginPath();
-    ctx.arc(pr.x, pr.y, pr.r, 0, TAU);
-    ctx.fill();
-    ctx.fillStyle = pr.core;
-    ctx.beginPath();
-    ctx.arc(pr.x, pr.y, pr.r * 0.45, 0, TAU);
-    ctx.fill();
+    const isEnemyBullet = pr.ownerId === 'enemy';
+    ctx.save();
+    if (isEnemyBullet) {
+      ctx.fillStyle = '#14040a';
+      ctx.beginPath();
+      ctx.arc(pr.x, pr.y, pr.r + 3, 0, TAU);
+      ctx.fill();
+      ctx.fillStyle = pr.color;
+      ctx.beginPath();
+      ctx.arc(pr.x, pr.y, pr.r + 0.8, 0, TAU);
+      ctx.fill();
+      ctx.fillStyle = '#fff1f2';
+      ctx.beginPath();
+      ctx.arc(pr.x, pr.y, pr.r * 0.5, 0, TAU);
+      ctx.fill();
+    } else {
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.fillStyle = pr.color;
+      ctx.beginPath();
+      ctx.arc(pr.x, pr.y, pr.r * 1.25, 0, TAU);
+      ctx.fill();
+      ctx.fillStyle = pr.core;
+      ctx.beginPath();
+      ctx.arc(pr.x, pr.y, pr.r * 0.52, 0, TAU);
+      ctx.fill();
+    }
+    ctx.restore();
   }
 
   // 7. Shockwaves
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
   for (const sw of snap.shockwaves) {
     ctx.globalAlpha = Math.max(0, sw.ratio) * 0.85;
     ctx.strokeStyle = sw.color;
@@ -285,7 +303,7 @@ export function renderMultiplayerWorld(
 
   ctx.restore();
 
-  // 8. Mini-Radar (bottom-right) showing teammates/opponents & enemies
+  // 8. Mini-Radar (bottom-right)
   const mr = 54;
   const cx = w - mr - 20;
   const cy = h - mr - 122;

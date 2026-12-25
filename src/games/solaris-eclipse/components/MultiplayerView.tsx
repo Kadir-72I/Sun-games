@@ -25,6 +25,7 @@ import { coreAudio } from '../../../engine/audio';
 import { InputManager } from '../../../engine/input';
 import { damp } from '../../../engine/math';
 import { consumePendingInvite, type MpChatMessage } from '../../../engine/mpUtils';
+import { solarisAudio } from '../audio';
 import { BIOMES, getHeroById, HEROES } from '../data';
 import { renderMultiplayerWorld } from '../multiplayer/mpRenderer';
 import { MultiplayerSimulation } from '../multiplayer/mpSimulation';
@@ -139,6 +140,7 @@ export function MultiplayerView({ save, onAwardEssence }: MultiplayerViewProps) 
         const spec = Boolean(opts?.spectator) || !startedRoom.players.some((p) => p.id === playerIdRef.current);
         setIsSpectator(spec);
         setInMatch(true);
+        solarisAudio.setMusicMode(startedRoom.biomeId);
         startMatchLoop(startedRoom);
       },
       onClientInput: (fromId, input) => {
@@ -153,6 +155,10 @@ export function MultiplayerView({ save, onAwardEssence }: MultiplayerViewProps) 
       onMatchEnd: (matchSummary) => {
         stopMatchLoop();
         setSummary(matchSummary);
+        solarisAudio.setMusicMode('menu');
+        if (matchSummary.victory) {
+          solarisAudio.playVictory();
+        }
         if (!rewardedRef.current) {
           rewardedRef.current = true;
           const myRes = matchSummary.results.find((r) => r.id === playerIdRef.current);
@@ -189,6 +195,7 @@ export function MultiplayerView({ save, onAwardEssence }: MultiplayerViewProps) 
 
     return () => {
       stopMatchLoop();
+      solarisAudio.setMusicMode('menu');
       client.disconnect();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -231,6 +238,11 @@ export function MultiplayerView({ save, onAwardEssence }: MultiplayerViewProps) 
       let lastTime = performance.now();
       let netTimer = 0;
       let uiSyncTimer = 0;
+      let lastMpAttackSfxAt = 0;
+      let lastKnownLevel = 1;
+      let lastKnownKills = 0;
+      let lastKnownHp = 9999;
+      let bossSoundPlayed = false;
 
       // Client-side prediction & 60 FPS entity interpolation caches
       const smoothPlayers = new Map<string, { x: number; y: number }>();
@@ -292,6 +304,41 @@ export function MultiplayerView({ save, onAwardEssence }: MultiplayerViewProps) 
             pickCardIdx: pendingCardPickRef.current,
           };
           pendingCardPickRef.current = -1;
+
+          // Lightweight MP combat SFX cues (local input + snapshot state diffs)
+          if (mySnap && !mySnap.downed) {
+            if (localInput.attack && now - lastMpAttackSfxAt > 240) {
+              lastMpAttackSfxAt = now;
+              solarisAudio.playHeroPrimary(mySnap.heroId as HeroId);
+            }
+            if (localInput.dash && mySnap.dashRatio >= 0.95) {
+              solarisAudio.playDash();
+            }
+            if (localInput.active && mySnap.activeRatio >= 0.95) {
+              solarisAudio.playHeroUlt(mySnap.heroId as HeroId);
+            }
+            if (mySnap.level > lastKnownLevel) {
+              lastKnownLevel = mySnap.level;
+              solarisAudio.playLevelUp();
+            }
+            if (mySnap.kills > lastKnownKills) {
+              lastKnownKills = mySnap.kills;
+              solarisAudio.playHit(false);
+            }
+            if (mySnap.hp < lastKnownHp && lastKnownHp < 9999) {
+              solarisAudio.playPlayerHurt();
+            }
+            lastKnownHp = mySnap.hp;
+          }
+          const hasBossNow = Boolean(latestSnapRef.current?.enemies.some((e) => e.kind === 'boss'));
+          if (hasBossNow && !bossSoundPlayed) {
+            bossSoundPlayed = true;
+            solarisAudio.setMusicMode('boss');
+            solarisAudio.playBossHorn();
+          } else if (!hasBossNow && bossSoundPlayed) {
+            bossSoundPlayed = false;
+            solarisAudio.setMusicMode(startedRoom.biomeId);
+          }
 
           netTimer += dt;
           if (isHost && simRef.current) {
