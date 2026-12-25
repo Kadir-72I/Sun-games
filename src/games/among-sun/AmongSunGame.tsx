@@ -5,9 +5,11 @@ import {
   Camera,
   ChevronDown,
   ChevronUp,
+  Crosshair,
   Eye,
   LogOut,
   Map as MapIcon,
+  Shield,
   ShieldAlert,
   Skull,
   Sparkles,
@@ -17,12 +19,13 @@ import {
 } from 'lucide-react';
 import { MpReconnectBanner } from '../../components/MpReconnectBanner';
 import { MpPingBadge } from '../../components/MpRoomTools';
+import { coreAudio } from '../../engine/audio';
 import { SnapshotInterpolator } from '../../engine/mpNet';
 import { loadMpProfile, reportMpMatchResult } from '../../engine/mpProfile';
 import { consumePendingInvite, type MpChatMessage } from '../../engine/mpUtils';
 import type { GameComponentProps } from '../../engine/types';
 import { useParty } from '../../portal/PartyContext';
-import { amongAudio } from './audio';
+import { amongAudio, type FootstepSurface } from './audio';
 import {
   KillCutsceneOverlay,
   MeetingAlertOverlay,
@@ -50,6 +53,7 @@ import {
   ADMIN_CONSOLE,
   CAFETERIA_TABLE,
   CORRIDORS,
+  getRoomAt,
   getRoomNameAt,
   MAP_HEIGHT,
   MAP_WIDTH,
@@ -71,8 +75,15 @@ import type {
   AmongSaveData,
   KillBannerEvent,
   PublicAmongView,
+  SabotageKind,
   TaskInstance,
 } from './types';
+
+const SOFT_FLOOR_ROOMS = new Set(['cafeteria', 'medbay', 'admin', 'security', 'bridge']);
+function getFloorSurface(x: number, y: number): FootstepSurface {
+  const room = getRoomAt(x, y);
+  return room && SOFT_FLOOR_ROOMS.has(room.id) ? 'soft' : 'metal';
+}
 
 /** Reusable Canvas Astronaut Portrait for Role Reveal Squad & Victory Cards */
 const SquadPortrait: React.FC<{
@@ -189,10 +200,16 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
   const [activeKillCutscene, setActiveKillCutscene] = useState<KillBannerEvent | null>(null);
   const [activeMeetingAlertAt, setActiveMeetingAlertAt] = useState<number | null>(null);
   const [taskDoneBanner, setTaskDoneBanner] = useState<string | null>(null);
-  const [ambienceOn, setAmbienceOn] = useState<boolean>(() => amongAudio.isAmbienceEnabled());
+  const [roleToast, setRoleToast] = useState<string | null>(null);
+  const [ambienceOn, setAmbienceOn] = useState<boolean>(
+    () => !coreAudio.getSettings().muted && amongAudio.isAmbienceEnabled(),
+  );
   const seenKillCutsceneIdRef = useRef<number>(0);
   const seenMeetingAlertAtRef = useRef<number>(-1);
   const seenDoorSlamIdRef = useRef<number>(0);
+  const lastProcessedEventIdRef = useRef<number>(0);
+  const myStepAccumRef = useRef<number>(0);
+  const nearbyStepAccumRef = useRef<number>(0);
   const smoothCamRef = useRef<{ x: number; y: number } | null>(null);
   const shakeMagRef = useRef<number>(0);
   const prevDoneCountRef = useRef<number>(0);
@@ -266,6 +283,9 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
         if (next.sabotagesFixed >= 3) candidates.push('sabotage_hero');
         if (next.impostorKills >= 10) candidates.push('silent_hunter');
         if (next.matchesPlayed >= 10) candidates.push('veteran_astronaut');
+        if (next.sheriffKills >= 1) candidates.push('sheriff_justice');
+        if (next.jesterWins >= 1) candidates.push('jester_master');
+        if (next.guardianSaves >= 1) candidates.push('guardian_savior');
 
         const { next: withAch, newlyUnlocked: unlocked } = unlockAmongAchievements(
           next,
@@ -330,11 +350,39 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
       onVent: (actorId: string) => {
         if (actorId === myId) amongAudio.playVent();
       },
-      onSabotageStarted: () => {
-        amongAudio.playSabotageAlert();
+      onSabotageStarted: (kind: SabotageKind) => {
+        amongAudio.playSabotageAlert(kind);
       },
       onShapeshift: (actorId: string) => {
         if (actorId === myId) amongAudio.playShapeshift();
+      },
+      onSheriffShot: (sheriffId: string, _targetId: string, hitImpostor: boolean) => {
+        amongAudio.playSheriffShot(hitImpostor);
+        if (sheriffId === myId && hitImpostor) {
+          recordStatPatch((p) => ({
+            next: { ...p, sheriffKills: p.sheriffKills + 1 },
+            extraAchievements: ['sheriff_justice'],
+          }));
+        }
+      },
+      onShieldCast: (guardianId: string) => {
+        if (guardianId === myId) amongAudio.playShieldCast();
+      },
+      onShieldBlock: (guardianId: string) => {
+        amongAudio.playShieldBreak();
+        if (guardianId === myId) {
+          recordStatPatch((p) => ({
+            next: { ...p, guardianSaves: p.guardianSaves + 1 },
+            extraAchievements: ['guardian_savior'],
+          }));
+        }
+      },
+      onGuardianAwakened: (actorId: string) => {
+        if (actorId === myId) {
+          amongAudio.playGuardianAwaken();
+          setRoleToast('👼 KORUYUCU MELEK UYANDI! [C] tuşuyla canlı bir oyuncuya 10sn kalkan ver!');
+          window.setTimeout(() => setRoleToast(null), 5000);
+        }
       },
     }),
     [recordStatPatch],
@@ -347,6 +395,7 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
       closeAllPanels();
       setNewlyUnlocked([]);
       matchRecordedRef.current = false;
+      lastProcessedEventIdRef.current = 0;
       setIsMpMatch(false);
       setMpIsSpectator(false);
       localIdRef.current = 'local_player';
@@ -384,10 +433,36 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
       },
       onClose: () => setMpConnected(false),
       onReconnecting: (attempt) => setMpReconnectAttempt(attempt),
-      onHostMigrated: (_newHostId, newHostName, room) => {
+      onHostMigrated: (newHostId, newHostName, room, checkpoint) => {
         setMpRoom(room);
         setMpHostMigratedName(newHostName);
-        window.setTimeout(() => setMpHostMigratedName(null), 4000);
+        window.setTimeout(() => setMpHostMigratedName(null), 4500);
+        const myPid = mpPlayerIdRef.current;
+        if (room.inGame && newHostId === myPid) {
+          if (checkpoint) {
+            const restored = AmongSunSimulation.fromCheckpoint(
+              checkpoint,
+              buildSimulationHooks(myPid),
+            );
+            for (const p of room.players) {
+              if (!p.connected) restored.setBotTakeover(p.id, true);
+            }
+            simRef.current = restored;
+            localIdRef.current = myPid;
+            const fresh = restored.buildViewForPlayer(myPid, false);
+            viewRef.current = fresh;
+            setView(fresh);
+            setRoleToast('👑 Yeni oda kurucusu sensin — maç kesintisiz devralındı!');
+            window.setTimeout(() => setRoleToast(null), 4000);
+          } else {
+            simRef.current = null;
+            mpClientRef.current?.returnLobby();
+            setIsMpMatch(false);
+            setView(null);
+            setScreen('dropship');
+            setMpError('Önceki kurucu bağlantı koptuğu için maç Dropship lobisine döndürüldü.');
+          }
+        }
       },
       onBotTakeover: (pid, playerName, active) => {
         simRef.current?.setBotTakeover(pid, active);
@@ -463,6 +538,7 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
         setMpRoom(room);
         setNewlyUnlocked([]);
         matchRecordedRef.current = false;
+        lastProcessedEventIdRef.current = 0;
         setIsMpMatch(true);
 
         const myPid = mpPlayerIdRef.current;
@@ -527,9 +603,127 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
     }
 
     return () => {
+      amongAudio.stopAll();
       client.disconnect();
     };
   }, [buildSimulationHooks, closeAllPanels, notifyRoomReady]);
+
+  // Process sequential network events (Guest SFX + Guest Cloud Stats/Achievements + Nearby Distance SFX!)
+  useEffect(() => {
+    if (!view || !view.events || view.events.length === 0) return;
+    const isHostSim = Boolean(simRef.current);
+    const me = view.actors.find((a) => a.id === view.myId);
+
+    const calcDistGain = (ex?: number, ey?: number, maxRange = 420): number => {
+      if (ex === undefined || ey === undefined || !me) return 1;
+      const d = Math.hypot(ex - me.x, ey - me.y);
+      if (d >= maxRange) return 0;
+      return Math.max(0.12, 1 - d / maxRange);
+    };
+
+    for (const ev of view.events) {
+      if (ev.id <= lastProcessedEventIdRef.current) continue;
+      lastProcessedEventIdRef.current = ev.id;
+
+      // Distance-filtered spatial SFX (both host & guest for OTHER players' nearby actions!)
+      if (ev.kind === 'vent_enter' || ev.kind === 'vent_exit') {
+        if (!isHostSim || ev.actorId !== view.myId) {
+          const g = ev.actorId === view.myId ? 1 : calcDistGain(ev.x, ev.y, 380);
+          if (g > 0.08) amongAudio.playVent(g);
+        }
+        continue;
+      }
+      if (ev.kind === 'door_close') {
+        const g = calcDistGain(ev.x, ev.y, 520);
+        if (g > 0.05) {
+          amongAudio.playDoorSlam(g);
+          shakeMagRef.current = Math.max(shakeMagRef.current, 5 * g);
+        }
+        continue;
+      }
+      if (ev.kind === 'shapeshift') {
+        if (!isHostSim || ev.actorId !== view.myId) {
+          const g = ev.actorId === view.myId ? 1 : calcDistGain(ev.x, ev.y, 360);
+          if (g > 0.1) amongAudio.playShapeshift(g);
+        }
+        continue;
+      }
+
+      // Remaining events are already handled on Host by simulation hooks — run strictly on Guest!
+      if (isHostSim) continue;
+
+      if (ev.kind === 'task_done') {
+        if (ev.actorId === view.myId) {
+          amongAudio.playTaskComplete();
+          const [kindStr, ghostStr] = (ev.meta ?? '').split('|');
+          const extra: string[] = [];
+          if (kindStr === 'medbay_scan') extra.push('medbay_clear');
+          if (ghostStr === 'ghost') extra.push('ghost_helper');
+          recordStatPatch((p) => ({
+            next: { ...p, tasksCompleted: p.tasksCompleted + 1 },
+            extraAchievements: extra,
+          }));
+        }
+      } else if (ev.kind === 'kill_confirmed') {
+        if (ev.actorId === view.myId) {
+          recordStatPatch((p) => ({ next: { ...p, impostorKills: p.impostorKills + 1 } }));
+        } else if (ev.targetId !== view.myId) {
+          const g = calcDistGain(ev.x, ev.y, 360);
+          if (g > 0.15) amongAudio.playKill();
+        }
+      } else if (ev.kind === 'sheriff_shot') {
+        amongAudio.playSheriffShot(true, calcDistGain(ev.x, ev.y, 580));
+        if (ev.actorId === view.myId) {
+          recordStatPatch((p) => ({
+            next: { ...p, sheriffKills: p.sheriffKills + 1 },
+            extraAchievements: ['sheriff_justice'],
+          }));
+        }
+      } else if (ev.kind === 'sheriff_misfire') {
+        amongAudio.playSheriffShot(false, calcDistGain(ev.x, ev.y, 580));
+      } else if (ev.kind === 'shield_cast') {
+        const g = ev.actorId === view.myId ? 1 : calcDistGain(ev.x, ev.y, 400);
+        if (g > 0.08) amongAudio.playShieldCast(g);
+      } else if (ev.kind === 'shield_block') {
+        amongAudio.playShieldBreak(calcDistGain(ev.x, ev.y, 520));
+        if (ev.actorId === view.myId) {
+          recordStatPatch((p) => ({
+            next: { ...p, guardianSaves: p.guardianSaves + 1 },
+            extraAchievements: ['guardian_savior'],
+          }));
+        }
+      } else if (ev.kind === 'guardian_awakened') {
+        if (ev.actorId === view.myId) {
+          amongAudio.playGuardianAwaken();
+          setRoleToast('👼 KORUYUCU MELEK UYANDI! [C] tuşuyla canlı bir oyuncuya 10sn kalkan ver!');
+          window.setTimeout(() => setRoleToast(null), 5000);
+        }
+      } else if (ev.kind === 'sabotage_start') {
+        amongAudio.playSabotageAlert((ev.meta as SabotageKind) || undefined);
+      } else if (ev.kind === 'sabotage_fixed') {
+        amongAudio.playTaskComplete();
+        if (ev.actorId === view.myId) {
+          recordStatPatch((p) => ({ next: { ...p, sabotagesFixed: p.sabotagesFixed + 1 } }));
+        }
+      } else if (ev.kind === 'chat_pop') {
+        amongAudio.playChatPop();
+      } else if (ev.kind === 'vote_reveal_tick') {
+        amongAudio.playVoteReveal();
+      } else if (ev.kind === 'ejection_start' && ev.meta) {
+        try {
+          const parsed = JSON.parse(ev.meta) as {
+            wasImpostor?: boolean;
+            voters?: string[];
+          };
+          if (parsed.wasImpostor && Array.isArray(parsed.voters) && parsed.voters.includes(view.myId)) {
+            recordStatPatch((p) => ({ next: { ...p, correctEjects: p.correctEjects + 1 } }));
+          }
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }, [view, recordStatPatch]);
 
   // Trigger Authentic Kill / Death Cutscene Overlay whenever YOU kill or get killed!
   useEffect(() => {
@@ -574,16 +768,30 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
       }
       if (view.phase === 'game_over' && view.gameOver && !matchRecordedRef.current) {
         matchRecordedRef.current = true;
-        const won = !view.isSpectator && view.gameOver.winner === view.myTeam;
-        amongAudio.playVictory(won);
+        const isJesterWin = view.gameOver.winner === 'neutral';
+        const won =
+          !view.isSpectator &&
+          (isJesterWin
+            ? view.gameOver.jesterWinnerId === view.myId
+            : view.gameOver.winner === view.myTeam);
+        if (isJesterWin) {
+          amongAudio.playJesterVictory();
+        } else {
+          amongAudio.playVictory(won);
+        }
         if (isMpMatchRef.current && simRef.current) {
           mpClientRef.current?.notifyMatchEnd();
           const roomPlayers = mpRoomRef.current?.players ?? [];
           const winnerTeam = view.gameOver.winner;
+          const jesterWinnerId = view.gameOver.jesterWinnerId;
           const myProf = loadMpProfile();
           const parts = roomPlayers.map((rp) => {
             const actor = simRef.current?.getActor(rp.id);
-            const pWon = actor ? actor.team === winnerTeam : false;
+            const pWon = isJesterWin
+              ? rp.id === jesterWinnerId
+              : actor
+                ? actor.team === winnerTeam
+                : false;
             return {
               id: rp.id === mpPlayerIdRef.current ? myProf.id : rp.id,
               name: rp.name,
@@ -614,14 +822,18 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
             won &&
             view.myTeam === 'impostor' &&
             (simRef.current?.receivedVotesByActor.get(view.myId) ?? 1) === 0;
+          const extraAch: string[] = [];
+          if (flawless) extraAch.push('flawless_impostor');
+          if (won && isJesterWin) extraAch.push('jester_master');
           recordStatPatch((p) => ({
             next: {
               ...p,
               matchesPlayed: p.matchesPlayed + 1,
               crewWins: p.crewWins + (won && view.myTeam === 'crew' ? 1 : 0),
               impostorWins: p.impostorWins + (won && view.myTeam === 'impostor' ? 1 : 0),
+              jesterWins: p.jesterWins + (won && isJesterWin ? 1 : 0),
             },
-            extraAchievements: flawless ? ['flawless_impostor'] : [],
+            extraAchievements: extraAch,
           }));
         }
       }
@@ -681,12 +893,14 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
     return () => window.clearInterval(iv);
   }, [screen]);
 
-  // Main 60 FPS Simulation + Render + 20 Hz MP Broadcast Loop
+  // Main 60 FPS Simulation + Render + 30 Hz MP Broadcast + Failover Checkpoint + Live Footsteps & Music
   useEffect(() => {
     if (screen !== 'game') return;
     let rafId = 0;
     let lastTime = performance.now();
     let lastBroadcast = 0;
+    let lastCheckpointSent = 0;
+    let lastCheckpointEventId = 0;
     let lastUiSync = 0;
 
     const frame = (now: number) => {
@@ -748,6 +962,28 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
             );
           }
         }
+
+        // Send private server-RAM Host Failover Checkpoint every 2s OR on critical events/phase change!
+        if (isMpMatchRef.current && mpClientRef.current && mpRoomRef.current) {
+          const latestEvent = fresh.events[fresh.events.length - 1];
+          const criticalEventFired = Boolean(
+            latestEvent &&
+              latestEvent.id > lastCheckpointEventId &&
+              (latestEvent.kind === 'kill_confirmed' ||
+                latestEvent.kind === 'sheriff_shot' ||
+                latestEvent.kind === 'sheriff_misfire' ||
+                latestEvent.kind === 'sabotage_start' ||
+                latestEvent.kind === 'sabotage_fixed' ||
+                latestEvent.kind === 'meeting_called' ||
+                latestEvent.kind === 'ejection_start' ||
+                latestEvent.kind === 'task_done'),
+          );
+          if (fresh.phase !== prevPhase || criticalEventFired || now - lastCheckpointSent >= 2000) {
+            lastCheckpointSent = now;
+            if (latestEvent) lastCheckpointEventId = latestEvent.id;
+            mpClientRef.current.sendHostCheckpoint(simRef.current.exportCheckpoint());
+          }
+        }
       } else if (isMpMatchRef.current && mpClientRef.current && !mpIsSpectator) {
         const last = lastMoveSentRef.current;
         const dirChanged = last.vx !== vx || last.vy !== vy;
@@ -759,11 +995,71 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
 
       const curView = viewRef.current;
       if (curView) {
+        // 4-State Dynamic Tension Music + Ship Ambience
         if (curView.phase === 'playing') {
           amongAudio.startAmbience();
+          if (curView.sabotage) {
+            const urgent =
+              curView.sabotage.deadlineAt !== null &&
+              curView.sabotage.deadlineAt - curView.simTime <= 15;
+            amongAudio.setMusicMode('crisis', urgent);
+          } else {
+            amongAudio.setMusicMode('explore', false);
+          }
+        } else if (curView.phase === 'meeting') {
+          const urgent = Boolean(
+            curView.meeting && curView.meeting.votingEndsAt - curView.simTime <= 10,
+          );
+          amongAudio.setMusicMode('meeting', urgent);
         } else if (curView.phase === 'game_over' || curView.phase === 'ejecting') {
+          amongAudio.setMusicMode('none');
           amongAudio.stopAmbience();
+        } else {
+          amongAudio.setMusicMode('none');
         }
+
+        // Live Footsteps (self + audible nearby walking players within <320px; ghosts are completely silent!)
+        if (curView.phase === 'playing') {
+          const localA = curView.actors.find((a) => a.id === curView.myId);
+          if (localA && localA.alive && !localA.inVentId && Math.hypot(localA.vx, localA.vy) > 0.1) {
+            myStepAccumRef.current += dt;
+            if (myStepAccumRef.current >= 0.265) {
+              myStepAccumRef.current = 0;
+              amongAudio.playStep(getFloorSurface(localA.x, localA.y), 0.9);
+            }
+          } else {
+            myStepAccumRef.current = 0.2;
+          }
+
+          if (localA) {
+            let closestWalker: { x: number; y: number; d: number } | null = null;
+            for (const other of curView.actors) {
+              if (
+                other.id === localA.id ||
+                !other.alive ||
+                other.inVentId ||
+                Math.hypot(other.vx, other.vy) <= 0.1
+              ) {
+                continue;
+              }
+              const d = Math.hypot(other.x - localA.x, other.y - localA.y);
+              if (d < 320 && (!closestWalker || d < closestWalker.d)) {
+                closestWalker = { x: other.x, y: other.y, d };
+              }
+            }
+            if (closestWalker) {
+              nearbyStepAccumRef.current += dt;
+              if (nearbyStepAccumRef.current >= 0.29) {
+                nearbyStepAccumRef.current = 0;
+                const falloff = ((320 - closestWalker.d) / 320) * 0.55;
+                amongAudio.playStep(getFloorSurface(closestWalker.x, closestWalker.y), falloff);
+              }
+            } else {
+              nearbyStepAccumRef.current = 0.18;
+            }
+          }
+        }
+
         if (curView.phase === 'playing' && curView.killEvent) {
           shakeMagRef.current = Math.max(shakeMagRef.current, 9);
         }
@@ -771,7 +1067,6 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
           for (const fx of curView.worldEffects) {
             if (fx.kind === 'door_slam' && fx.id > seenDoorSlamIdRef.current) {
               seenDoorSlamIdRef.current = fx.id;
-              amongAudio.playDoorSlam();
               shakeMagRef.current = Math.max(shakeMagRef.current, 6);
             }
           }
@@ -841,7 +1136,7 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
     rafId = window.requestAnimationFrame(frame);
     return () => {
       window.cancelAnimationFrame(rafId);
-      amongAudio.stopAmbience();
+      amongAudio.stopAll();
     };
   }, [
     screen,
@@ -868,6 +1163,8 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
         nearAdmin: false,
         nearVent: null as (typeof VENTS)[number] | null,
         nearKillTarget: null as PublicAmongView['actors'][number] | null,
+        nearSheriffTarget: null as PublicAmongView['actors'][number] | null,
+        nearProtectTarget: null as PublicAmongView['actors'][number] | null,
       };
     }
     const me = view.actors.find((a) => a.id === view.myId) ?? null;
@@ -882,6 +1179,8 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
         nearAdmin: false,
         nearVent: null,
         nearKillTarget: null,
+        nearSheriffTarget: null,
+        nearProtectTarget: null,
       };
     }
 
@@ -910,7 +1209,7 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
       !me.inVentId &&
       view.myEmergencyCallsLeft > 0 &&
       view.emergencyCooldownLeft <= 0 &&
-      (!view.sabotage || view.sabotage.kind === 'lights') &&
+      (!view.sabotage || view.sabotage.kind === 'lights' || view.sabotage.kind === 'comms') &&
       Math.hypot(CAFETERIA_TABLE.x - me.x, CAFETERIA_TABLE.y - me.y) <=
         CAFETERIA_TABLE.interactRadius;
 
@@ -942,6 +1241,27 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
           ) ?? null
         : null;
 
+    const nearSheriffTarget =
+      me.alive && !me.inVentId && view.myRole === 'sheriff'
+        ? view.actors
+            .filter((a) => a.id !== me.id && a.alive && !a.inVentId && Math.hypot(a.x - me.x, a.y - me.y) <= 102)
+            .sort((a, b) => Math.hypot(a.x - me.x, a.y - me.y) - Math.hypot(b.x - me.x, b.y - me.y))[0] ?? null
+        : null;
+
+    const nearProtectTarget =
+      !me.alive && view.myRole === 'guardian_angel'
+        ? view.actors
+            .filter(
+              (a) =>
+                a.id !== me.id &&
+                a.alive &&
+                !a.inVentId &&
+                !a.isProtected &&
+                Math.hypot(a.x - me.x, a.y - me.y) <= 155,
+            )
+            .sort((a, b) => Math.hypot(a.x - me.x, a.y - me.y) - Math.hypot(b.x - me.x, b.y - me.y))[0] ?? null
+        : null;
+
     return {
       me,
       nearTask,
@@ -952,6 +1272,8 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
       nearAdmin,
       nearVent,
       nearKillTarget,
+      nearSheriffTarget,
+      nearProtectTarget,
     };
   }, [view]);
 
@@ -1032,6 +1354,14 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
       } else if (e.code === 'KeyF' && cur.myTeam === 'impostor') {
         setShowSabotageMenu(true);
       } else if (
+        e.code === 'KeyF' &&
+        cur.myRole === 'sheriff' &&
+        me?.alive &&
+        interactables.nearSheriffTarget &&
+        cur.mySheriffCooldown <= 0
+      ) {
+        dispatchAction({ type: 'sheriff_shoot', targetId: interactables.nearSheriffTarget.id });
+      } else if (
         e.code === 'KeyX' &&
         cur.myRole === 'shapeshifter' &&
         me?.alive &&
@@ -1040,6 +1370,18 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
         setShowShapeshift(true);
       } else if (e.code === 'KeyC' && cur.myRole === 'scientist' && me?.alive) {
         setShowVitals(true);
+      } else if (
+        e.code === 'KeyC' &&
+        cur.myRole === 'guardian_angel' &&
+        me &&
+        !me.alive &&
+        interactables.nearProtectTarget &&
+        cur.myProtectCooldown <= 0
+      ) {
+        dispatchAction({
+          type: 'guardian_protect',
+          targetId: interactables.nearProtectTarget.id,
+        });
       }
     };
 
@@ -1262,16 +1604,20 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
           <div className="flex items-center gap-3 rounded-2xl border border-sky-400/35 bg-[#040c16]/85 px-3.5 py-2 backdrop-blur-md shadow-[0_6px_25px_rgba(0,0,0,0.45)]">
             <div className="w-40 sm:w-52">
               <div className="mb-1 flex items-center justify-between text-[10px] font-black uppercase tracking-wider text-sky-200/80">
-                <span>TOPLAM GÖREV</span>
-                <span className="font-mono text-emerald-300">
-                  {view.totalTasksCompleted}/{view.totalTasksCount} (%{taskPct})
+                <span>{view.commsSabotaged ? '📡 İLETİŞİM KESİLDİ' : 'TOPLAM GÖREV'}</span>
+                <span className={`font-mono ${view.commsSabotaged ? 'text-rose-400 animate-pulse' : 'text-emerald-300'}`}>
+                  {view.commsSabotaged ? 'SİNYAL YOK' : `${view.totalTasksCompleted}/${view.totalTasksCount} (%${taskPct})`}
                 </span>
               </div>
               <div className="relative h-3 w-full overflow-hidden rounded-full border border-emerald-400/30 bg-[#02080d]">
-                <div
-                  className="h-full bg-gradient-to-r from-emerald-600 via-emerald-400 to-teal-300 transition-all duration-300"
-                  style={{ width: `${taskPct}%` }}
-                />
+                {view.commsSabotaged ? (
+                  <div className="h-full w-full bg-rose-950/80 animate-pulse" />
+                ) : (
+                  <div
+                    className="h-full bg-gradient-to-r from-emerald-600 via-emerald-400 to-teal-300 transition-all duration-300"
+                    style={{ width: `${taskPct}%` }}
+                  />
+                )}
                 {/* Holographic segment ticks */}
                 <div className="pointer-events-none absolute inset-0 flex justify-evenly">
                   {[0, 1, 2, 3, 4].map((i) => (
@@ -1310,9 +1656,13 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
                 className="flex w-full items-center justify-between px-3 py-2 text-[10px] font-black uppercase tracking-wider text-sky-300 hover:bg-white/5 cursor-pointer"
               >
                 <span>
-                  {view.myTeam === 'crew'
-                    ? `📋 Görevlerin (${myDoneTasks}/${view.myTasks.length})`
-                    : '🎭 Sahte Görev Listesi'}
+                  {view.commsSabotaged
+                    ? '📡 SİNYAL YOK...'
+                    : view.myTeam === 'crew'
+                      ? `📋 Görevlerin (${myDoneTasks}/${view.myTasks.length})`
+                      : view.myTeam === 'neutral'
+                        ? '🤡 Sahte Görevler (Kendini Attır!)'
+                        : '🎭 Sahte Görev Listesi'}
                 </span>
                 {tasksCollapsed ? (
                   <ChevronDown className="h-3.5 w-3.5" />
@@ -1321,6 +1671,11 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
                 )}
               </button>
               {!tasksCollapsed && (
+                view.commsSabotaged ? (
+                  <div className="border-t border-rose-500/30 bg-rose-950/35 px-3 py-2.5 font-mono text-[11px] font-bold text-rose-300">
+                    📡 İletişim sabotajı aktif! Görev listesi için Yönetim odasındaki radyoyu hizala.
+                  </div>
+                ) : (
                 <ul className="space-y-1 border-t border-white/10 px-3 py-2 text-[11px]">
                   {view.myTasks.map((t) => (
                     <li
@@ -1337,13 +1692,20 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
                     </li>
                   ))}
                 </ul>
+                )
               )}
             </div>
           )}
         </div>
 
-        {/* Center: Task Completed & Sabotage Emergency Banners */}
+        {/* Center: Task Completed, Role Toast & Sabotage Emergency Banners */}
         <div className="flex flex-col items-center gap-1.5">
+          {roleToast && (
+            <div className="rounded-xl border-2 border-cyan-400 bg-cyan-950/92 px-5 py-1.5 text-center font-mono text-xs font-black tracking-wider text-cyan-200 shadow-[0_0_24px_rgba(34,211,238,0.5)]">
+              {roleToast}
+            </div>
+          )}
+
           {taskDoneBanner && (
             <div className="rounded-xl border-2 border-emerald-400 bg-emerald-950/92 px-5 py-1.5 text-center font-mono text-xs font-black tracking-wider text-emerald-300 shadow-[0_0_24px_rgba(16,185,129,0.5)] animate-bounce">
               {taskDoneBanner}
@@ -1354,9 +1716,11 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
             <div className="rounded-xl border-2 border-rose-500 bg-rose-950/90 px-4 py-2 text-center font-mono text-xs font-black text-rose-100 shadow-[0_0_25px_rgba(244,63,94,0.5)] animate-pulse">
               {view.sabotage.kind === 'lights'
                 ? '⚡ IŞIKLAR KESİLDİ — ELEKTRİK ODASINA GİT!'
-                : view.sabotage.kind === 'reactor'
-                  ? `☢️ REAKTÖR ERİMESİ: ${Math.max(0, Math.ceil((view.sabotage.deadlineAt ?? 0) - view.simTime))}s — 2 PANELİ TAMİR ET!`
-                  : `🫧 OKSİJEN TÜKENİYOR: ${Math.max(0, Math.ceil((view.sabotage.deadlineAt ?? 0) - view.simTime))}s — SİLAH & YÖNETİM!`}
+                : view.sabotage.kind === 'comms'
+                  ? '📡 İLETİŞİM KESİLDİ — YÖNETİM ODASINDA RADYOYU HİZALA!'
+                  : view.sabotage.kind === 'reactor'
+                    ? `☢️ REAKTÖR ERİMESİ: ${Math.max(0, Math.ceil((view.sabotage.deadlineAt ?? 0) - view.simTime))}s — ÜST + ALT PANELİ EŞZAMANLI TUT!`
+                    : `🫧 OKSİJEN TÜKENİYOR: ${Math.max(0, Math.ceil((view.sabotage.deadlineAt ?? 0) - view.simTime))}s — SİLAH & YÖNETİM!`}
             </div>
           )}
         </div>
@@ -1375,11 +1739,14 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
           )}
           <button
             type="button"
-            title={ambienceOn ? 'Gemi Ambiyansını Kapat' : 'Gemi Ambiyansını Aç'}
+            title={ambienceOn ? 'Oyun Seslerini/Müziği Kapat' : 'Oyun Seslerini/Müziği Aç'}
             onClick={() => {
               const next = !ambienceOn;
               setAmbienceOn(next);
               amongAudio.setAmbienceEnabled(next);
+              if (coreAudio.getSettings().muted === next) {
+                coreAudio.toggleMute();
+              }
             }}
             className="inline-flex items-center justify-center rounded-xl border border-sky-400/30 bg-[#040c16]/85 p-1.5 text-slate-100 hover:border-sky-300 backdrop-blur-md cursor-pointer"
           >
@@ -1434,6 +1801,52 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
       {/* === BOTTOM-RIGHT TACTICAL ACTION BUTTONS (With Radial SVG Cooldown Rings) === */}
       {view.phase === 'playing' && !view.isSpectator && (
         <div className="absolute bottom-4 right-4 z-20 flex flex-wrap items-end justify-end gap-2.5">
+          {view.myRole === 'guardian_angel' && me && !me.alive && (
+            <TacticalActionButton
+              size="lg"
+              label="KALKAN [C]"
+              subLabel={
+                view.myProtectCooldown > 0
+                  ? `${Math.ceil(view.myProtectCooldown)}s`
+                  : 'KALKAN [C]'
+              }
+              icon={<Shield className="h-6 w-6" />}
+              disabled={!interactables.nearProtectTarget || view.myProtectCooldown > 0}
+              cooldownLeft={view.myProtectCooldown}
+              cooldownMax={32}
+              accentClass="border-cyan-400 bg-cyan-950/92 text-cyan-200 shadow-[0_0_24px_rgba(34,211,238,0.4)] hover:bg-cyan-900"
+              onClick={() =>
+                interactables.nearProtectTarget &&
+                dispatchAction({
+                  type: 'guardian_protect',
+                  targetId: interactables.nearProtectTarget.id,
+                })
+              }
+            />
+          )}
+
+          {view.myRole === 'sheriff' && me?.alive && (
+            <TacticalActionButton
+              size="lg"
+              label="VUR [F]"
+              subLabel={
+                view.mySheriffCooldown > 0 ? `${Math.ceil(view.mySheriffCooldown)}s` : 'VUR [F]'
+              }
+              icon={<Crosshair className="h-6 w-6" />}
+              disabled={!interactables.nearSheriffTarget || view.mySheriffCooldown > 0}
+              cooldownLeft={view.mySheriffCooldown}
+              cooldownMax={view.settings.sheriffCooldownSec ?? 24}
+              accentClass="border-amber-400 bg-amber-950/92 text-amber-100 shadow-[0_0_24px_rgba(250,204,21,0.4)] hover:bg-amber-900"
+              onClick={() =>
+                interactables.nearSheriffTarget &&
+                dispatchAction({
+                  type: 'sheriff_shoot',
+                  targetId: interactables.nearSheriffTarget.id,
+                })
+              }
+            />
+          )}
+
           {view.myRole === 'scientist' && me?.alive && (
             <TacticalActionButton
               label="VİTALS [C]"
@@ -1694,6 +2107,10 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
           onTriggerVisualTask={(kind) => dispatchAction({ type: 'trigger_visual_task', kind })}
           onToggleLightSwitch={(idx) => dispatchAction({ type: 'toggle_light_switch', index: idx })}
           onFixSabotagePanel={(panelId) => dispatchAction({ type: 'fix_sabotage_panel', panelId })}
+          onHoldReactorPanel={(panelId, holding) =>
+            dispatchAction({ type: 'hold_reactor_panel', panelId, holding })
+          }
+          aliveCount={view.actors.filter((a) => a.alive).length}
           onClose={() => {
             setOpenTask(null);
             setOpenSabotagePanelId(null);
@@ -1763,13 +2180,25 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
       {view.phase === 'ejecting' && <EjectionOverlay view={view} />}
 
       {/* === GAME OVER VICTORY / DEFEAT OVERLAY === */}
-      {view.phase === 'game_over' && view.gameOver && (
+      {view.phase === 'game_over' && view.gameOver && (() => {
+        const isNeutralWin = view.gameOver.winner === 'neutral';
+        const connectedPlayersCount = Math.max(
+          1,
+          mpRoom?.players.filter((p) => p.connected).length ?? 1,
+        );
+        const hasVotedRematch = Boolean(mpRoom?.rematchVotes.includes(mpPlayerId));
+        const jesterWinner = isNeutralWin
+          ? view.actors.find((a) => a.id === view.gameOver?.jesterWinnerId)
+          : null;
+        return (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#02050b]/90 p-4 backdrop-blur-md">
           <div
             className={`w-full max-w-xl rounded-2xl border-2 bg-[#07111c] p-6 text-center shadow-2xl ${
-              view.gameOver.winner === 'crew'
-                ? 'border-sky-400 shadow-[0_0_55px_rgba(56,189,248,0.28)]'
-                : 'border-rose-500 shadow-[0_0_55px_rgba(244,63,94,0.3)]'
+              isNeutralWin
+                ? 'border-fuchsia-400 shadow-[0_0_55px_rgba(217,70,239,0.34)]'
+                : view.gameOver.winner === 'crew'
+                  ? 'border-sky-400 shadow-[0_0_55px_rgba(56,189,248,0.28)]'
+                  : 'border-rose-500 shadow-[0_0_55px_rgba(244,63,94,0.3)]'
             }`}
           >
             <div className="font-mono text-xs font-bold uppercase tracking-[0.3em] text-slate-400">
@@ -1777,12 +2206,30 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
             </div>
             <h2
               className={`mt-2 font-display text-4xl sm:text-5xl font-black ${
-                view.gameOver.winner === 'crew' ? 'text-sky-400' : 'text-rose-500'
+                isNeutralWin
+                  ? 'text-fuchsia-400'
+                  : view.gameOver.winner === 'crew'
+                    ? 'text-sky-400'
+                    : 'text-rose-500'
               }`}
             >
-              {view.gameOver.winner === 'crew' ? 'MÜRETTEBAT KAZANDI!' : 'SAHTEKÂRLAR KAZANDI!'}
+              {isNeutralWin
+                ? '🤡 SOYTARI KAZANDI!'
+                : view.gameOver.winner === 'crew'
+                  ? 'MÜRETTEBAT KAZANDI!'
+                  : 'SAHTEKÂRLAR KAZANDI!'}
             </h2>
             <p className="mt-2 text-sm text-slate-200">{view.gameOver.reason}</p>
+
+            {jesterWinner && (
+              <div className="mt-4 flex items-center justify-center gap-3 rounded-xl border border-fuchsia-400/45 bg-fuchsia-950/40 p-3">
+                <SquadPortrait colorId={jesterWinner.colorId} hatId={jesterWinner.hatId} size={46} />
+                <div className="text-left">
+                  <div className="text-sm font-black text-fuchsia-200">{jesterWinner.name}</div>
+                  <div className="text-[11px] text-fuchsia-300/90">🤡 Soytarı — Tek Başına Zafer!</div>
+                </div>
+              </div>
+            )}
 
             {/* Impostor Lineup with Real Portraits */}
             <div className="mt-5 rounded-xl border border-rose-500/30 bg-[#0d060a]/80 p-3.5">
@@ -1836,11 +2283,13 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
                 !view.isSpectator && (
                   <button
                     type="button"
+                    disabled={hasVotedRematch}
                     onClick={() => mpClientRef.current?.voteRematch()}
-                    className="rounded-xl bg-emerald-500 px-5 py-2.5 text-xs font-black text-[#03120a] hover:bg-emerald-400 cursor-pointer"
+                    className="rounded-xl bg-emerald-500 px-5 py-2.5 text-xs font-black text-[#03120a] hover:bg-emerald-400 disabled:opacity-60 disabled:cursor-default cursor-pointer"
                   >
-                    🔄 RÖVANŞ OYLA ({mpRoom?.rematchVotes.length ?? 0}/
-                    {mpRoom?.players.length ?? 1})
+                    {hasVotedRematch
+                      ? `✓ RÖVANŞ OYLANDI (${mpRoom?.rematchVotes.length ?? 0}/${connectedPlayersCount})`
+                      : `🔄 RÖVANŞ OYLA (${mpRoom?.rematchVotes.length ?? 0}/${connectedPlayersCount})`}
                   </button>
                 )
               )}
@@ -1854,7 +2303,8 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
     </div>
   );
 };

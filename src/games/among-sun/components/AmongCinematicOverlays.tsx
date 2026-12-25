@@ -1,7 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { COLOR_BY_ID } from '../constants';
 import { drawAstronaut } from '../renderer';
-import type { KillBannerEvent, MeetingState } from '../types';
+import type { AmongTeam, KillBannerEvent, MeetingState } from '../types';
 
 /**
  * 1. AUTHENTIC AMONG US KILL / DEATH CINEMATIC OVERLAY
@@ -662,7 +662,7 @@ export const MeetingAlertOverlay: React.FC<{
  */
 export const ShhhRoleRevealOverlay: React.FC<{
   isShhhStage: boolean;
-  myTeam: 'crew' | 'impostor';
+  myTeam: AmongTeam;
   myColorId: string;
   myHatId: string;
   roleName: string;
@@ -769,7 +769,9 @@ export const ShhhRoleRevealOverlay: React.FC<{
             ? 'radial-gradient(circle at center, rgba(244,63,94,0.58) 0%, transparent 65%)'
             : myTeam === 'impostor'
               ? 'radial-gradient(circle at center, rgba(225,29,72,0.55) 0%, transparent 65%)'
-              : 'radial-gradient(circle at center, rgba(56,189,248,0.5) 0%, transparent 65%)',
+              : myTeam === 'neutral'
+                ? 'radial-gradient(circle at center, rgba(217,70,239,0.52) 0%, transparent 65%)'
+                : 'radial-gradient(circle at center, rgba(56,189,248,0.5) 0%, transparent 65%)',
         }}
       />
 
@@ -788,7 +790,9 @@ export const ShhhRoleRevealOverlay: React.FC<{
           <div className="font-mono text-xs uppercase tracking-[0.35em] text-slate-400">
             {myTeam === 'impostor'
               ? `ARANIZDA ${impostorCount} SAHTEKÂR VAR`
-              : 'MÜRETTEBAT GÖREVE HAZIR'}
+              : myTeam === 'neutral'
+                ? 'TARAFSIZ ROL — KENDİ ZAFERİNİ KAZAN'
+                : 'MÜRETTEBAT GÖREVE HAZIR'}
           </div>
           <h2
             className="mt-2 font-display text-5xl sm:text-6xl font-black tracking-wider drop-shadow-lg"

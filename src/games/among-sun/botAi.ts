@@ -22,6 +22,7 @@ import type {
   DeadBody,
   LockedDoor,
   MeetingState,
+  TaskKind,
 } from './types';
 import { hasLineOfSight } from './visibility.ts';
 
@@ -30,6 +31,19 @@ export interface SightingRecord {
   displayName: string;
   displayColorId: string;
   roomName: string;
+  x: number;
+  y: number;
+  viaCamera?: boolean;
+  at: number;
+}
+
+export interface TimelineEntry {
+  targetId: string;
+  displayName: string;
+  displayColorId: string;
+  roomName: string;
+  x: number;
+  y: number;
   viaCamera?: boolean;
   at: number;
 }
@@ -50,7 +64,9 @@ export type BotHabitMode =
   | 'admin'
   | 'buddy'
   | 'patrol'
-  | 'stalk';
+  | 'stalk'
+  | 'guardian_shadow'
+  | 'jester_loiter';
 
 export interface BotBrain {
   personality: BotPersonality;
@@ -61,6 +77,7 @@ export interface BotBrain {
   goalY: number;
   goalTaskId: string | null;
   goalSabotagePanelId: string | null;
+  holdingReactorPanelId: string | null;
   activeTaskId: string | null;
   taskWorkEndsAt: number;
   habitEndsAt: number;
@@ -79,11 +96,17 @@ export interface BotBrain {
   lastRoomName: string;
   recentRooms: { roomName: string; at: number }[];
   sightings: Map<string, SightingRecord>;
+  timeline: TimelineEntry[];
   sawKillTargetIds: Set<string>;
   sawVentTargetIds: Set<string>;
   killReports: WitnessReport[];
   ventReports: WitnessReport[];
   clearedIds: Set<string>;
+  clearedVisualTasks: Map<string, TaskKind>;
+  jesterBaitIds: Set<string>;
+  duplicateSightingName: string | null;
+  lastObservedTaskWatch: Map<string, { startedAt: number; totalTasksAtStart: number; stationX: number; stationY: number }>;
+  flaggedFakeTaskIds: Set<string>;
   suspicion: Record<string, number>;
   claimedRoomsInMeeting: Map<string, string>;
   meetingSpoke: boolean;
@@ -94,6 +117,12 @@ export interface BotBrain {
   pendingReplies: { text: string; speakAt: number }[];
   defendedCount: number;
   lastReplyAt: number;
+  deductionEvaluatedAt: number;
+  detectiveLeadLine: string | null;
+}
+
+function isBotControlled(actor: AmongActor, botTakeoverIds?: Set<string>): boolean {
+  return actor.isBot || Boolean(botTakeoverIds?.has(actor.id));
 }
 
 function pickOne<T>(items: readonly T[]): T {
@@ -104,6 +133,68 @@ function getTaskSpeedFactor(settings: AmongMatchSettings): number {
   if (settings.botTaskSpeed === 'slow') return 1.48;
   if (settings.botTaskSpeed === 'fast') return 0.62;
   return 1.0;
+}
+
+/** Natural Turkish locative suffix for ship room names (e.g. "Kafeterya'da", "Elektrik'te") */
+function roomIn(roomName: string): string {
+  const map: Record<string, string> = {
+    Kafeterya: "Kafeterya'da",
+    'Üst Motor': "Üst Motor'da",
+    'Alt Motor': "Alt Motor'da",
+    Reaktör: "Reaktör'de",
+    Güvenlik: "Güvenlik'te",
+    Revir: "Revir'de",
+    Elektrik: "Elektrik'te",
+    Depo: "Depo'da",
+    Yönetim: "Yönetim'de",
+    'Silah & O₂': "Silah & O₂'de",
+    Köprü: "Köprü'de",
+    Koridor: 'koridorda',
+  };
+  return map[roomName] ?? `${roomName} bölgesinde`;
+}
+
+function roomWasIn(roomName: string): string {
+  const map: Record<string, string> = {
+    Kafeterya: "Kafeterya'daydım",
+    'Üst Motor': "Üst Motor'daydım",
+    'Alt Motor': "Alt Motor'daydım",
+    Reaktör: "Reaktör'deydim",
+    Güvenlik: "Güvenlik'teydim",
+    Revir: "Revir'deydim",
+    Elektrik: "Elektrik'teydim",
+    Depo: "Depo'daydım",
+    Yönetim: "Yönetim'deydim",
+    'Silah & O₂': "Silah & O₂'deydim",
+    Köprü: "Köprü'deydim",
+    Koridor: 'koridordaydım',
+  };
+  return map[roomName] ?? `${roomName} tarafındaydım`;
+}
+
+function roomFrom(roomName: string): string {
+  const map: Record<string, string> = {
+    Kafeterya: "Kafeterya'dan",
+    'Üst Motor': "Üst Motor'dan",
+    'Alt Motor': "Alt Motor'dan",
+    Reaktör: "Reaktör'den",
+    Güvenlik: "Güvenlik'ten",
+    Revir: "Revir'den",
+    Elektrik: "Elektrik'ten",
+    Depo: "Depo'dan",
+    Yönetim: "Yönetim'den",
+    'Silah & O₂': "Silah & O₂'den",
+    Köprü: "Köprü'den",
+    Koridor: 'koridordan',
+  };
+  return map[roomName] ?? `${roomName} bölgesinden`;
+}
+
+function visualTaskProofText(kind?: TaskKind): string {
+  if (kind === 'clear_asteroids') return 'Silah odasında lazerle meteor vurdu';
+  if (kind === 'prime_shields') return 'Kalkanları ateşleyip gemi ışıklarını yaktı';
+  if (kind === 'empty_chute') return "Depo'da çöp kapağını açıp uzaya boşalttı";
+  return "Revir'de sağlık taraması yaptı";
 }
 
 export function queueBotReply(
@@ -130,6 +221,7 @@ export function createBotBrain(simTime: number, seedIndex = 0): BotBrain {
     goalY: 215,
     goalTaskId: null,
     goalSabotagePanelId: null,
+    holdingReactorPanelId: null,
     activeTaskId: null,
     taskWorkEndsAt: 0,
     habitEndsAt: 0,
@@ -148,11 +240,17 @@ export function createBotBrain(simTime: number, seedIndex = 0): BotBrain {
     lastRoomName: 'Kafeterya',
     recentRooms: [{ roomName: 'Kafeterya', at: simTime }],
     sightings: new Map(),
+    timeline: [],
     sawKillTargetIds: new Set(),
     sawVentTargetIds: new Set(),
     killReports: [],
     ventReports: [],
     clearedIds: new Set(),
+    clearedVisualTasks: new Map(),
+    jesterBaitIds: new Set(),
+    duplicateSightingName: null,
+    lastObservedTaskWatch: new Map(),
+    flaggedFakeTaskIds: new Set(),
     suspicion: {},
     claimedRoomsInMeeting: new Map(),
     meetingSpoke: false,
@@ -163,6 +261,8 @@ export function createBotBrain(simTime: number, seedIndex = 0): BotBrain {
     pendingReplies: [],
     defendedCount: 0,
     lastReplyAt: 0,
+    deductionEvaluatedAt: -1,
+    detectiveLeadLine: null,
   };
 }
 
@@ -172,12 +272,25 @@ export function clearRoundWitnessReports(brain: BotBrain): void {
   brain.sawKillTargetIds.clear();
   brain.sawVentTargetIds.clear();
   brain.sightings.clear();
+  brain.timeline = [];
+  brain.duplicateSightingName = null;
+  brain.lastObservedTaskWatch.clear();
+  brain.flaggedFakeTaskIds.clear();
   brain.activeTaskId = null;
+  brain.holdingReactorPanelId = null;
   brain.taskWorkEndsAt = 0;
   brain.habitMode = 'task';
   brain.buddyTargetId = null;
   brain.stalkTargetId = null;
+  brain.detectiveLeadLine = null;
+  brain.deductionEvaluatedAt = -1;
   brain.recentRooms = [{ roomName: 'Kafeterya', at: 0 }];
+  // Gently decay residual soft suspicions across rounds while keeping hard clears
+  for (const id of Object.keys(brain.suspicion)) {
+    if (brain.suspicion[id] > 0) {
+      brain.suspicion[id] *= 0.55;
+    }
+  }
 }
 
 export function resetBotForMeeting(
@@ -190,6 +303,7 @@ export function resetBotForMeeting(
   brain.path = [];
   brain.goalTaskId = null;
   brain.goalSabotagePanelId = null;
+  brain.holdingReactorPanelId = null;
   brain.activeTaskId = null;
   brain.taskWorkEndsAt = 0;
   brain.habitEndsAt = 0;
@@ -203,18 +317,19 @@ export function resetBotForMeeting(
   brain.claimedRoomsInMeeting.clear();
   brain.defendedCount = 0;
   brain.lastReplyAt = 0;
+  brain.deductionEvaluatedAt = -1;
+  brain.detectiveLeadLine = null;
 
   const isFastTest = discussionSec <= 5;
-  const hasUrgentReport = brain.killReports.length > 0 || brain.ventReports.length > 0;
+  const hasUrgentReport =
+    brain.killReports.length > 0 || brain.ventReports.length > 0 || Boolean(brain.duplicateSightingName);
   if (isFastTest) {
     brain.meetingSpeakAt = hasUrgentReport
       ? simTime + 0.7 + Math.random() * 0.6
       : simTime + 1.0 + botIndex * 0.35 + Math.random() * 0.5;
   } else if (hasUrgentReport) {
-    // Urgent eyewitness speaks right after the 2.2s Report/Emergency splash finishes!
     brain.meetingSpeakAt = simTime + 3.0 + Math.random() * 1.1;
   } else {
-    // Calm, readable human-paced staggered conversation (roughly 1 bot every ~2.8–3.8s!)
     const baseDelay = 3.8 + botIndex * 3.1;
     const jitter = Math.random() * 1.4;
     const personalityShift =
@@ -228,7 +343,6 @@ export function resetBotForMeeting(
       simTime + Math.min(maxWindow, Math.max(3.6, baseDelay + jitter + personalityShift));
   }
 
-  // Ensure bots finish voting swiftly enough for short-discussion games & unit tests while feeling natural in live games
   const voteSpread = isFastTest ? 3.2 : 11.5;
   brain.meetingVoteAt = simTime + discussionSec + (isFastTest ? 1.1 : 2.2) + Math.random() * voteSpread;
 }
@@ -238,11 +352,12 @@ export function getTypingBotsForMeeting(
   actors: AmongActor[],
   simTime: number,
   meeting: MeetingState,
+  botTakeoverIds?: Set<string>,
 ): { id: string; name: string; colorId: string }[] {
   if (meeting.resolved || meeting.voteRevealEndsAt !== null) return [];
   const typing: { id: string; name: string; colorId: string }[] = [];
   for (const a of actors) {
-    if (!a.isBot || !a.alive) continue;
+    if (!isBotControlled(a, botTakeoverIds) || !a.alive) continue;
     const b = brains.get(a.id);
     if (!b) continue;
     const aboutToOpen = !b.meetingSpoke && b.meetingSpeakAt - simTime <= 2.1 && b.meetingSpeakAt > simTime;
@@ -259,21 +374,24 @@ export function getTypingBotsForMeeting(
 export function recordWitnessEvent(
   brains: Map<string, BotBrain>,
   actors: AmongActor[],
-  eventType: 'kill' | 'vent' | 'medbay',
+  eventType: 'kill' | 'vent' | 'medbay' | 'visual_task',
   culprit: AmongActor,
   lockedDoors: LockedDoor[],
   lightsOut: boolean,
   victimId?: string,
+  visualTaskKind?: TaskKind,
+  botTakeoverIds?: Set<string>,
 ): void {
-  const maxDist = lightsOut ? 175 : 345;
+  const maxDist = lightsOut ? 175 : 355;
   // Witness ONLY sees the DISGUISED appearance if culprit is shapeshifted — NEVER leaks real identity!
   const seenId = culprit.disguise ? culprit.disguise.targetId : culprit.id;
   const seenName = culprit.disguise ? culprit.disguise.name : culprit.name;
   const seenColorId = culprit.disguise ? culprit.disguise.colorId : culprit.colorId;
+  const isVisualClear = eventType === 'medbay' || eventType === 'visual_task';
 
   for (const witness of actors) {
-    if (!witness.isBot || !witness.alive || witness.id === culprit.id) continue;
-    if (witness.team === 'impostor' && eventType !== 'medbay') continue;
+    if (!isBotControlled(witness, botTakeoverIds) || !witness.alive || witness.id === culprit.id) continue;
+    if (witness.team === 'impostor' && !isVisualClear) continue;
     const brain = brains.get(witness.id);
     if (!brain) continue;
 
@@ -281,7 +399,7 @@ export function recordWitnessEvent(
     let sawEvent = hasLineOfSight(witness.x, witness.y, culprit.x, culprit.y, maxDist, lockedDoors);
     if (!sawEvent && witness.watchingCameras && !lightsOut) {
       sawEvent = SECURITY_CAMERAS.some(
-        (cam) => Math.hypot(cam.x - culprit.x, cam.y - culprit.y) <= 230,
+        (cam) => Math.hypot(cam.x - culprit.x, cam.y - culprit.y) <= 235,
       );
     }
     if (!sawEvent) continue;
@@ -313,8 +431,9 @@ export function recordWitnessEvent(
         brain.sawVentTargetIds.add(seenId);
         brain.suspicion[seenId] = (brain.suspicion[seenId] ?? 0) + 54;
       }
-    } else if (eventType === 'medbay') {
+    } else if (isVisualClear) {
       brain.clearedIds.add(culprit.id);
+      brain.clearedVisualTasks.set(culprit.id, visualTaskKind ?? 'medbay_scan');
       brain.suspicion[culprit.id] = Math.min(0, (brain.suspicion[culprit.id] ?? 0) - 65);
     }
   }
@@ -343,17 +462,39 @@ function buildDefenseLine(
     )
     .sort((a, b) => b.at - a.at)[0];
   const witnessHint = recentSight
-    ? `${recentSight.displayName} beni ${recentSight.roomName} tarafında görmüş olmalı`
+    ? `${recentSight.displayName} beni ${roomIn(recentSight.roomName)} görmüş olmalı`
     : 'görev başındaydım';
   const completedTaskCount = bot.tasks.filter((t) => t.completed).length;
 
+  // Jester bot intentionally acts slightly cagey/suspicious when pressed!
+  if (bot.role === 'jester') {
+    if (kind === 'vouch') {
+      return pickOne([
+        `Yani evet, temizim sayılır... galiba.`,
+        `Sağ ol ${spName} ama bana o kadar da kefil olma istersen.`,
+      ]);
+    }
+    if (kind === 'question') {
+      return pickOne([
+        `Şey... ${roomWasIn(room)} ama tam ne yaptığımı sorma, biraz kafam karıştı.`,
+        `Koridorda dolanıyordum işte ${spName}, görev paneli açılmadı sanki.`,
+        `Benim bulunduğum yerde kimse yoktu, isterseniz şüphelenebilirsiniz.`,
+      ]);
+    }
+    return pickOne([
+      `Ne yani hemen beni mi suçluyorsunuz?! İsterseniz atın da görün o zaman!`,
+      `Ben hiçbir şey yapmadım... ya da gördüğün şey düşündüğün gibi değil ${spName}.`,
+      `Kanıtın yok ama bana oy verecekseniz verin, uğraşamayacağım.`,
+    ]);
+  }
+
   if (kind === 'vouch') {
     return pickOne([
-      `Sağ ol ${spName}, gerçekten temizim — beraber gezelim sonraki tur.`,
+      `Sağ ol ${spName}, gerçekten temizim — sonraki tur beraber gezelim.`,
       `Teşekkürler ${spName}, ikimiz birbirimizi kollayalım.`,
-      `Aynen öyle ${spName}, görevlerimi yapıyorum sadece.`,
+      `Aynen öyle ${spName}, sadece görevlerimi yapıyorum.`,
       `Eyvallah ${spName}, ben de sana güveniyorum.`,
-      `Süper, en azından birbirimizden eminiz ${spName}!`,
+      `Harika, en azından birbirimizden eminiz ${spName}!`,
     ]);
   }
 
@@ -361,37 +502,37 @@ function buildDefenseLine(
     if (bot.team === 'crew') {
       if (brain.personality === 'detective' || brain.personality === 'observer') {
         return pickOne([
-          `En son ${room} odasındaydım (${completedTaskCount} görev bitti). ${recentSight ? `${recentSight.displayName} ise ${recentSight.roomName} yönüne gidiyordu.` : 'Etrafta garip biri yoktu.'}`,
-          `${room} bölgesindeydim, hatta biraz önce etrafı kontrol ettim. ${spName}, sen hangi odadaydın?`,
-          `Ben ${room} tarafındaydım, ${witnessHint}. Cesede en yakın kim vardı bakalım.`,
+          `En son ${roomWasIn(room)} (${completedTaskCount} görev bitti). ${recentSight ? `${recentSight.displayName} de ${roomIn(recentSight.roomName)} görünüyordu.` : 'Etrafta garip biri yoktu.'}`,
+          `${roomWasIn(room)}, koridorları kontrol ediyordum. ${spName}, sen neredeydin?`,
+          `Ben ${roomWasIn(room)}, ${witnessHint}. Cesede en yakın kim vardı bakalım.`,
         ]);
       }
       if (brain.personality === 'anxious') {
         return pickOne([
-          `Yeminle ${room} odasındaydım, ışıklardan beri tedirginim zaten!`,
-          `${room} civarındaydım ${spName}, kimseyi takip etmedim! ${recentSight ? `${recentSight.displayName} geçti yanımdan.` : ''}`.trim(),
-          `Kendi görevimi yapmaya çalışıyordum (${room}), lütfen bana yüklenmeyin!`,
+          `Yemin ederim ${roomWasIn(room)}, ışıklar kesildiğinden beri tedirginim zaten!`,
+          `${roomWasIn(room)} ${spName}, kimseyi takip etmedim! ${recentSight ? `${recentSight.displayName} geçti yanımdan.` : ''}`.trim(),
+          `Kendi görevimi bitirmeye çalışıyordum (${room}), lütfen bana yüklenmeyin!`,
         ]);
       }
       return pickOne([
-        `Ben ${room} odasındaydım, şimdiye kadar ${completedTaskCount} görev bitirdim.`,
+        `Ben ${roomWasIn(room)}, şimdiye kadar ${completedTaskCount} görev bitirdim.`,
         recentSight
-          ? `${room} tarafındaydım, en son ${recentSight.displayName}'i ${recentSight.roomName} civarında gördüm.`
-          : `${room} bölgesindeydim, etrafta pek kimse yoktu.`,
-        `Kendi görevlerimle uğraşıyordum, en son ${room} odasından çıktım.`,
-        `Ben masumum, ${room} odasında ${witnessHint}.`,
-        `${room} civarındaydım. Senin konumun neresiydi ${spName}?`,
+          ? `${roomWasIn(room)}, en son ${recentSight.displayName} ${roomIn(recentSight.roomName)} göründü.`
+          : `${roomWasIn(room)}, etrafta pek kimse yoktu.`,
+        `Kendi görevlerimle uğraşıyordum, az önce ${roomFrom(room)} çıktım.`,
+        `Ben masumum, ${roomWasIn(room)} ve ${witnessHint}.`,
+        `${roomWasIn(room)}. Senin konumun neresiydi ${spName}?`,
       ]);
     }
     // Impostor calm alibi bluff
     return pickOne([
-      `Ben ${room} odasında kablolarla uğraşıyordum, ortalık sakindi.`,
+      `Ben ${roomIn(room)} kablolarla uğraşıyordum, ortalık sakindi.`,
       recentSight
-        ? `${room} tarafındaydım, ${recentSight.displayName} de ${recentSight.roomName} civarından geçiyordu.`
-        : `${room} koridorundaydım, cesede çok uzaktaydım.`,
-      `Görev panelindeydim, en son ${room} odasından çıktım ${spName}.`,
+        ? `${roomWasIn(room)}, ${recentSight.displayName} de ${roomIn(recentSight.roomName)} dolaşıyordu.`
+        : `${roomWasIn(room)}, cesede oldukça uzaktaydım.`,
+      `Görev panelindeydim, az önce ${roomFrom(room)} çıktım ${spName}.`,
       `Normal görevlerimi yapıyorum ${spName}, neden özellikle bana sordun?`,
-      `${room} odasındaydım, başka biri de oraya yakındı sanki.`,
+      `${roomWasIn(room)}, başka biri de yakından geçti sanki.`,
       `Ben temizim ${spName}, asıl senin kimi gördüğünü merak ettim.`,
     ]);
   }
@@ -400,7 +541,7 @@ function buildDefenseLine(
   if (bot.team === 'crew') {
     if (kind === 'vent' && bot.role === 'engineer') {
       return pickOne([
-        `Hey durun! Ben MÜHENDİSİM, havalandırmayı görev için kullanabiliyorum!`,
+        `Durun! Ben MÜHENDİSİM, havalandırmayı görev için kullanabiliyorum!`,
         `Sakin olun, ben Mühendisim! Menfezden çıkınca hemen Sahtekâr sanmayın.`,
         `Doğru gördün ${spName} ama ben Mühendisim, rolüm gereği havalandırma kullanabiliyorum!`,
         `Beni atmayın! Mühendis olduğum için havalandırmaya girdim, kesinlikle Mürettebatım!`,
@@ -409,57 +550,57 @@ function buildDefenseLine(
     if (kind === 'vent') {
       return pickOne([
         `Ne havalandırması ${spName}?! Biri benim kılığıma girmiştir, Şekil Değiştiren var!`,
-        `İmkansız! Ben ${room} odasındaydım, havalandırmadan çıkan ben değildim!`,
+        `İmkânsız! Ben ${roomWasIn(room)}, havalandırmadan çıkan ben değildim!`,
         `Kesinlikle ben değildim ${spName}, Şekil Değiştiren beni taklit etmiş olmalı!`,
-        `Yalan söyleme ${spName}, ben görev yapıyordum! Havalandırma falan kullanmadım.`,
-        `Bir dakika, o sırada ${room} bölgesindeydim — ${witnessHint}!`,
+        `Yanlış gördün ${spName}, ben görev yapıyordum! Havalandırma kullanmadım.`,
+        `Bir dakika, o sırada ${roomWasIn(room)} — ${witnessHint}!`,
       ]);
     }
     if (brain.personality === 'aggressive') {
       return pickOne([
-        `Ne alaka ${spName}?! Ben ${room} odasındaydım, asıl sen hedef saptırıyorsun!`,
-        `Boş yapma ${spName}! Kanıtın yok, ${completedTaskCount} görev bitirdim bile!`,
-        `Beni atarsanız sonraki tur ilk ${spName}'i fırlatın, ben kesin temizim!`,
+        `Ne alaka ${spName}?! Ben ${roomWasIn(room)}, asıl sen hedef saptırıyorsun!`,
+        `Boşuna suçlama ${spName}! Kanıtın yok, ${completedTaskCount} görev bitirdim bile!`,
+        `Beni atarsanız sonraki tur ilk ${spName} fırlatılsın, ben kesin temizim!`,
       ]);
     }
     if (brain.personality === 'anxious') {
       return pickOne([
-        `Hayır hayır ben değilim! Yemin ederim ${room} odasındaydım, lütfen atmayın!`,
-        `Neden hep ben şüpheli oluyorum?! ${room} tarafında ${witnessHint}!`,
+        `Hayır ben değilim! Yemin ederim ${roomWasIn(room)}, lütfen boşuna atmayın!`,
+        `Neden hep ben şüpheli oluyorum?! ${roomIn(room)} ${witnessHint}!`,
         `Şekil Değiştiren benim kılığıma girmiş olabilir ${spName}, gerçekten masumum!`,
       ]);
     }
     return pickOne([
-      `Hayır kesinlikle ben değilim! ${room} odasında görev yapıyordum!`,
+      `Hayır, kesinlikle ben değilim! ${roomIn(room)} görev yapıyordum!`,
       `Beni boşuna atmayın, ben Mürettebatım! ${completedTaskCount} görev bitirdim bile.`,
       `${spName} yanlış görüyorsun! Biri kılığıma girmiş olabilir, Şekil Değiştiren'i unutmayın.`,
-      `Ben olsam neden buraya geleyim? ${room} tarafında ${witnessHint}.`,
+      `Ben olsam neden buraya geleyim? ${roomIn(room)} ${witnessHint}.`,
       `Kanıtın olmadan suçlama ${spName}! Beni atarsanız Sahtekâr kazanacak.`,
       `Durun hemen oy vermeyin! ${spName}, beni tam nerede ve kiminle gördün?`,
-      `Eğer beni atarsanız sonraki tur ${spName}'e dikkat edin, ben temizim!`,
+      `Eğer beni atarsanız sonraki tur ${spName} kontrol edilsin, ben temizim!`,
     ]);
   }
 
   // Impostor smooth bluff & counter-accusation!
   if (kind === 'vent') {
     return pickOne([
-      `Saçmalama ${spName}, ben Mühendisim! Havalandırmadan kestirme geçtim.`,
+      `Abartma ${spName}, ben Mühendisim! Havalandırmadan kestirme geçtim.`,
       `Ne?! Ben menfez falan kullanmadım, Şekil Değiştiren benim kılığıma girmiştir!`,
-      `${spName} iftira atıyor! O sırada ${room} odasındaydım, bence asıl ${spName} Sahtekâr!`,
+      `${spName} iftira atıyor! O sırada ${roomWasIn(room)}, bence asıl ${spName} Sahtekâr!`,
       `Yanlış renk gördün ${spName}, beni atarsanız maçı kaybedersiniz.`,
-      `Ben ${room} tarafındaydım, ${spName} neden sürekli beni hedef alıyor?`,
+      `Ben ${roomWasIn(room)}, ${spName} neden sürekli beni hedef alıyor?`,
     ]);
   }
   return pickOne([
-    `Bana iftira atıyorsun ${spName}! Ben ${room} odasında görev başındaydım.`,
+    `Bana iftira atıyorsun ${spName}! Ben ${roomIn(room)} görev başındaydım.`,
     `Asıl ${spName} çok şüpheli, beni hedef gösterip kendi izini kaybettiriyor!`,
     `Kesinlikle ben değilim! Şekil Değiştiren varsa benim kılığıma girmiştir.`,
     `Kanıtın yok ${spName}! Boşuna beni atıp Sahtekâra maçı vermeyin.`,
-    `Çok komik ${spName}, ben ${room} tarafında ${witnessHint}. Bence sen kendin Sahtekârsın!`,
+    `Çok garip ${spName}, ben ${roomIn(room)} ${witnessHint}. Bence sen kendin Sahtekârsın!`,
     `Ben temizim arkadaşlar, ${spName} kendi yaptığı suçu bana atmaya çalışıyor!`,
-    `Bana inanmıyorsanız atın ama sonra ${spName}'in Sahtekâr olduğunu göreceksiniz.`,
+    `Bana inanmıyorsanız atın ama sonra ${spName} Sahtekâr çıkınca pişman olursunuz.`,
     `Bu tur beni atmak büyük hata olur, ${spName} çok aceleci suçluyor!`,
-    `Ben ${room} odasındaydım, ${spName} yalan söylüyor. Bence oylar ona gitmeli.`,
+    `Ben ${roomWasIn(room)}, ${spName} yalan söylüyor. Bence oylar ona gitmeli.`,
   ]);
 }
 
@@ -512,12 +653,13 @@ export function applyClaimToBotBrains(
   simTime = 0,
   allowReplies = true,
   claimedRoomName?: string,
+  botTakeoverIds?: Set<string>,
 ): void {
   const speaker = actors.find((a) => a.id === speakerId);
   let debateJumpIns = 0;
 
   for (const bot of actors) {
-    if (!bot.isBot || !bot.alive || bot.id === speakerId) continue;
+    if (!isBotControlled(bot, botTakeoverIds) || !bot.alive || bot.id === speakerId) continue;
     const brain = brains.get(bot.id);
     if (!brain) continue;
 
@@ -537,7 +679,7 @@ export function applyClaimToBotBrains(
           queueBotReply(
             brain,
             simTime,
-            `Bir dakika! ${speaker.name} yalan söylüyor, onu az önce ${speakerSight.roomName} tarafında gördüm!`,
+            `Bir dakika! ${speaker.name} yalan söylüyor, onu az önce ${roomIn(speakerSight.roomName)} gördüm!`,
             2.1 + Math.random() * 1.4,
           );
           continue;
@@ -547,18 +689,23 @@ export function applyClaimToBotBrains(
           simTime - speakerSight.at <= 18 &&
           speakerSight.roomName === claimedRoomName &&
           speaker &&
+          (brain.suspicion[speakerId] ?? 0) < 35 &&
           Math.random() < 0.55
         ) {
-          brain.suspicion[speakerId] = (brain.suspicion[speakerId] ?? 0) - 18;
+          brain.suspicion[speakerId] = (brain.suspicion[speakerId] ?? 0) - 22;
           debateJumpIns += 1;
           queueBotReply(
             brain,
             simTime,
-            `Doğruluyorum, ${speaker.name} gerçekten ${claimedRoomName} tarafındaydı.`,
+            `Doğruluyorum, ${speaker.name} gerçekten ${roomIn(claimedRoomName)} bulunuyordu.`,
             2.2 + Math.random() * 1.4,
           );
           continue;
         }
+      }
+      // Only softly lower suspicion on unaccused speakers stating a room alibi
+      if (bot.team === 'crew' && !brain.sawKillTargetIds.has(speakerId) && (brain.suspicion[speakerId] ?? 0) < 40) {
+        brain.suspicion[speakerId] = Math.max(-10, (brain.suspicion[speakerId] ?? 0) - 8);
       }
     }
 
@@ -575,7 +722,7 @@ export function applyClaimToBotBrains(
         claimKind === 'kill_saw' && bot.team === 'crew'
           ? pickOne([
               `NE?! Ben kimseyi öldürmedim ${speaker?.name ?? ''}! Kesin Şekil Değiştiren benim kılığıma girdi!`,
-              `Yeminle ben değildim! Ben ${brain.lastRoomName} odasındaydım, ${speaker?.name ?? 'sen'} Şekil Değiştiren'i gördün!`,
+              `Yeminle ben değildim! Ben ${roomWasIn(brain.lastRoomName)}, ${speaker?.name ?? 'sen'} Şekil Değiştiren'i gördün!`,
               `Durun hemen atmayın! Ben masumum, ${speaker?.name ?? 'biri'} bana iftira atıyor ya da kılığıma girildi!`,
             ])
           : buildDefenseLine(bot, brain, speaker, actors, defKind);
@@ -583,7 +730,7 @@ export function applyClaimToBotBrains(
       continue;
     }
 
-    // Another innocent bot who cleared the accused target jumps in to vouch!
+    // Another innocent bot who cleared the accused target via visual task jumps in to vouch!
     if (
       allowReplies &&
       targetId &&
@@ -595,12 +742,13 @@ export function applyClaimToBotBrains(
       const tActor = actors.find((a) => a.id === targetId);
       if (tActor) {
         debateJumpIns += 1;
+        const proof = visualTaskProofText(brain.clearedVisualTasks.get(targetId));
         queueBotReply(
           brain,
           simTime,
           claimKind === 'kill_saw'
-            ? `Bekleyin! ${formatColorName(tActor)} Revir'de tarama yaptı, temiz! Şekil Değiştiren onun kılığına girmiş olabilir!`
-            : `Hayır durun, ${formatColorName(tActor)} Revir'de tarama yaptı, kesin temiz!`,
+            ? `Bekleyin! ${formatColorName(tActor)} ${proof}, kesin temiz! Şekil Değiştiren onun kılığına girmiş olabilir!`
+            : `Hayır durun, ${formatColorName(tActor)} ${proof}, kesinlikle masum!`,
           2.2 + Math.random() * 1.4,
         );
       }
@@ -623,7 +771,7 @@ export function applyClaimToBotBrains(
           brain,
           simTime,
           sight
-            ? `${speaker?.name ?? 'Sen'} haklı olabilir, ben de ${tActor.name}'i ${sight.roomName} yakınında gördüm — oyum ona!`
+            ? `${speaker?.name ?? 'Haklısın'}, ben de ${tActor.name} oyuncusunu ${roomIn(sight.roomName)} gördüm — oyum ona!`
             : pickOne([
                 `Eğer gözünle gördüysen ${speaker?.name ?? ''}, oyum ${tActor.name} yönünde! Yanlış çıkarsa sonraki tur sana bakarız.`,
                 `Tamam ${speaker?.name ?? 'kaptan'}, net tanıklık varsa ${formatColorName(tActor)} atılsın!`,
@@ -638,8 +786,8 @@ export function applyClaimToBotBrains(
           simTime,
           pickOne([
             `Katılıyorum, ${tActor.name} bana da çok garip gelmişti!`,
-            `Evet, ${formatColorName(tActor)} az önce benim yanımdan da şüpheli geçti.`,
-            `${speaker?.name ?? 'Haklı'} bence doğru söylüyor, oyum ${tActor.name} yönünde.`,
+            `Evet, ${formatColorName(tActor)} az önce yanımdan şüpheli bir şekilde geçti.`,
+            `${speaker?.name ?? 'Doğru'} haklı olabilir, oyum ${tActor.name} yönünde.`,
           ]),
           2.6 + Math.random() * 1.6,
         );
@@ -647,10 +795,9 @@ export function applyClaimToBotBrains(
     }
 
     if (bot.team === 'impostor') {
-      // Impostor bots pile onto accused crewmates to survive!
       if (targetId && (claimKind === 'kill_saw' || claimKind === 'accuse' || claimKind === 'vent_saw')) {
         const target = actors.find((a) => a.id === targetId);
-        if (target && target.team === 'crew') {
+        if (target && target.team !== 'impostor') {
           brain.suspicion[targetId] =
             (brain.suspicion[targetId] ?? 0) + (claimKind === 'kill_saw' ? 48 : 30);
         }
@@ -658,7 +805,9 @@ export function applyClaimToBotBrains(
       continue;
     }
 
-    const isHumanSpeaker = Boolean(speaker && !speaker.isBot);
+    if (bot.team === 'neutral') continue;
+
+    const isHumanSpeaker = Boolean(speaker && !isBotControlled(speaker, botTakeoverIds));
     const trustMultiplier = brain.clearedIds.has(speakerId)
       ? 1.45
       : isHumanSpeaker
@@ -673,7 +822,6 @@ export function applyClaimToBotBrains(
 
     if (targetId && targetId !== bot.id) {
       if (claimKind === 'kill_saw') {
-        // Eyewitness murder claim carries massive weight so bots really think & vote on it!
         brain.suspicion[targetId] = (brain.suspicion[targetId] ?? 0) + 68 * trustMultiplier;
       } else if (claimKind === 'vent_saw') {
         brain.suspicion[targetId] = (brain.suspicion[targetId] ?? 0) + 42 * trustMultiplier;
@@ -701,9 +849,7 @@ const COLOR_SYNONYMS: Record<string, string[]> = {
   brown: ['kahve', 'brown'],
 };
 
-/** Deep Turkish NLP free-text chat analyzer: parses eyewitness kills, vents, shapeshifter warnings,
- *  accusations, negated vouches, room alibis, skip suggestions, self-defense, and questions so bots
- *  genuinely reason and vote according to EVERY message the player writes! */
+/** Deep Turkish NLP free-text chat analyzer */
 export function parseFreeChatForBots(
   brains: Map<string, BotBrain>,
   actors: AmongActor[],
@@ -712,10 +858,13 @@ export function parseFreeChatForBots(
   simTime = 0,
   allowReplies = true,
   isBotSpeaker = false,
+  settings?: AmongMatchSettings,
+  botTakeoverIds?: Set<string>,
 ): void {
   const norm = normalizeTurkish(rawText);
   if (!norm) return;
   const speaker = actors.find((a) => a.id === speakerId);
+  const isDetectiveMode = settings?.botDifficulty === 'detective';
 
   const killSawPhrases = [
     'onumde oldur', 'gozumun onunde', 'gozumle gordum', 'oldurdugunu gordum', 'oldururken',
@@ -747,6 +896,14 @@ export function parseFreeChatForBots(
     'ben degilim', 'ben yapmadim', 'yemin ederim', 'kanitin ne', 'neden ben',
     'bana inan', 'ben masumum', 'ben temizim',
   ];
+  const visualOfferPhrases = [
+    'tarama yapabilirim', 'taramam var', 'meteor gorevim', 'kalkan gorevim',
+    'cop gorevim', 'gelin izleyin', 'beni izleyin', 'gorsel gorev',
+  ];
+  const jesterBaitPhrases = [
+    'beni atin', 'bana oy verin', 'beni firlatin', 'ben katilim atin', 'ben sahtekarim atin',
+    'oylar bana', 'beni oylayin',
+  ];
   const questionPhrases = [
     'nerede', 'nerde', 'neredeydin', 'ne yaptin', 'ne yapiyordun', 'sen misin',
     'soyle', 'anlat', 'kimleydin', 'nereye', 'kim buldu', 'kim vardi', 'ne oldu',
@@ -759,6 +916,8 @@ export function parseFreeChatForBots(
   const isAccuse = accusePhrases.some((w) => norm.includes(w));
   const isSkip = skipPhrases.some((w) => norm.includes(w));
   const isSelfDefense = selfDefensePhrases.some((w) => norm.includes(w));
+  const isVisualOffer = visualOfferPhrases.some((w) => norm.includes(w));
+  const isJesterBait = jesterBaitPhrases.some((w) => norm.includes(w));
   const isQuestion = questionPhrases.some((w) => norm.includes(w)) || rawText.includes('?');
   const mentionedRoom = detectMentionedRoom(norm);
 
@@ -770,7 +929,33 @@ export function parseFreeChatForBots(
     norm.includes('atmayin') ||
     norm.includes('oy vermeyin');
 
-  // 1. Speaker states their own alibi room ("Ben Elektrik odasındaydım" / "Güvenlikteydim")
+  // 0. Obvious Jester Bait Detection ("beni atın!")
+  if (isJesterBait && settings?.enableJester !== false) {
+    let warned = 0;
+    for (const bot of actors) {
+      if (!isBotControlled(bot, botTakeoverIds) || !bot.alive || bot.id === speakerId || bot.team !== 'crew') {
+        continue;
+      }
+      const brain = brains.get(bot.id);
+      if (!brain) continue;
+      if (isDetectiveMode || brain.personality === 'detective' || brain.personality === 'calm') {
+        brain.jesterBaitIds.add(speakerId);
+        brain.suspicion[speakerId] = Math.min(-15, (brain.suspicion[speakerId] ?? 0) - 42);
+        if (allowReplies && warned < 1 && speaker) {
+          warned += 1;
+          queueBotReply(
+            brain,
+            simTime,
+            `Durun! ${speaker.name} bilerek kendini attırmaya çalışıyor, Soytarı olabilir — sakın ona oy vermeyin!`,
+            1.7 + Math.random() * 1.0,
+          );
+        }
+      }
+    }
+    if (warned > 0) return;
+  }
+
+  // 1. Speaker states their own alibi room ("Ben Elektrik'teydim" / "Güvenlikteydim")
   if (
     mentionedRoom &&
     (norm.includes('ben ') ||
@@ -791,14 +976,37 @@ export function parseFreeChatForBots(
       simTime,
       allowReplies,
       mentionedRoom,
+      botTakeoverIds,
     );
+  }
+
+  // 1.5. Speaker offers a visual task proof ("Revir'de tarama yapabilirim, gelin izleyin")
+  if (!isBotSpeaker && isVisualOffer) {
+    let replied = 0;
+    for (const bot of actors) {
+      if (!isBotControlled(bot, botTakeoverIds) || !bot.alive || bot.id === speakerId || bot.team !== 'crew') {
+        continue;
+      }
+      const brain = brains.get(bot.id);
+      if (!brain || brain.sawKillTargetIds.has(speakerId)) continue;
+      brain.suspicion[speakerId] = Math.max(-10, (brain.suspicion[speakerId] ?? 0) - 24);
+      if (allowReplies && replied < 1 && speaker) {
+        replied += 1;
+        queueBotReply(
+          brain,
+          simTime,
+          `Tamam ${speaker.name}, bu tur seni atmayalım — sonraki tur gelip görsel görevini izleyeceğim.`,
+          1.8 + Math.random() * 1.1,
+        );
+      }
+    }
   }
 
   // 2. Shapeshifter warning ("iki tane sarı gördüm" / "şekil değiştiren var") -> bots soften blind votes!
   if (isShapeshift && !isBotSpeaker) {
     let reacted = 0;
     for (const bot of actors) {
-      if (!bot.isBot || !bot.alive || bot.id === speakerId) continue;
+      if (!isBotControlled(bot, botTakeoverIds) || !bot.alive || bot.id === speakerId) continue;
       const brain = brains.get(bot.id);
       if (!brain) continue;
       if (bot.team === 'crew') {
@@ -848,19 +1056,50 @@ export function parseFreeChatForBots(
         a.id,
         simTime,
         !isBotSpeaker && allowReplies,
+        undefined,
+        botTakeoverIds,
       );
     } else if (isKillSaw) {
-      applyClaimToBotBrains(brains, actors, speakerId, 'kill_saw', a.id, simTime, canReplyHere);
+      applyClaimToBotBrains(
+        brains,
+        actors,
+        speakerId,
+        'kill_saw',
+        a.id,
+        simTime,
+        canReplyHere,
+        undefined,
+        botTakeoverIds,
+      );
     } else if (isVent) {
-      applyClaimToBotBrains(brains, actors, speakerId, 'vent_saw', a.id, simTime, canReplyHere);
+      applyClaimToBotBrains(
+        brains,
+        actors,
+        speakerId,
+        'vent_saw',
+        a.id,
+        simTime,
+        canReplyHere,
+        undefined,
+        botTakeoverIds,
+      );
     } else if (isAccuse) {
-      applyClaimToBotBrains(brains, actors, speakerId, 'accuse', a.id, simTime, canReplyHere);
-    } else if (!isBotSpeaker && allowReplies && a.isBot) {
+      applyClaimToBotBrains(
+        brains,
+        actors,
+        speakerId,
+        'accuse',
+        a.id,
+        simTime,
+        canReplyHere,
+        undefined,
+        botTakeoverIds,
+      );
+    } else if (!isBotSpeaker && allowReplies && isBotControlled(a, botTakeoverIds)) {
       const brain = brains.get(a.id);
       if (brain) {
-        // Player named a specific bot with a room or question -> bot responds with alibi/context!
         const line = mentionedRoom
-          ? `Doğru, ${mentionedRoom} civarından geçtim ama görevimi yapıyordum ${speaker?.name ?? ''}.`
+          ? `Doğru, ${roomIn(mentionedRoom)} bulundum ama sadece görevimi yapıyordum ${speaker?.name ?? ''}.`
           : buildDefenseLine(a, brain, speaker, actors, isQuestion ? 'question' : 'question');
         queueBotReply(brain, simTime, line, 1.5 + Math.random() * 1.2);
       }
@@ -871,12 +1110,12 @@ export function parseFreeChatForBots(
   if (!isBotSpeaker && isSelfDefense && !matchedAnyActor) {
     let answered = 0;
     for (const bot of actors) {
-      if (!bot.isBot || !bot.alive || bot.id === speakerId) continue;
+      if (!isBotControlled(bot, botTakeoverIds) || !bot.alive || bot.id === speakerId) continue;
       const brain = brains.get(bot.id);
       if (!brain) continue;
       if (!brain.sawKillTargetIds.has(speakerId)) {
-        brain.suspicion[speakerId] = Math.max(0, (brain.suspicion[speakerId] ?? 0) - 14);
-        if (allowReplies && answered < 1 && (brain.suspicion[speakerId] ?? 0) >= 10) {
+        brain.suspicion[speakerId] = Math.max(0, (brain.suspicion[speakerId] ?? 0) - 20);
+        if (allowReplies && answered < 1 && (brain.suspicion[speakerId] ?? 0) >= 8) {
           answered += 1;
           queueBotReply(
             brain,
@@ -905,12 +1144,12 @@ export function parseFreeChatForBots(
   if (!isBotSpeaker && isSkip && !matchedAnyActor) {
     let replied = 0;
     for (const bot of actors) {
-      if (!bot.isBot || !bot.alive || bot.id === speakerId) continue;
+      if (!isBotControlled(bot, botTakeoverIds) || !bot.alive || bot.id === speakerId) continue;
       const brain = brains.get(bot.id);
       if (!brain) continue;
       if (brain.sawKillTargetIds.size === 0 && brain.sawVentTargetIds.size === 0) {
         for (const k of Object.keys(brain.suspicion)) {
-          brain.suspicion[k] = Math.max(0, (brain.suspicion[k] ?? 0) - 12);
+          brain.suspicion[k] = Math.max(0, (brain.suspicion[k] ?? 0) - 16);
         }
         if (allowReplies && replied < 1) {
           replied += 1;
@@ -919,7 +1158,7 @@ export function parseFreeChatForBots(
             simTime,
             pickOne([
               'Katılıyorum, net kanıt yok — bu tur atlayıp ikili dolaşalım.',
-              'Bence de skip en mantıklısı, boşuna masum kaybetmeyelim.',
+              'Bence de atlamak en mantıklısı, boşuna masum kaybetmeyelim.',
               'Tamam atlayalım ama herkes gözünü açık tutsun.',
             ]),
             1.8 + Math.random() * 1.2,
@@ -932,7 +1171,9 @@ export function parseFreeChatForBots(
 
   // 6. General question or free chat from human without naming a specific player -> 1–2 bots respond!
   if (!isBotSpeaker && allowReplies && !matchedAnyActor) {
-    const aliveBots = actors.filter((a) => a.isBot && a.alive && a.id !== speakerId);
+    const aliveBots = actors.filter(
+      (a) => isBotControlled(a, botTakeoverIds) && a.alive && a.id !== speakerId,
+    );
     const responderCount = isQuestion ? 2 : 1;
     const picked = aliveBots.sort(() => Math.random() - 0.5).slice(0, responderCount);
     picked.forEach((bot, idx) => {
@@ -961,20 +1202,104 @@ function pickBotDestination(
   brain.buddyTargetId = null;
   brain.stalkTargetId = null;
 
-  // 1. Living Crewmates prioritize active sabotages!
-  if (bot.team === 'crew' && sabotage && bot.alive) {
-    const unfixed = SABOTAGE_PANELS.filter(
-      (p) => p.kind === sabotage.kind && !sabotage.fixedPanels.includes(p.id),
-    );
-    if (unfixed.length > 0) {
-      const chosen = unfixed[Math.floor(Math.random() * unfixed.length)];
-      brain.habitMode = 'sabotage';
-      brain.goalSabotagePanelId = chosen.id;
-      brain.goalX = chosen.x;
-      brain.goalY = chosen.y;
-      brain.path = findWaypointPath(bot.x, bot.y, chosen.x, chosen.y);
+  // 0. Guardian Angel ghost shadows a vulnerable living Crewmate when Protect is ready!
+  if (!bot.alive && bot.role === 'guardian_angel' && bot.protectCooldown <= 3.5) {
+    const protectTarget = actors
+      .filter(
+        (a) =>
+          a.alive &&
+          a.id !== bot.id &&
+          !a.inVentId &&
+          a.protectedUntil <= simTime &&
+          (brain.suspicion[a.id] ?? 0) < 25,
+      )
+      .sort((a, b) => {
+        const aCleared = brain.clearedIds.has(a.id) ? -220 : 0;
+        const bCleared = brain.clearedIds.has(b.id) ? -220 : 0;
+        return (
+          Math.hypot(a.x - bot.x, a.y - bot.y) +
+          aCleared -
+          (Math.hypot(b.x - bot.x, b.y - bot.y) + bCleared)
+        );
+      })[0];
+    if (protectTarget) {
+      brain.habitMode = 'guardian_shadow';
+      brain.buddyTargetId = protectTarget.id;
+      brain.habitEndsAt = simTime + 12;
+      brain.goalX = protectTarget.x;
+      brain.goalY = protectTarget.y;
+      brain.path = [];
       return;
     }
+  }
+
+  // 1. Living Crewmates prioritize active sabotages (including Comms & simultaneous Reactor co-hold!)
+  if (bot.team === 'crew' && sabotage && bot.alive) {
+    if (sabotage.kind === 'reactor') {
+      const topPanel = SABOTAGE_PANELS.find((p) => p.id === 'panel_reactor_top');
+      const botPanel = SABOTAGE_PANELS.find((p) => p.id === 'panel_reactor_bot');
+      const topHolders = sabotage.holdingReactorPanels?.panel_reactor_top?.length ?? 0;
+      const botHolders = sabotage.holdingReactorPanels?.panel_reactor_bot?.length ?? 0;
+      let chosen = topPanel ?? botPanel;
+      if (topPanel && botPanel) {
+        if (topHolders > 0 && botHolders === 0) chosen = botPanel;
+        else if (botHolders > 0 && topHolders === 0) chosen = topPanel;
+        else chosen = Math.random() < 0.5 ? topPanel : botPanel;
+      }
+      if (chosen) {
+        brain.habitMode = 'sabotage';
+        brain.goalSabotagePanelId = chosen.id;
+        brain.goalX = chosen.x;
+        brain.goalY = chosen.y;
+        brain.path = findWaypointPath(bot.x, bot.y, chosen.x, chosen.y);
+        return;
+      }
+    } else {
+      const unfixed = SABOTAGE_PANELS.filter(
+        (p) => p.kind === sabotage.kind && !sabotage.fixedPanels.includes(p.id),
+      );
+      if (unfixed.length > 0) {
+        const chosen = unfixed[Math.floor(Math.random() * unfixed.length)];
+        brain.habitMode = 'sabotage';
+        brain.goalSabotagePanelId = chosen.id;
+        brain.goalX = chosen.x;
+        brain.goalY = chosen.y;
+        brain.path = findWaypointPath(bot.x, bot.y, chosen.x, chosen.y);
+        return;
+      }
+    }
+  }
+
+  // 1.5. Living Jester Bot: loiters near vents, shadows people suspiciously, or briefly fakes tasks!
+  if (bot.role === 'jester' && bot.alive) {
+    const roll = Math.random();
+    if (roll < 0.35) {
+      const v = VENTS[Math.floor(Math.random() * VENTS.length)];
+      brain.habitMode = 'jester_loiter';
+      brain.goalX = v.x + (Math.random() - 0.5) * 40;
+      brain.goalY = v.y + (Math.random() - 0.5) * 40;
+      brain.path = findWaypointPath(bot.x, bot.y, brain.goalX, brain.goalY);
+      return;
+    }
+    if (roll < 0.7) {
+      const target = actors.find((a) => a.alive && a.id !== bot.id && !a.inVentId);
+      if (target) {
+        brain.habitMode = 'buddy';
+        brain.buddyTargetId = target.id;
+        brain.habitEndsAt = simTime + 9 + Math.random() * 5;
+        brain.goalX = target.x;
+        brain.goalY = target.y;
+        brain.path = findWaypointPath(bot.x, bot.y, target.x, target.y);
+        return;
+      }
+    }
+    const st = TASK_STATIONS[Math.floor(Math.random() * TASK_STATIONS.length)];
+    brain.habitMode = 'fake_task';
+    brain.goalTaskId = st.id;
+    brain.goalX = st.x;
+    brain.goalY = st.y;
+    brain.path = findWaypointPath(bot.x, bot.y, st.x, st.y);
+    return;
   }
 
   // 2. Living Impostor Tactical Hunting / Stalking when kill cooldown is almost ready!
@@ -1001,8 +1326,7 @@ function pickBotDestination(
     }
   }
 
-  // 3. Natural Between-Task Ship Habits for Living Crewmates (Cameras, Admin Radar, Buddy System, Patrol)
-  // Skip habits in the first 4 seconds of match start so everyone leaves Cafeteria briskly!
+  // 3. Natural Between-Task Ship Habits for Living Crewmates
   const habitChance =
     settings.botTaskSpeed === 'slow' ? 0.48 : settings.botTaskSpeed === 'fast' ? 0.22 : 0.36;
   if (bot.team === 'crew' && bot.alive && simTime > 6.5 && Math.random() < habitChance) {
@@ -1026,7 +1350,7 @@ function pickBotDestination(
       }
     }
 
-    if ((brain.personality === 'anxious' || roll < 0.62)) {
+    if (brain.personality === 'anxious' || roll < 0.62) {
       const candidates = actors.filter(
         (a) =>
           a.id !== bot.id &&
@@ -1046,7 +1370,6 @@ function pickBotDestination(
       }
     }
 
-    // Scenic room patrol
     const randRoom = ROOMS[Math.floor(Math.random() * ROOMS.length)];
     brain.habitMode = 'patrol';
     brain.goalX = randRoom.rect.x + randRoom.rect.w * (0.3 + Math.random() * 0.4);
@@ -1058,7 +1381,6 @@ function pickBotDestination(
   // 4. Crewmates & Ghosts head to their next uncompleted task; Impostors fake tasks convincingly
   const remaining = bot.tasks.filter((t) => !t.completed);
   if (remaining.length > 0) {
-    // Prefer a task in a DIFFERENT room first on match start so bots fan out immediately
     const curRoom = getRoomAt(bot.x, bot.y)?.id;
     const otherRoomTasks = remaining.filter((t) => t.roomId !== curRoom);
     const pool = otherRoomTasks.length > 0 ? otherRoomTasks : remaining;
@@ -1071,7 +1393,6 @@ function pickBotDestination(
     return;
   }
 
-  // 5. Fallback patrol once all tasks are done (or check cameras/admin)
   const st = TASK_STATIONS[Math.floor(Math.random() * TASK_STATIONS.length)];
   brain.habitMode = 'patrol';
   brain.goalX = st.x;
@@ -1098,12 +1419,63 @@ export function stepPlayingBot(
     if (brain.recentRooms.length > 6) brain.recentRooms.pop();
   }
 
+  // Release reactor hold if reactor sabotage ended
+  if (brain.holdingReactorPanelId && sabotage?.kind !== 'reactor') {
+    brain.holdingReactorPanelId = null;
+  }
+
+  // While actively holding a Reactor panel, stay put and keep sending hold!
+  if (bot.alive && brain.holdingReactorPanelId && sabotage?.kind === 'reactor') {
+    dispatch(bot.id, {
+      type: 'hold_reactor_panel',
+      panelId: brain.holdingReactorPanelId,
+      holding: true,
+    });
+    dispatch(bot.id, { type: 'move', vx: 0, vy: 0 });
+    return;
+  }
+
   const lightsOut = sabotage?.kind === 'lights';
+  const commsOut = sabotage?.kind === 'comms';
+  const isDetective = settings.botDifficulty === 'detective';
   const visionDist = bot.team === 'impostor' ? 375 : lightsOut ? 170 : 325;
 
-  // 1. Periodic eyewitness observation (direct vision + Security Cameras!) & body reporting
+  // 0. Guardian Angel active protection trigger!
+  if (!bot.alive && bot.role === 'guardian_angel' && bot.protectCooldown <= 0) {
+    const candidate = actors.find(
+      (a) =>
+        a.alive &&
+        a.id !== bot.id &&
+        !a.inVentId &&
+        a.protectedUntil <= simTime &&
+        (brain.suspicion[a.id] ?? 0) < 25 &&
+        Math.hypot(a.x - bot.x, a.y - bot.y) <= 145,
+    );
+    if (candidate) {
+      dispatch(bot.id, { type: 'guardian_protect', targetId: candidate.id });
+      brain.habitMode = 'task';
+      brain.buddyTargetId = null;
+      pickBotDestination(bot, brain, actors, sabotage, simTime, settings);
+      return;
+    }
+  }
+
+  // 1. Periodic eyewitness observation (direct vision + Security Cameras + Detective 35s timeline!)
   if (bot.alive && simTime >= brain.nextObserveAt) {
     brain.nextObserveAt = simTime + 0.35;
+
+    // Prune 35s detective timeline
+    const cutoff = simTime - 35;
+    if (brain.timeline.length > 0) {
+      brain.timeline = brain.timeline.filter((e) => e.at >= cutoff);
+    }
+
+    const totalCrewTasksDone = actors.reduce(
+      (acc, a) => (a.team === 'crew' ? acc + a.tasks.filter((t) => t.completed).length : acc),
+      0,
+    );
+
+    const visibleNowBySeenId = new Map<string, { x: number; y: number; roomName: string; name: string }[]>();
 
     for (const other of actors) {
       if (other.id === bot.id || !other.alive || other.inVentId) continue;
@@ -1112,29 +1484,108 @@ export function stepPlayingBot(
         !directSee &&
         bot.watchingCameras &&
         !lightsOut &&
+        !commsOut &&
         SECURITY_CAMERAS.some((cam) => Math.hypot(cam.x - other.x, cam.y - other.y) <= 225);
 
       if (directSee || camSee) {
         const seenId = other.disguise ? other.disguise.targetId : other.id;
         const seenName = other.disguise ? other.disguise.name : other.name;
         const seenColor = other.disguise ? other.disguise.colorId : other.colorId;
+        const otherRoomName = getRoomNameAt(other.x, other.y);
+
+        // Detective check: Shapeshifter duplicate sighting in two places at once!
+        const arr = visibleNowBySeenId.get(seenId) ?? [];
+        arr.push({ x: other.x, y: other.y, roomName: otherRoomName, name: seenName });
+        visibleNowBySeenId.set(seenId, arr);
+
+        const prevSight = brain.sightings.get(seenId);
+
+        // Detective check: Impossible teleport / vent jump across distant rooms via Cameras!
+        if (
+          isDetective &&
+          bot.team === 'crew' &&
+          prevSight &&
+          simTime - prevSight.at <= 4.2 &&
+          Math.hypot(other.x - prevSight.x, other.y - prevSight.y) > 680 &&
+          !brain.clearedIds.has(seenId)
+        ) {
+          brain.suspicion[seenId] = (brain.suspicion[seenId] ?? 0) + 28;
+        }
+
+        // Detective check: Fake-task observation (standing on task station then leaving with 0 global bar progress)
+        if (isDetective && bot.team === 'crew' && !commsOut && !brain.clearedIds.has(seenId)) {
+          const nearStation = TASK_STATIONS.find((s) => Math.hypot(s.x - other.x, s.y - other.y) < 52);
+          const watch = brain.lastObservedTaskWatch.get(seenId);
+          if (nearStation && Math.hypot(other.vx, other.vy) < 0.15) {
+            if (!watch) {
+              brain.lastObservedTaskWatch.set(seenId, {
+                startedAt: simTime,
+                totalTasksAtStart: totalCrewTasksDone,
+                stationX: nearStation.x,
+                stationY: nearStation.y,
+              });
+            }
+          } else if (watch) {
+            const stayedSec = simTime - watch.startedAt;
+            const movedAway = Math.hypot(other.x - watch.stationX, other.y - watch.stationY) > 90;
+            if (movedAway) {
+              if (
+                stayedSec >= 3.2 &&
+                totalCrewTasksDone <= watch.totalTasksAtStart &&
+                !brain.flaggedFakeTaskIds.has(seenId)
+              ) {
+                brain.flaggedFakeTaskIds.add(seenId);
+                brain.suspicion[seenId] = (brain.suspicion[seenId] ?? 0) + 18;
+              }
+              brain.lastObservedTaskWatch.delete(seenId);
+            }
+          }
+        }
+
         brain.sightings.set(seenId, {
           targetId: seenId,
           displayName: seenName,
           displayColorId: seenColor,
-          roomName: getRoomNameAt(other.x, other.y),
+          roomName: otherRoomName,
+          x: other.x,
+          y: other.y,
           viaCamera: camSee,
           at: simTime,
         });
+
+        // Push to 35s timeline (throttle to at most once every 2.0s per target or on room change)
+        const lastTl = [...brain.timeline].reverse().find((e) => e.targetId === seenId);
+        if (!lastTl || lastTl.roomName !== otherRoomName || simTime - lastTl.at >= 2.2) {
+          brain.timeline.push({
+            targetId: seenId,
+            displayName: seenName,
+            displayColorId: seenColor,
+            roomName: otherRoomName,
+            x: other.x,
+            y: other.y,
+            viaCamera: camSee,
+            at: simTime,
+          });
+          if (brain.timeline.length > 48) brain.timeline.shift();
+        }
       }
     }
 
-    // Check for dead bodies in sight
+    // Record simultaneous duplicate sighting (Shapeshifter exposed!)
+    if (bot.team === 'crew') {
+      for (const [seenId, spots] of visibleNowBySeenId.entries()) {
+        if (spots.length >= 2) {
+          brain.duplicateSightingName = spots[0].name;
+          brain.suspicion[seenId] = Math.min(0, (brain.suspicion[seenId] ?? 0) - 30);
+        }
+      }
+    }
+
+    // Check for dead bodies in sight (Jester NEVER reports!)
     if (brain.pendingReportAt === null && bot.team === 'crew') {
       for (const body of bodies) {
         if (hasLineOfSight(bot.x, bot.y, body.x, body.y, Math.min(240, visionDist), lockedDoors)) {
           if (bot.watchingCameras) dispatch(bot.id, { type: 'set_cameras', active: false });
-          // Anyone actually VISIBLE fleeing near the body gets suspicion under their DISGUISED identity!
           for (const other of actors) {
             if (other.id === bot.id || !other.alive || other.inVentId) continue;
             if (
@@ -1160,7 +1611,25 @@ export function stepPlayingBot(
     return;
   }
 
-  // 2. Impostor tactical decisions (Shapeshift, Sabotage, Opportunistic Kill, Vent Escape, Occasional Self-Report)
+  // 1.8. Sheriff Bot high-certainty justice shot! (NEVER random misfires)
+  if (bot.alive && bot.role === 'sheriff' && bot.sheriffCooldown <= 0 && !bot.inVentId) {
+    const suspect = actors.find((a) => {
+      if (a.id === bot.id || !a.alive || a.inVentId) return false;
+      if (Math.hypot(a.x - bot.x, a.y - bot.y) > 94) return false;
+      const seenId = a.disguise ? a.disguise.targetId : a.id;
+      if (brain.clearedIds.has(seenId)) return false;
+      return (
+        brain.sawKillTargetIds.has(seenId) ||
+        (isDetective && (brain.suspicion[seenId] ?? 0) >= 88)
+      );
+    });
+    if (suspect) {
+      dispatch(bot.id, { type: 'sheriff_shoot', targetId: suspect.id });
+      return;
+    }
+  }
+
+  // 2. Impostor tactical decisions (Shapeshift, Sabotage incl. Comms, Opportunistic Kill, Vent Escape)
   if (bot.alive && bot.team === 'impostor') {
     if (bot.inVentId) {
       if (simTime >= brain.waitUntil) {
@@ -1176,7 +1645,6 @@ export function stepPlayingBot(
       return;
     }
 
-    // Shapeshifter disguises when alone
     if (
       bot.role === 'shapeshifter' &&
       !bot.disguise &&
@@ -1187,11 +1655,11 @@ export function stepPlayingBot(
         (a) =>
           a.id !== bot.id &&
           a.alive &&
-          a.team === 'crew' &&
+          a.team !== 'impostor' &&
           hasLineOfSight(a.x, a.y, bot.x, bot.y, 330, lockedDoors),
       );
       if (witnesses.length === 0) {
-        const crewTargets = actors.filter((a) => a.alive && a.team === 'crew');
+        const crewTargets = actors.filter((a) => a.alive && a.team !== 'impostor');
         if (crewTargets.length > 0) {
           const pick = crewTargets[Math.floor(Math.random() * crewTargets.length)];
           dispatch(bot.id, { type: 'shapeshift', targetId: pick.id });
@@ -1199,16 +1667,18 @@ export function stepPlayingBot(
       }
     }
 
-    // Trigger sabotage strategically
+    // Trigger sabotage strategically (lights / reactor / o2 / comms)
     if (!sabotage && sabotageCooldownLeft <= 0 && simTime >= brain.nextSabotageTryAt) {
       brain.nextSabotageTryAt = simTime + 25 + Math.random() * 20;
       const roll = Math.random();
-      if (roll < 0.50) {
+      if (roll < 0.42) {
         dispatch(bot.id, { type: 'sabotage', kind: 'lights' });
-      } else if (roll < 0.78) {
+      } else if (roll < 0.64) {
         dispatch(bot.id, { type: 'sabotage', kind: 'reactor' });
-      } else {
+      } else if (roll < 0.82) {
         dispatch(bot.id, { type: 'sabotage', kind: 'o2' });
+      } else {
+        dispatch(bot.id, { type: 'sabotage', kind: 'comms' });
       }
     }
 
@@ -1218,7 +1688,7 @@ export function stepPlayingBot(
         (a) =>
           a.id !== bot.id &&
           a.alive &&
-          a.team === 'crew' &&
+          a.team !== 'impostor' &&
           !a.inVentId &&
           Math.hypot(a.x - bot.x, a.y - bot.y) <= 96,
       );
@@ -1228,12 +1698,11 @@ export function stepPlayingBot(
             w.id !== bot.id &&
             w.id !== victim.id &&
             w.alive &&
-            w.team === 'crew' &&
+            w.team !== 'impostor' &&
             hasLineOfSight(w.x, w.y, victim.x, victim.y, lightsOut ? 170 : 320, lockedDoors),
         );
         if (nearbyCrewWitnesses.length === 0 || (bot.disguise && nearbyCrewWitnesses.length <= 1)) {
           dispatch(bot.id, { type: 'kill', targetId: victim.id });
-          // Occasional bold self-report if no witness & not disguised (~12%)
           if (!bot.disguise && nearbyCrewWitnesses.length === 0 && Math.random() < 0.12) {
             brain.pendingReportAt = simTime + 0.9;
             dispatch(bot.id, { type: 'move', vx: 0, vy: 0 });
@@ -1257,9 +1726,8 @@ export function stepPlayingBot(
     }
   }
 
-  // 3. Active Task Channeling (Crew waits 6–12s BEFORE completing task; Impostor fakes 5–9s!)
+  // 3. Active Task Channeling (Crew waits 6–12s BEFORE completing task; Impostor/Jester fakes!)
   if (brain.activeTaskId) {
-    // Interrupt crew task immediately if critical sabotage triggers!
     if (bot.alive && bot.team === 'crew' && sabotage && sabotage.deadlineAt !== null) {
       brain.activeTaskId = null;
       brain.taskWorkEndsAt = 0;
@@ -1272,7 +1740,6 @@ export function stepPlayingBot(
       dispatch(bot.id, { type: 'move', vx: 0, vy: 0 });
       return;
     }
-    // Finished realistic work duration -> NOW complete task (if crew)!
     const finishedId = brain.activeTaskId;
     brain.activeTaskId = null;
     brain.taskWorkEndsAt = 0;
@@ -1286,9 +1753,9 @@ export function stepPlayingBot(
     return;
   }
 
-  // 4. Watching Security Cameras / Admin Radar pause
+  // 4. Watching Security Cameras pause
   if (bot.watchingCameras) {
-    if (simTime >= brain.habitEndsAt || (sabotage && sabotage.deadlineAt !== null)) {
+    if (simTime >= brain.habitEndsAt || commsOut || (sabotage && sabotage.deadlineAt !== null)) {
       dispatch(bot.id, { type: 'set_cameras', active: false });
       pickBotDestination(bot, brain, actors, sabotage, simTime, settings);
     } else {
@@ -1313,22 +1780,21 @@ export function stepPlayingBot(
     pickBotDestination(bot, brain, actors, sabotage, simTime, settings);
   }
 
-  // Dynamic target tracking for Buddy Follow / Impostor Stalking
-  if (brain.habitMode === 'buddy' && brain.buddyTargetId) {
+  // Dynamic target tracking for Buddy Follow / Guardian Angel Shadow / Impostor Stalking
+  if ((brain.habitMode === 'buddy' || brain.habitMode === 'guardian_shadow') && brain.buddyTargetId) {
     const buddy = actors.find((a) => a.id === brain.buddyTargetId && a.alive && !a.inVentId);
     if (!buddy || simTime >= brain.habitEndsAt) {
       pickBotDestination(bot, brain, actors, sabotage, simTime, settings);
     } else {
       const distB = Math.hypot(buddy.x - bot.x, buddy.y - bot.y);
-      if (distB < 78) {
-        // Comfortably near buddy — slow/idle naturally
+      if (brain.habitMode === 'buddy' && distB < 78) {
         dispatch(bot.id, { type: 'move', vx: 0, vy: 0 });
         return;
       }
-      if (Math.hypot(brain.goalX - buddy.x, brain.goalY - buddy.y) > 95) {
+      if (Math.hypot(brain.goalX - buddy.x, brain.goalY - buddy.y) > 75) {
         brain.goalX = buddy.x;
         brain.goalY = buddy.y;
-        brain.path = findWaypointPath(bot.x, bot.y, buddy.x, buddy.y);
+        brain.path = bot.alive ? findWaypointPath(bot.x, bot.y, buddy.x, buddy.y) : [];
       }
     }
   } else if (brain.habitMode === 'stalk' && brain.stalkTargetId) {
@@ -1366,17 +1832,37 @@ export function stepPlayingBot(
             dispatch(bot.id, { type: 'toggle_light_switch', index: i });
           }
         }
+        brain.goalSabotagePanelId = null;
+        brain.waitUntil = simTime + 1.1;
+        pickBotDestination(bot, brain, actors, sabotage, simTime, settings);
+      } else if (sabotage.kind === 'reactor') {
+        // Hold this Reactor panel simultaneously until cleared!
+        const aliveTotal = actors.filter((a) => a.alive).length;
+        if (aliveTotal <= 2) {
+          dispatch(bot.id, { type: 'fix_sabotage_panel', panelId: brain.goalSabotagePanelId });
+          brain.goalSabotagePanelId = null;
+          brain.waitUntil = simTime + 0.9;
+          pickBotDestination(bot, brain, actors, sabotage, simTime, settings);
+        } else {
+          brain.holdingReactorPanelId = brain.goalSabotagePanelId;
+          dispatch(bot.id, {
+            type: 'hold_reactor_panel',
+            panelId: brain.goalSabotagePanelId,
+            holding: true,
+          });
+        }
       } else {
+        // O2 or Comms panel fix
         dispatch(bot.id, { type: 'fix_sabotage_panel', panelId: brain.goalSabotagePanelId });
+        brain.goalSabotagePanelId = null;
+        brain.waitUntil = simTime + 1.2;
+        pickBotDestination(bot, brain, actors, sabotage, simTime, settings);
       }
-      brain.goalSabotagePanelId = null;
-      brain.waitUntil = simTime + 1.1;
-      pickBotDestination(bot, brain, actors, sabotage, simTime, settings);
       dispatch(bot.id, { type: 'move', vx: 0, vy: 0 });
       return;
     }
 
-    if (brain.habitMode === 'cameras' && bot.alive) {
+    if (brain.habitMode === 'cameras' && bot.alive && !commsOut) {
       dispatch(bot.id, { type: 'set_cameras', active: true });
       brain.habitEndsAt = simTime + 6.5 + Math.random() * 5.0;
       dispatch(bot.id, { type: 'move', vx: 0, vy: 0 });
@@ -1391,16 +1877,27 @@ export function stepPlayingBot(
     }
 
     if (brain.goalTaskId) {
-      // START realistic task channeling duration BEFORE completing!
       const speedMul = getTaskSpeedFactor(settings);
       const ghostMul = bot.alive ? 1.0 : 1.55;
-      const baseDur = bot.team === 'impostor' ? 5.2 + Math.random() * 4.0 : 6.2 + Math.random() * 5.8;
+      const baseDur =
+        bot.role === 'jester'
+          ? 2.2 + Math.random() * 2.2
+          : bot.team === 'impostor'
+            ? 5.2 + Math.random() * 4.0
+            : 6.2 + Math.random() * 5.8;
       const workSec = baseDur * speedMul * ghostMul;
 
       if (bot.team === 'crew') {
         const tObj = bot.tasks.find((t) => t.id === brain.goalTaskId);
-        if (tObj?.kind === 'medbay_scan' && bot.alive) {
-          dispatch(bot.id, { type: 'start_medbay_scan' });
+        if (
+          tObj?.visual &&
+          bot.alive &&
+          (tObj.kind === 'medbay_scan' ||
+            tObj.kind === 'clear_asteroids' ||
+            tObj.kind === 'prime_shields' ||
+            tObj.kind === 'empty_chute')
+        ) {
+          dispatch(bot.id, { type: 'trigger_visual_task', kind: tObj.kind });
         }
       }
       brain.activeTaskId = brain.goalTaskId;
@@ -1411,8 +1908,7 @@ export function stepPlayingBot(
       return;
     }
 
-    // Patrol pause before moving on
-    brain.waitUntil = simTime + 1.4 + Math.random() * 2.2;
+    brain.waitUntil = simTime + (bot.role === 'jester' ? 2.4 : 1.4) + Math.random() * 2.2;
     pickBotDestination(bot, brain, actors, sabotage, simTime, settings);
     dispatch(bot.id, { type: 'move', vx: 0, vy: 0 });
     return;
@@ -1435,7 +1931,6 @@ export function stepPlayingBot(
   let desiredVx = dx / d;
   let desiredVy = dy / d;
 
-  // Soft boids separation so living bots don't merge on top of each other (skip when stalking prey)
   if (bot.alive && brain.habitMode !== 'stalk') {
     let sepX = 0;
     let sepY = 0;
@@ -1457,10 +1952,78 @@ export function stepPlayingBot(
     desiredVy /= mag;
   }
 
-  // Smooth acceleration/steering interpolation
   brain.smoothVx += (desiredVx - brain.smoothVx) * 0.28;
   brain.smoothVy += (desiredVy - brain.smoothVy) * 0.28;
   dispatch(bot.id, { type: 'move', vx: brain.smoothVx, vy: brain.smoothVy });
+}
+
+/** Runs once per meeting when botDifficulty === 'detective' to analyze the 35s timeline! */
+function evaluateDetectiveDeduction(
+  bot: AmongActor,
+  brain: BotBrain,
+  actors: AmongActor[],
+  meeting: MeetingState,
+): void {
+  if (brain.deductionEvaluatedAt === meeting.startedAt) return;
+  brain.deductionEvaluatedAt = meeting.startedAt;
+  brain.detectiveLeadLine = null;
+  if (bot.team !== 'crew') return;
+
+  const aliveOthers = actors.filter((a) => a.alive && a.id !== bot.id);
+  const bodyRoom = meeting.bodyRoomName;
+
+  // 1. Check for players seen in or near the body room within the last 14 seconds
+  if (bodyRoom) {
+    const bodyRoomSightings = brain.timeline
+      .filter(
+        (e) =>
+          e.roomName === bodyRoom &&
+          meeting.startedAt - e.at <= 14 &&
+          e.targetId !== meeting.callerId &&
+          aliveOthers.some((a) => a.id === e.targetId),
+      )
+      .sort((a, b) => b.at - a.at);
+
+    if (bodyRoomSightings.length > 0) {
+      const lead = bodyRoomSightings[0];
+      if (!brain.clearedIds.has(lead.targetId)) {
+        brain.suspicion[lead.targetId] = (brain.suspicion[lead.targetId] ?? 0) + 26;
+        const actor = aliveOthers.find((a) => a.id === lead.targetId);
+        if (actor) {
+          brain.detectiveLeadLine = pickOne([
+            `Ceset ${roomIn(bodyRoom)} bulunmuş; ben az önce ${formatColorName(actor)} oyuncusunu ${roomFrom(bodyRoom)} çıkarken gördüm, açıklama yapsın.`,
+            `${roomIn(bodyRoom)} ceset var ve birkaç saniye önce ${formatColorName(actor)} tam o taraftaydı!`,
+          ]);
+        }
+      }
+    }
+
+    // 2. Give alibi credit to anyone seen right next to us in a DIFFERENT room right before the meeting!
+    if (brain.lastRoomName && brain.lastRoomName !== bodyRoom) {
+      const alibiPartners = brain.timeline.filter(
+        (e) =>
+          e.roomName === brain.lastRoomName &&
+          meeting.startedAt - e.at <= 10 &&
+          aliveOthers.some((a) => a.id === e.targetId),
+      );
+      for (const p of alibiPartners) {
+        brain.suspicion[p.targetId] = (brain.suspicion[p.targetId] ?? 0) - 22;
+      }
+    }
+  }
+
+  // 3. Check fake-task suspicion flagged during round
+  if (!brain.detectiveLeadLine && brain.flaggedFakeTaskIds.size > 0) {
+    const fakeId = Array.from(brain.flaggedFakeTaskIds).find((id) =>
+      aliveOthers.some((a) => a.id === id),
+    );
+    if (fakeId) {
+      const suspect = aliveOthers.find((a) => a.id === fakeId);
+      if (suspect) {
+        brain.detectiveLeadLine = `${formatColorName(suspect)} görev panelinde bekledi ama görev çubuğu hiç kıpırdamadı, dikkat edelim!`;
+      }
+    }
+  }
 }
 
 export function stepMeetingBot(
@@ -1471,16 +2034,33 @@ export function stepMeetingBot(
   simTime: number,
   dispatch: (actorId: string, action: AmongClientAction) => void,
   canSpeakNow = true,
+  settings?: AmongMatchSettings,
 ): void {
   if (!bot.alive || meeting.voteRevealEndsAt !== null) return;
 
-  // 1. Opening natural Turkish eyewitness / personality statement (respecting global readable pacing!)
+  const isDetective = settings?.botDifficulty === 'detective';
+  if (isDetective && bot.team === 'crew') {
+    evaluateDetectiveDeduction(bot, brain, actors, meeting);
+  }
+
+  // 1. Opening natural Turkish eyewitness / personality statement
   if (canSpeakNow && !brain.meetingSpoke && simTime >= brain.meetingSpeakAt) {
     brain.meetingSpoke = true;
     const aliveOthers = actors.filter((a) => a.alive && a.id !== bot.id);
     let line = '';
 
-    if (bot.team === 'crew') {
+    if (bot.role === 'jester') {
+      // Jester speaks mildly evasively / awkwardly to draw votes without shouting "I am Jester!"
+      const randOther = aliveOthers[Math.floor(Math.random() * aliveOthers.length)];
+      line = pickOne([
+        `Ben... şey, ${roomWasIn(brain.lastRoomName)} sanırım. Tam emin değilim, acele ediyordum.`,
+        randOther
+          ? `${formatColorName(randOther)} bence biraz gergin ama siz bilirsiniz, beni sorgulamayın.`
+          : `Görevlerimi yapmaya vaktim olmadı, koridorda dolaşıyordum sadece.`,
+        `Cesedi kim öldürdü bilmiyorum, bana tuhaf tuhaf bakmayın lütfen.`,
+        `O kadar çok kamera var ki rahat dolaşamıyorum, bence rastgele birini atalım.`,
+      ]);
+    } else if (bot.team === 'crew') {
       const killRep = brain.killReports[brain.killReports.length - 1];
       const ventRep = brain.ventReports[brain.ventReports.length - 1];
       const clearedId = Array.from(brain.clearedIds).find((id) =>
@@ -1498,15 +2078,17 @@ export function stepMeetingBot(
         } else if (killRep.sawVictimDisguise || !aliveOthers.some((a) => a.id === killRep.seenId)) {
           line = pickOne([
             `DİKKAT! ${label} kılığında biri gözümün önünde cinayet işledi! Kesin Şekil Değiştiren var!`,
-            `Çok garip! ${label} gibi görünen biri cinayet işledi, kesin Şekil Değiştiren!`,
+            `Çok garip! ${label} görünümünde biri cinayet işledi, kesin Şekil Değiştiren!`,
           ]);
         } else {
           line = pickOne([
             `ACİL! ${label} gözümün önünde cinayet işledi, kesin Sahtekâr!`,
-            `Ben kendi gözümle gördüm! ${label} öldürdü, hemen oylayalım!`,
-            `${label} tam önümde cinayet işledi! Hiç tartışmaya gerek yok, direkt atın!`,
+            `Kendi gözümle gördüm! ${label} öldürdü, hemen oylayalım!`,
+            `${label} tam önümde cinayet işledi! Tartışmaya gerek yok, direkt atalım!`,
           ]);
         }
+      } else if (brain.duplicateSightingName) {
+        line = `DİKKAT! Aynı anda iki tane ${brain.duplicateSightingName} gördüm! Kesin Şekil Değiştiren var, hemen körlemesine oy vermeyelim!`;
       } else if (ventRep) {
         const colName = COLOR_BY_ID[ventRep.seenColorId]?.name ?? ventRep.seenColorId;
         const label = `${ventRep.seenName} (${colName})`;
@@ -1522,10 +2104,13 @@ export function stepMeetingBot(
             `${label} havalandırmadan çıktı, açıklama yapmazsa ona oy veriyorum!`,
           ]);
         }
+      } else if (brain.detectiveLeadLine) {
+        line = brain.detectiveLeadLine;
       } else {
         let topSusId = '';
-        let topScore = brain.personality === 'aggressive' ? 20 : 25;
+        let topScore = brain.personality === 'aggressive' ? 24 : 28;
         for (const other of aliveOthers) {
+          if (brain.jesterBaitIds.has(other.id)) continue;
           const sc = brain.suspicion[other.id] ?? 0;
           if (sc > topScore) {
             topScore = sc;
@@ -1537,20 +2122,21 @@ export function stepMeetingBot(
           const sight = brain.sightings.get(topSusId);
           line = sight
             ? pickOne([
-                `${formatColorName(s)} en son ${sight.roomName} civarındaydı${sight.viaCamera ? ' (kameradan gördüm)' : ''}, hareketleri çok şüpheli!`,
-                `${formatColorName(s)} ${sight.roomName} tarafında garip davranıyordu, bir açıklama yapsın.`,
-                `Ben ${formatColorName(s)} kişisinden şüpheleniyorum, ${sight.roomName} yakınındaydı.`,
+                `${formatColorName(s)} en son ${roomIn(sight.roomName)} görüldü${sight.viaCamera ? ' (kameradan izledim)' : ''}, hareketleri çok şüpheli!`,
+                `${formatColorName(s)} ${roomIn(sight.roomName)} garip davranıyordu, bir açıklama yapsın.`,
+                `${formatColorName(s)} bana çok şüpheli geliyor, ${roomIn(sight.roomName)} yakınındaydı.`,
               ])
             : pickOne([
-                `Bence ${formatColorName(s)} en şüpheli kişi, ona oy veriyorum.`,
-                `${formatColorName(s)} pek güven vermiyor, açıklama yapsa iyi olur.`,
+                `Bence ${formatColorName(s)} en şüpheli kişi, açıklama yapmalı.`,
+                `${formatColorName(s)} pek güven vermiyor, neredeydin?`,
                 `Şu an en çok ${formatColorName(s)} dikkatimi çekiyor.`,
               ]);
         } else if (clearedId && Math.random() < 0.65) {
           const cl = aliveOthers.find((a) => a.id === clearedId)!;
+          const proof = visualTaskProofText(brain.clearedVisualTasks.get(clearedId));
           line = pickOne([
-            `${formatColorName(cl)} Revir'de tarama yaptı, o kesin temiz.`,
-            `${formatColorName(cl)} benim yanımda tarandı, ona güvenebilirsiniz.`,
+            `${formatColorName(cl)} ${proof}, kesinlikle temiz.`,
+            `${formatColorName(cl)} gözümün önünde görsel görevini yaptı, ona güvenebilirsiniz.`,
             `${formatColorName(cl)} masum, ona oy vermeyelim.`,
           ]);
         } else {
@@ -1559,59 +2145,59 @@ export function stepMeetingBot(
             .sort((a, b) => b.at - a.at)[0];
           if (recentSight?.viaCamera) {
             line = pickOne([
-              `Güvenlik kameralarından izledim, ${recentSight.displayName} en son ${recentSight.roomName} bölgesinden geçti.`,
-              `Kameradaydım: ${recentSight.displayName}'i ${recentSight.roomName} koridorunda gördüm.`,
+              `Güvenlik kameralarından izledim, ${recentSight.displayName} en son ${roomIn(recentSight.roomName)} göründü.`,
+              `Kameradaydım: ${recentSight.displayName} ${roomIn(recentSight.roomName)} koridorundan geçti.`,
             ]);
           } else if (recentSight) {
             line = pickOne([
-              `Ben ${brain.lastRoomName} odasındaydım, ${recentSight.displayName}'i ${recentSight.roomName} tarafında gördüm.`,
-              `${brain.lastRoomName} civarından geliyorum, ${recentSight.displayName} ${recentSight.roomName} bölgesindeydi.`,
-              `En son ${brain.lastRoomName} odasında görev yaptım, ${recentSight.displayName}'e ${recentSight.roomName} yakınında rastladım.`,
+              `Ben ${roomWasIn(brain.lastRoomName)}, ${recentSight.displayName} ise ${roomIn(recentSight.roomName)} göründü.`,
+              `${roomFrom(brain.lastRoomName)} geliyorum, ${recentSight.displayName} ${roomIn(recentSight.roomName)} dolaşıyordu.`,
+              `En son ${roomIn(brain.lastRoomName)} görev yaptım, ${recentSight.displayName} ile ${roomIn(recentSight.roomName)} karşılaştım.`,
               meeting.bodyRoomName
-                ? `Ceset ${meeting.bodyRoomName} odasındaymış — ben ${brain.lastRoomName} tarafındaydım, ${recentSight.displayName} ise ${recentSight.roomName} yakınındaydı.`
-                : `${brain.lastRoomName} odasındaydım, ${recentSight.displayName} de yakındaydı.`,
+                ? `Ceset ${roomIn(meeting.bodyRoomName)} bulunmuş — ben ${roomWasIn(brain.lastRoomName)}, ${recentSight.displayName} ise ${roomIn(recentSight.roomName)} bulunuyordu.`
+                : `${roomWasIn(brain.lastRoomName)}, ${recentSight.displayName} de yakınlardaydı.`,
             ]);
           } else if (brain.personality === 'anxious') {
             line = pickOne([
-              `Eyvah, ben ${brain.lastRoomName} odasındaydım ve kimseyi görmedim! Herkes konumunu yazsın!`,
-              `Çok gerginim, ${brain.lastRoomName} tarafında tek başımaydım. Kim nerdeydi?`,
+              `Eyvah, ben ${roomWasIn(brain.lastRoomName)} ve kimseyi görmedim! Herkes konumunu yazsın!`,
+              `Çok gerginim, ${roomIn(brain.lastRoomName)} tek başımaydım. Kim neredeydi?`,
             ]);
           } else if (brain.personality === 'detective') {
             line = pickOne([
               meeting.bodyRoomName
-                ? `Ceset ${meeting.bodyRoomName} bölgesinde bulunmuş. Ben ${brain.lastRoomName} odasındaydım, herkes alibisini söylesin.`
-                : `Ben ${brain.lastRoomName} odasındaydım. Şüpheli gören varsa hemen yazsın.`,
-              `Rastgele oy atmayalım; ben ${brain.lastRoomName} odasındaydım, net bilgisi olan konuşsun.`,
+                ? `Ceset ${roomIn(meeting.bodyRoomName)} bulunmuş. Ben ${roomWasIn(brain.lastRoomName)}, herkes alibisini söylesin.`
+                : `Ben ${roomWasIn(brain.lastRoomName)}. Şüpheli gören varsa hemen yazsın.`,
+              `Rastgele oy atmayalım; ben ${roomWasIn(brain.lastRoomName)}, net bilgisi olan konuşsun.`,
             ]);
           } else {
             line = pickOne([
-              `Ben ${brain.lastRoomName} odasında görev yapıyordum, şüpheli birini görmedim.`,
-              `${brain.lastRoomName} bölgesindeydim, etraf sakindi.`,
-              `Görevlerle uğraşıyordum, ${brain.lastRoomName} odasından yeni çıktım.`,
-              `Henüz kesin bir kanıt yok, ben ${brain.lastRoomName} odasındaydım.`,
+              `Ben ${roomIn(brain.lastRoomName)} görev yapıyordum, şüpheli birini görmedim.`,
+              `${roomWasIn(brain.lastRoomName)}, etraf sakindi.`,
+              `Görevlerle uğraşıyordum, ${roomFrom(brain.lastRoomName)} yeni çıktım.`,
+              `Henüz kesin bir kanıt yok, ben ${roomWasIn(brain.lastRoomName)}.`,
             ]);
           }
         }
       }
     } else {
       // Impostor bot bluffs smoothly!
-      const innocentTargets = aliveOthers.filter((a) => a.team === 'crew');
+      const innocentTargets = aliveOthers.filter((a) => a.team !== 'impostor');
       const susCrew = innocentTargets.sort(
         (a, b) => (brain.suspicion[b.id] ?? 0) - (brain.suspicion[a.id] ?? 0),
       )[0];
       if (susCrew && Math.random() < 0.56) {
         line = pickOne([
-          `Ben ${brain.lastRoomName} tarafındaydım. ${formatColorName(susCrew)} az önce koridordan hızla uzaklaştı, bence o şüpheli!`,
-          `${formatColorName(susCrew)} bana çok garip geldi, ${brain.lastRoomName} yakınından koşarak geçti.`,
+          `Ben ${roomWasIn(brain.lastRoomName)}. ${formatColorName(susCrew)} az önce koridordan hızla uzaklaştı, bence şüpheli!`,
+          `${formatColorName(susCrew)} bana çok garip geldi, ${roomFrom(brain.lastRoomName)} koşarak geçti.`,
           `Ben görev yapıyordum ama ${formatColorName(susCrew)} pek masum görünmüyor.`,
           `Dikkatimi çekti, ${formatColorName(susCrew)} görev yapmıyor gibi dolaşıyordu.`,
         ]);
       } else {
         line = pickOne([
-          `Ben ${brain.lastRoomName} odasında görevle uğraşıyordum, kesin kanıt yoksa atlayalım.`,
-          `Kimseyi suçlamayalım, ${brain.lastRoomName} tarafında her şey normaldi.`,
+          `Ben ${roomIn(brain.lastRoomName)} görevle uğraşıyordum, kesin kanıt yoksa atlayalım.`,
+          `Kimseyi boşuna suçlamayalım, ${roomIn(brain.lastRoomName)} her şey normaldi.`,
           `Bence bilgi yetersiz, bu tur atlayıp görevlere devam edelim.`,
-          `Ben ${brain.lastRoomName} odasındaydım, pek kimseyi görmedim.`,
+          `Ben ${roomWasIn(brain.lastRoomName)}, pek kimseyi görmedim.`,
         ]);
       }
     }
@@ -1621,7 +2207,7 @@ export function stepMeetingBot(
     }
   }
 
-  // 1.5. Deliver queued defensive / debate replies (also respecting readable chat cadence)!
+  // 1.5. Deliver queued defensive / debate replies
   if (canSpeakNow && brain.pendingReplies.length > 0 && simTime - brain.lastReplyAt >= 1.5) {
     const dueIdx = brain.pendingReplies.findIndex((r) => simTime >= r.speakAt);
     if (dueIdx >= 0) {
@@ -1631,7 +2217,7 @@ export function stepMeetingBot(
     }
   }
 
-  // 2. Cast vote once voting opens
+  // 2. Cast vote once voting opens (with anti-R1-pile-on guard when no real evidence exists!)
   if (
     !brain.meetingVoted &&
     simTime >= meeting.discussionEndsAt &&
@@ -1641,18 +2227,34 @@ export function stepMeetingBot(
     brain.meetingVoted = true;
     const aliveOthers = actors.filter((a) => a.alive && a.id !== bot.id);
 
+    // Jester usually skips or tosses a harmless vote so they don't accidentally knock out others prematurely
+    if (bot.role === 'jester') {
+      dispatch(bot.id, { type: 'cast_vote', targetId: 'skip' });
+      return;
+    }
+
+    const hasDirectEvidence = brain.sawKillTargetIds.size > 0 || brain.sawVentTargetIds.size > 0;
+    const isEmergencyNoBody = meeting.reason === 'emergency';
+
     let bestTarget = 'skip';
     let bestScore =
       bot.team === 'impostor'
-        ? 12
-        : brain.personality === 'aggressive' || brain.personality === 'anxious'
-          ? 21
-          : brain.personality === 'calm'
-            ? 30
-            : 25;
+        ? 16
+        : hasDirectEvidence
+          ? 24
+          : isEmergencyNoBody
+            ? 38
+            : brain.personality === 'aggressive' || brain.personality === 'anxious'
+              ? 30
+              : brain.personality === 'calm'
+                ? 36
+                : 33;
 
     for (const candidate of aliveOthers) {
       if (bot.team === 'impostor' && candidate.team === 'impostor') continue;
+      if (bot.team === 'crew' && brain.jesterBaitIds.has(candidate.id) && !brain.sawKillTargetIds.has(candidate.id)) {
+        continue;
+      }
       const score = (brain.suspicion[candidate.id] ?? 0) + (Math.random() * 8 - 4);
       if (score > bestScore) {
         bestScore = score;

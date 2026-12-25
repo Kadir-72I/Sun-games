@@ -10,7 +10,13 @@ import {
   stepPlayingBot,
   type BotBrain,
 } from './botAi.ts';
-import { AMONG_COLORS, AMONG_HATS, BOT_NAMES, COLOR_BY_ID, DEFAULT_AMONG_SETTINGS } from './constants.ts';
+import {
+  AMONG_COLORS,
+  AMONG_HATS,
+  BOT_NAMES,
+  COLOR_BY_ID,
+  DEFAULT_AMONG_SETTINGS,
+} from './constants.ts';
 import {
   ACTOR_RADIUS,
   CAFETERIA_TABLE,
@@ -31,8 +37,11 @@ import type {
   AmongActor,
   AmongClientAction,
   AmongMatchSettings,
+  AmongNetEvent,
+  AmongNetEventKind,
   AmongPhase,
   AmongRole,
+  AmongSimulationCheckpoint,
   DeadBody,
   EjectionState,
   GameOverState,
@@ -43,6 +52,7 @@ import type {
   PublicActorView,
   PublicAmongView,
   RoomId,
+  SabotageKind,
   ShapeshiftEvidence,
   TaskInstance,
   WorldVisualEffect,
@@ -67,19 +77,30 @@ export interface AmongMatchPlayerSeed {
 
 export interface AmongSimHooks {
   onKill?: (killerId: string, victimId: string, animation: KillAnimationKind) => void;
+  onSheriffShot?: (sheriffId: string, targetId: string, hitImpostor: boolean) => void;
+  onShieldCast?: (guardianId: string, targetId: string) => void;
+  onShieldBlock?: (guardianId: string, targetId: string) => void;
+  onGuardianAwakened?: (actorId: string) => void;
   onTaskCompleted?: (actorId: string, task: TaskInstance, wasGhost: boolean) => void;
-  onSabotageFixed?: (actorId: string) => void;
+  onSabotageFixed?: (actorId: string, kind: SabotageKind) => void;
   onMeetingStarted?: (reason: 'emergency' | 'body') => void;
   onMeetingChat?: (fromId: string, isBot: boolean) => void;
+  onVoteCast?: (voterId: string) => void;
   onVoteReveal?: () => void;
-  onEjected?: (ejectedId: string | null, wasImpostor: boolean, votersForTarget: string[]) => void;
-  onVent?: (actorId: string) => void;
-  onSabotageStarted?: () => void;
+  onEjected?: (
+    ejectedId: string | null,
+    wasImpostor: boolean,
+    votersForTarget: string[],
+    wasJester?: boolean,
+  ) => void;
+  onVent?: (actorId: string, dir: 'in' | 'out' | 'move') => void;
+  onSabotageStarted?: (kind: SabotageKind) => void;
   onShapeshift?: (actorId: string) => void;
 }
 
 const BASE_SPEED = 225;
 const KILL_RANGE = 102;
+const PROTECT_RANGE = 155;
 const VENT_RANGE = 78;
 const REPORT_RANGE = 135;
 const CRITICAL_SABOTAGE_SEC = 35;
@@ -93,6 +114,7 @@ export class AmongSunSimulation {
   public bodies: DeadBody[] = [];
   public evidences: ShapeshiftEvidence[] = [];
   public worldEffects: WorldVisualEffect[] = [];
+  public netEvents: AmongNetEvent[] = [];
   public sabotage: ActiveSabotage | null = null;
   public lockedDoors: LockedDoor[] = [];
   public meeting: MeetingState | null = null;
@@ -103,6 +125,7 @@ export class AmongSunSimulation {
   public emergencyCooldownUntil = 15;
   public sabotageCooldownUntil = 14;
   public doorCooldownUntil: Partial<Record<RoomId, number>> = {};
+  public guardianAssigned = false;
 
   private brains = new Map<string, BotBrain>();
   private botTakeoverIds = new Set<string>();
@@ -110,6 +133,14 @@ export class AmongSunSimulation {
   private lastBotChatSimTime = -99;
   private hooks: AmongSimHooks;
   public receivedVotesByActor = new Map<string, number>();
+
+  public isBotControlled(actor: AmongActor): boolean {
+    return actor.isBot || this.botTakeoverIds.has(actor.id);
+  }
+
+  public getBotTakeoverIds(): Set<string> {
+    return this.botTakeoverIds;
+  }
 
   setBotTakeover(actorId: string, active: boolean): void {
     const actor = this.getActor(actorId);
@@ -126,14 +157,35 @@ export class AmongSunSimulation {
     }
   }
 
+  private emitNetEvent(
+    kind: AmongNetEventKind,
+    data?: { x?: number; y?: number; actorId?: string; targetId?: string; meta?: string },
+  ): void {
+    this.netEvents.push({
+      id: this.nextEventId++,
+      at: this.simTime,
+      kind,
+      x: data?.x !== undefined ? Math.round(data.x) : undefined,
+      y: data?.y !== undefined ? Math.round(data.y) : undefined,
+      actorId: data?.actorId,
+      targetId: data?.targetId,
+      meta: data?.meta,
+    });
+    if (this.netEvents.length > 64) {
+      this.netEvents.splice(0, this.netEvents.length - 64);
+    }
+  }
+
   constructor(opts: {
     humans: AmongMatchPlayerSeed[];
     settings?: Partial<AmongMatchSettings>;
     hooks?: AmongSimHooks;
     forcedRoleForFirstHuman?: AmongRole;
+    skipInit?: boolean;
   }) {
     this.settings = { ...DEFAULT_AMONG_SETTINGS, ...(opts.settings ?? {}) };
     this.hooks = opts.hooks ?? {};
+    if (opts.skipInit) return;
 
     const total = Math.max(4, Math.min(10, this.settings.maxPlayers));
     const usedColors = new Set<string>();
@@ -153,7 +205,9 @@ export class AmongSunSimulation {
     const hatPool = AMONG_HATS.map((h) => h.id);
     let botIdx = 1;
     while (seeds.length < total) {
-      const color = AMONG_COLORS.find((c) => !usedColors.has(c.id))?.id ?? AMONG_COLORS[seeds.length % AMONG_COLORS.length].id;
+      const color =
+        AMONG_COLORS.find((c) => !usedColors.has(c.id))?.id ??
+        AMONG_COLORS[seeds.length % AMONG_COLORS.length].id;
       usedColors.add(color);
       const name = botNamePool.pop() ?? `Bot-${botIdx++}`;
       seeds.push({
@@ -165,7 +219,7 @@ export class AmongSunSimulation {
       });
     }
 
-    // Assign Roles
+    // Assign Roles cleanly with balanced counts
     const impCount = total >= 6 && this.settings.impostorCount === 2 ? 2 : 1;
     const roleSlots: AmongRole[] = [];
     for (let i = 0; i < impCount; i++) {
@@ -175,35 +229,59 @@ export class AmongSunSimulation {
         roleSlots.push('impostor');
       }
     }
+    if (this.settings.enableJester && total >= 6 && roleSlots.length < total) {
+      roleSlots.push('jester');
+    }
+    if (this.settings.enableSheriff && total >= 5 && roleSlots.length < total) {
+      roleSlots.push('sheriff');
+    }
     if (this.settings.enableEngineer && roleSlots.length < total) roleSlots.push('engineer');
     if (this.settings.enableScientist && roleSlots.length < total) roleSlots.push('scientist');
     while (roleSlots.length < total) roleSlots.push('crewmate');
 
-    let assignedRoles = shuffle(roleSlots);
+    const assignedRoles = shuffle(roleSlots);
     if (opts.forcedRoleForFirstHuman) {
-      const idx = assignedRoles.indexOf(opts.forcedRoleForFirstHuman);
+      let idx = assignedRoles.indexOf(opts.forcedRoleForFirstHuman);
+      if (
+        idx < 0 &&
+        (opts.forcedRoleForFirstHuman === 'impostor' ||
+          opts.forcedRoleForFirstHuman === 'shapeshifter')
+      ) {
+        idx = assignedRoles.findIndex((r) => r === 'impostor' || r === 'shapeshifter');
+      }
       if (idx >= 0) {
         [assignedRoles[0], assignedRoles[idx]] = [assignedRoles[idx], assignedRoles[0]];
-      } else {
-        assignedRoles[0] = opts.forcedRoleForFirstHuman;
       }
+      assignedRoles[0] = opts.forcedRoleForFirstHuman;
     }
 
     const spawns = getCafeteriaSpawnPositions(total);
-    const taskCount = Math.max(4, Math.min(TASK_STATIONS.length, Math.round(this.settings.tasksPerPlayer || 7)));
+    const taskCount = Math.max(
+      4,
+      Math.min(TASK_STATIONS.length, Math.round(this.settings.tasksPerPlayer || 7)),
+    );
+    const sheriffInitCd = Math.min(14, this.settings.sheriffCooldownSec ?? 24);
+
     this.actors = seeds.map((seed, idx) => {
       const role = assignedRoles[idx];
-      const team = role === 'impostor' || role === 'shapeshifter' ? 'impostor' : 'crew';
-      const taskSample = shuffle(TASK_STATIONS).slice(0, taskCount).map((st) => ({
-        id: `${seed.id}_${st.id}`,
-        kind: st.kind,
-        title: st.title,
-        roomId: st.roomId,
-        x: st.x,
-        y: st.y,
-        completed: false,
-        visual: st.visual,
-      }));
+      const team =
+        role === 'impostor' || role === 'shapeshifter'
+          ? 'impostor'
+          : role === 'jester'
+            ? 'neutral'
+            : 'crew';
+      const taskSample = shuffle(TASK_STATIONS)
+        .slice(0, taskCount)
+        .map((st) => ({
+          id: `${seed.id}_${st.id}`,
+          kind: st.kind,
+          title: st.title,
+          roomId: st.roomId,
+          x: st.x,
+          y: st.y,
+          completed: false,
+          visual: st.visual,
+        }));
       const actor: AmongActor = {
         id: seed.id,
         name: seed.name,
@@ -223,6 +301,10 @@ export class AmongSunSimulation {
         ventCooldown: 0,
         ventStayTimer: 0,
         killCooldown: Math.min(12, this.settings.killCooldownSec),
+        sheriffCooldown: sheriffInitCd,
+        protectCooldown: 8,
+        protectedUntil: 0,
+        protectedById: null,
         shapeshiftCooldown: 5,
         disguise: null,
         medbayScanningUntil: 0,
@@ -236,6 +318,124 @@ export class AmongSunSimulation {
       }
       return actor;
     });
+  }
+
+  /** Exports a compact serializable Host Failover Checkpoint (stored ONLY in server memory!) */
+  exportCheckpoint(): AmongSimulationCheckpoint {
+    return {
+      v: 1,
+      simTime: this.simTime,
+      phase: this.phase,
+      phaseEndsAt: this.phaseEndsAt,
+      settings: { ...this.settings },
+      actors: this.actors.map((a) => ({
+        ...a,
+        disguise: a.disguise ? { ...a.disguise } : null,
+        tasks: a.tasks.map((t) => ({ ...t })),
+      })),
+      bodies: this.bodies.map((b) => ({ ...b })),
+      evidences: this.evidences.map((e) => ({ ...e })),
+      sabotage: this.sabotage
+        ? {
+            ...this.sabotage,
+            fixedPanels: [...this.sabotage.fixedPanels],
+            lightSwitches: [...this.sabotage.lightSwitches],
+            holdingReactorPanels: this.sabotage.holdingReactorPanels
+              ? Object.fromEntries(
+                  Object.entries(this.sabotage.holdingReactorPanels).map(([k, v]) => [k, [...v]]),
+                )
+              : undefined,
+          }
+        : null,
+      lockedDoors: this.lockedDoors.map((d) => ({ ...d })),
+      meeting: this.meeting
+        ? {
+            ...this.meeting,
+            votes: { ...this.meeting.votes },
+            chat: this.meeting.chat.map((c) => ({ ...c })),
+            typingActors: this.meeting.typingActors.map((t) => ({ ...t })),
+          }
+        : null,
+      ejection: this.ejection ? { ...this.ejection } : null,
+      gameOver: this.gameOver
+        ? { ...this.gameOver, impostorIds: [...this.gameOver.impostorIds] }
+        : null,
+      emergencyCooldownUntil: this.emergencyCooldownUntil,
+      sabotageCooldownUntil: this.sabotageCooldownUntil,
+      doorCooldownUntil: { ...this.doorCooldownUntil },
+      guardianAssigned: this.guardianAssigned,
+      botTakeoverIds: Array.from(this.botTakeoverIds),
+      nextEventId: this.nextEventId,
+      receivedVotesByActor: Array.from(this.receivedVotesByActor.entries()),
+    };
+  }
+
+  /** Restores an active match seamlessly on a newly promoted multiplayer host! */
+  static fromCheckpoint(
+    cp: AmongSimulationCheckpoint,
+    hooks?: AmongSimHooks,
+  ): AmongSunSimulation {
+    const sim = new AmongSunSimulation({
+      humans: [],
+      settings: cp.settings,
+      hooks,
+      skipInit: true,
+    });
+    sim.simTime = cp.simTime;
+    sim.phase = cp.phase;
+    sim.phaseEndsAt = cp.phaseEndsAt;
+    sim.settings = { ...DEFAULT_AMONG_SETTINGS, ...cp.settings };
+    sim.actors = cp.actors.map((a) => ({
+      ...a,
+      disguise: a.disguise ? { ...a.disguise } : null,
+      tasks: a.tasks.map((t) => ({ ...t })),
+    }));
+    sim.bodies = cp.bodies.map((b) => ({ ...b }));
+    sim.evidences = cp.evidences.map((e) => ({ ...e }));
+    sim.sabotage = cp.sabotage
+      ? {
+          ...cp.sabotage,
+          fixedPanels: [...cp.sabotage.fixedPanels],
+          lightSwitches: [...cp.sabotage.lightSwitches],
+          holdingReactorPanels: cp.sabotage.holdingReactorPanels
+            ? Object.fromEntries(
+                Object.entries(cp.sabotage.holdingReactorPanels).map(([k, v]) => [k, [...v]]),
+              )
+            : undefined,
+        }
+      : null;
+    sim.lockedDoors = cp.lockedDoors.map((d) => ({ ...d }));
+    sim.meeting = cp.meeting
+      ? {
+          ...cp.meeting,
+          votes: { ...cp.meeting.votes },
+          chat: cp.meeting.chat.map((c) => ({ ...c })),
+          typingActors: cp.meeting.typingActors.map((t) => ({ ...t })),
+        }
+      : null;
+    sim.ejection = cp.ejection ? { ...cp.ejection } : null;
+    sim.gameOver = cp.gameOver
+      ? { ...cp.gameOver, impostorIds: [...cp.gameOver.impostorIds] }
+      : null;
+    sim.emergencyCooldownUntil = cp.emergencyCooldownUntil;
+    sim.sabotageCooldownUntil = cp.sabotageCooldownUntil;
+    sim.doorCooldownUntil = { ...cp.doorCooldownUntil };
+    sim.guardianAssigned = Boolean(cp.guardianAssigned);
+    sim.botTakeoverIds = new Set(cp.botTakeoverIds ?? []);
+    sim.nextEventId = Math.max(1, cp.nextEventId ?? 1);
+    sim.receivedVotesByActor = new Map(cp.receivedVotesByActor ?? []);
+
+    sim.actors.forEach((a, idx) => {
+      if (a.isBot || sim.botTakeoverIds.has(a.id)) {
+        const b = createBotBrain(sim.simTime, idx);
+        if (sim.phase === 'meeting' && sim.meeting) {
+          resetBotForMeeting(b, sim.simTime, Math.max(2, sim.meeting.discussionEndsAt - sim.simTime), idx);
+          if (sim.meeting.votes[a.id]) b.meetingVoted = true;
+        }
+        sim.brains.set(a.id, b);
+      }
+    });
+    return sim;
   }
 
   getActor(id: string): AmongActor | undefined {
@@ -263,26 +463,28 @@ export class AmongSunSimulation {
     if (this.phase === 'game_over') return;
 
     const aliveImps = this.actors.filter((a) => a.alive && a.team === 'impostor');
-    const aliveCrew = this.actors.filter((a) => a.alive && a.team === 'crew');
+    const aliveNonImps = this.actors.filter((a) => a.alive && a.team !== 'impostor');
     const impostorIds = this.actors.filter((a) => a.team === 'impostor').map((a) => a.id);
 
     if (aliveImps.length === 0) {
       this.phase = 'game_over';
       this.gameOver = {
         winner: 'crew',
-        reason: 'Tüm Sahtekârlar uzaya fırlatıldı!',
+        reason: 'Tüm Sahtekârlar etkisiz hale getirildi!',
         impostorIds,
       };
+      this.emitNetEvent('game_over', { meta: 'crew' });
       return;
     }
 
-    if (aliveImps.length >= aliveCrew.length) {
+    if (aliveImps.length >= aliveNonImps.length) {
       this.phase = 'game_over';
       this.gameOver = {
         winner: 'impostor',
         reason: 'Sahtekârlar gemide çoğunluğu ele geçirdi!',
         impostorIds,
       };
+      this.emitNetEvent('game_over', { meta: 'impostor' });
       return;
     }
 
@@ -294,6 +496,7 @@ export class AmongSunSimulation {
         reason: 'Mürettebat tüm görevleri başarıyla tamamladı!',
         impostorIds,
       };
+      this.emitNetEvent('game_over', { meta: 'crew' });
     }
   }
 
@@ -307,6 +510,9 @@ export class AmongSunSimulation {
     const rawDt = Math.max(0.001, dt);
     const nonPhysicsStep = Math.min(0.5, rawDt);
     const step = Math.min(0.05, rawDt);
+
+    // Expire old net events (> 2.5s)
+    this.netEvents = this.netEvents.filter((ev) => this.simTime - ev.at <= 2.5);
 
     if (this.phase === 'role_reveal') {
       this.simTime += nonPhysicsStep;
@@ -323,8 +529,26 @@ export class AmongSunSimulation {
     if (this.phase === 'ejecting') {
       this.simTime += nonPhysicsStep;
       if (this.ejection && this.simTime >= this.ejection.endsAt) {
+        const finishedEj = this.ejection;
         this.ejection = null;
         this.meeting = null;
+
+        // JESTER SOLO VICTORY when voted out!
+        if (finishedEj.wasJester && finishedEj.ejectedId) {
+          this.phase = 'game_over';
+          this.gameOver = {
+            winner: 'neutral',
+            reason: `${finishedEj.ejectedName} Soytarı olarak kendini uzaya fırlattırdı ve tek başına kazandı!`,
+            impostorIds: this.actors.filter((a) => a.team === 'impostor').map((a) => a.id),
+            jesterWinnerId: finishedEj.ejectedId,
+          };
+          this.emitNetEvent('game_over', {
+            actorId: finishedEj.ejectedId,
+            meta: 'neutral',
+          });
+          return;
+        }
+
         this.checkWinConditions();
         if (!this.gameOver) {
           this.phase = 'playing';
@@ -337,7 +561,6 @@ export class AmongSunSimulation {
     if (this.phase === 'meeting' && this.meeting) {
       this.simTime += nonPhysicsStep;
 
-      // If in the 2.6s Vote Reveal breakdown phase, wait until reveal finishes then eject!
       if (this.meeting.voteRevealEndsAt !== null) {
         this.meeting.typingActors = [];
         if (this.simTime >= this.meeting.voteRevealEndsAt && !this.meeting.resolved) {
@@ -348,7 +571,7 @@ export class AmongSunSimulation {
 
       const minChatGap = this.settings.discussionSec <= 5 ? 0.15 : 2.65;
       for (const a of this.actors) {
-        if (!a.isBot && !this.botTakeoverIds.has(a.id)) continue;
+        if (!this.isBotControlled(a)) continue;
         const brain = this.brains.get(a.id);
         if (brain) {
           const canSpeakNow = this.simTime - this.lastBotChatSimTime >= minChatGap;
@@ -360,6 +583,7 @@ export class AmongSunSimulation {
             this.simTime,
             (id, act) => this.applyAction(id, act),
             canSpeakNow,
+            this.settings,
           );
         }
       }
@@ -369,6 +593,7 @@ export class AmongSunSimulation {
         this.actors,
         this.simTime,
         this.meeting,
+        this.botTakeoverIds,
       );
 
       const aliveVoters = this.actors.filter((a) => a.alive);
@@ -379,6 +604,7 @@ export class AmongSunSimulation {
         this.meeting.voteRevealStartedAt = this.simTime;
         this.meeting.voteRevealEndsAt = this.simTime + revealDur;
         this.meeting.typingActors = [];
+        this.emitNetEvent('vote_reveal_tick');
         this.hooks.onVoteReveal?.();
       }
       return;
@@ -386,18 +612,59 @@ export class AmongSunSimulation {
 
     // === PLAYING PHASE ===
     this.simTime += step;
-    // Expire locked doors, shapeshift evidences & world VFX
     this.lockedDoors = this.lockedDoors.filter((d) => d.unlockAt > this.simTime);
     this.evidences = this.evidences.filter((e) => e.expiresAt > this.simTime);
     this.worldEffects = this.worldEffects.filter((fx) => this.simTime - fx.at <= 2.4);
 
-    // Clear short kill banner after 2.6s
     if (this.killEvent && this.simTime - this.killEvent.at > 2.6) {
       this.killEvent = null;
     }
 
+    // Simultaneous Reactor Sabotage hold validation & completion!
+    if (this.sabotage?.kind === 'reactor') {
+      const holds = this.sabotage.holdingReactorPanels ?? {
+        panel_reactor_top: [],
+        panel_reactor_bot: [],
+      };
+      for (const panelId of ['panel_reactor_top', 'panel_reactor_bot']) {
+        const pDef = SABOTAGE_PANELS.find((p) => p.id === panelId);
+        const list = holds[panelId] ?? [];
+        holds[panelId] = list.filter((aid) => {
+          const act = this.getActor(aid);
+          if (!act || !act.alive || act.inVentId || !pDef) return false;
+          return Math.hypot(act.x - pDef.x, act.y - pDef.y) <= 145;
+        });
+      }
+      this.sabotage.holdingReactorPanels = holds;
+      const topHeld = holds.panel_reactor_top.length > 0;
+      const botHeld = holds.panel_reactor_bot.length > 0;
+      const aliveTotal = this.actors.filter((a) => a.alive).length;
+      const singleAllowed = aliveTotal <= 2;
+
+      if ((topHeld && botHeld) || (singleAllowed && (topHeld || botHeld))) {
+        this.sabotage.reactorBothHeldSec =
+          (this.sabotage.reactorBothHeldSec ?? 0) + step * (topHeld && botHeld ? 1 : 0.75);
+        if (this.sabotage.reactorBothHeldSec >= 0.6) {
+          const fixerId =
+            holds.panel_reactor_top[0] ?? holds.panel_reactor_bot[0] ?? this.actors[0]?.id ?? '';
+          this.sabotage = null;
+          this.emitNetEvent('sabotage_fixed', { actorId: fixerId, meta: 'reactor' });
+          this.hooks.onSabotageFixed?.(fixerId, 'reactor');
+        }
+      } else {
+        this.sabotage.reactorBothHeldSec = Math.max(
+          0,
+          (this.sabotage.reactorBothHeldSec ?? 0) - step * 1.4,
+        );
+      }
+    }
+
     // Critical sabotage deadline
-    if (this.sabotage && this.sabotage.deadlineAt !== null && this.simTime >= this.sabotage.deadlineAt) {
+    if (
+      this.sabotage &&
+      this.sabotage.deadlineAt !== null &&
+      this.simTime >= this.sabotage.deadlineAt
+    ) {
       this.phase = 'game_over';
       this.gameOver = {
         winner: 'impostor',
@@ -407,13 +674,14 @@ export class AmongSunSimulation {
             : 'Oksijen tamamen tükendi!',
         impostorIds: this.actors.filter((a) => a.team === 'impostor').map((a) => a.id),
       };
+      this.emitNetEvent('game_over', { meta: 'impostor' });
       return;
     }
 
-    // Step AI bots
+    // Step AI bots & bot-taken-over disconnected humans
     const sabCdLeft = Math.max(0, this.sabotageCooldownUntil - this.simTime);
     for (const a of this.actors) {
-      if (!a.isBot && !this.botTakeoverIds.has(a.id)) continue;
+      if (!this.isBotControlled(a)) continue;
       const brain = this.brains.get(a.id);
       if (brain) {
         stepPlayingBot(
@@ -435,8 +703,15 @@ export class AmongSunSimulation {
     const speed = BASE_SPEED * this.settings.playerSpeed;
     for (const a of this.actors) {
       if (a.killCooldown > 0) a.killCooldown = Math.max(0, a.killCooldown - step);
+      if (a.sheriffCooldown > 0) a.sheriffCooldown = Math.max(0, a.sheriffCooldown - step);
+      if (a.protectCooldown > 0) a.protectCooldown = Math.max(0, a.protectCooldown - step);
       if (a.ventCooldown > 0) a.ventCooldown = Math.max(0, a.ventCooldown - step);
       if (a.shapeshiftCooldown > 0) a.shapeshiftCooldown = Math.max(0, a.shapeshiftCooldown - step);
+
+      if (a.protectedUntil > 0 && this.simTime >= a.protectedUntil) {
+        a.protectedUntil = 0;
+        a.protectedById = null;
+      }
 
       if (a.disguise && this.simTime >= a.disguise.expiresAt) {
         a.disguise = null;
@@ -470,7 +745,6 @@ export class AmongSunSimulation {
         const targetY = a.y + ny * moveDist;
 
         if (!a.alive) {
-          // Ghosts float freely inside map bounds
           a.x = Math.max(60, Math.min(2340, targetX));
           a.y = Math.max(80, Math.min(1320, targetY));
         } else {
@@ -507,10 +781,15 @@ export class AmongSunSimulation {
       a.watchingCameras = false;
       a.workingTaskUntil = 0;
       a.disguise = null;
+      a.protectedUntil = 0;
+      a.protectedById = null;
       if (a.team === 'impostor') {
         a.killCooldown = this.settings.killCooldownSec;
       }
-      if (a.isBot) {
+      if (a.role === 'sheriff') {
+        a.sheriffCooldown = Math.max(12, Math.round((this.settings.sheriffCooldownSec ?? 24) * 0.7));
+      }
+      if (this.isBotControlled(a)) {
         const brain = this.brains.get(a.id);
         if (brain) clearRoundWitnessReports(brain);
       }
@@ -535,7 +814,7 @@ export class AmongSunSimulation {
       a.inVentId = null;
       a.watchingCameras = false;
       a.disguise = null;
-      if (a.isBot) {
+      if (this.isBotControlled(a)) {
         const brain = this.brains.get(a.id);
         if (brain) resetBotForMeeting(brain, this.simTime, this.settings.discussionSec, botSlot++);
       }
@@ -576,6 +855,7 @@ export class AmongSunSimulation {
       resolved: false,
     };
 
+    this.emitNetEvent('meeting_called', { actorId: caller.id, meta: reason });
     this.hooks.onMeetingStarted?.(reason);
   }
 
@@ -610,27 +890,46 @@ export class AmongSunSimulation {
       ejectedActor = this.getActor(topTarget) ?? null;
     }
 
+    const wasJester = Boolean(ejectedActor && ejectedActor.role === 'jester');
+    let votersForTarget: string[] = [];
+
     if (ejectedActor && ejectedActor.alive) {
       ejectedActor.alive = false;
       ejectedActor.diedAt = this.simTime;
-      const votersForTarget = Object.entries(this.meeting.votes)
+      votersForTarget = Object.entries(this.meeting.votes)
         .filter(([, t]) => t === ejectedActor!.id)
         .map(([voterId]) => voterId);
-      this.hooks.onEjected?.(ejectedActor.id, ejectedActor.team === 'impostor', votersForTarget);
+      this.hooks.onEjected?.(
+        ejectedActor.id,
+        ejectedActor.team === 'impostor',
+        votersForTarget,
+        wasJester,
+      );
     } else {
-      this.hooks.onEjected?.(null, false, []);
+      this.hooks.onEjected?.(null, false, [], false);
     }
 
     const remainingImps = this.actors.filter((a) => a.alive && a.team === 'impostor').length;
     const reasonText = ejectedActor
-      ? this.settings.confirmEjects
-        ? ejectedActor.team === 'impostor'
-          ? `${ejectedActor.name} bir Sahtekârdı! (${remainingImps} Sahtekâr kaldı)`
-          : `${ejectedActor.name} Sahtekâr değildi. (${remainingImps} Sahtekâr kaldı)`
-        : `${ejectedActor.name} uzaya fırlatıldı.`
+      ? wasJester
+        ? `${ejectedActor.name} SOYTARIYDI! Tek başına kazandı!`
+        : this.settings.confirmEjects
+          ? ejectedActor.team === 'impostor'
+            ? `${ejectedActor.name} bir Sahtekârdı! (${remainingImps} Sahtekâr kaldı)`
+            : `${ejectedActor.name} Sahtekâr değildi. (${remainingImps} Sahtekâr kaldı)`
+          : `${ejectedActor.name} uzaya fırlatıldı.`
       : tied
         ? 'Oylar eşit çıktı — kimse fırlatılmadı.'
-        : 'Çoğunluk atladı — kimse fırlatılmadı.';
+        : 'Çoğunluk pas geçti — kimse fırlatılmadı.';
+
+    this.emitNetEvent('ejection_start', {
+      targetId: ejectedActor?.id,
+      meta: JSON.stringify({
+        wasImpostor: ejectedActor?.team === 'impostor',
+        wasJester,
+        voters: votersForTarget,
+      }),
+    });
 
     this.phase = 'ejecting';
     this.ejection = {
@@ -639,6 +938,7 @@ export class AmongSunSimulation {
       ejectedColorId: ejectedActor?.colorId ?? null,
       ejectedHatId: ejectedActor?.hatId ?? null,
       wasImpostor: ejectedActor?.team === 'impostor',
+      wasJester,
       confirmEjects: this.settings.confirmEjects,
       remainingImpostors: remainingImps,
       reasonText,
@@ -666,21 +966,7 @@ export class AmongSunSimulation {
     if (action.type === 'start_medbay_scan') {
       if (this.phase !== 'playing' || !actor.alive) return;
       actor.medbayScanningUntil = this.simTime + 4.5;
-      recordWitnessEvent(
-        this.brains,
-        this.actors,
-        'medbay',
-        actor,
-        this.lockedDoors,
-        this.sabotage?.kind === 'lights',
-      );
-      return;
-    }
-
-    if (action.type === 'trigger_visual_task') {
-      if (this.phase !== 'playing' || !actor.alive || actor.team !== 'crew') return;
-      if (action.kind === 'medbay_scan') {
-        actor.medbayScanningUntil = this.simTime + 4.5;
+      if (this.settings.visualTasksEnabled) {
         recordWitnessEvent(
           this.brains,
           this.actors,
@@ -688,7 +974,18 @@ export class AmongSunSimulation {
           actor,
           this.lockedDoors,
           this.sabotage?.kind === 'lights',
+          undefined,
+          'medbay_scan',
+          this.botTakeoverIds,
         );
+      }
+      return;
+    }
+
+    if (action.type === 'trigger_visual_task') {
+      if (this.phase !== 'playing' || !actor.alive || actor.team !== 'crew') return;
+      if (action.kind === 'medbay_scan') {
+        actor.medbayScanningUntil = this.simTime + 4.5;
       } else if (action.kind === 'clear_asteroids') {
         this.worldEffects.push({
           id: this.nextEventId++,
@@ -717,6 +1014,19 @@ export class AmongSunSimulation {
           at: this.simTime,
         });
       }
+      if (this.settings.visualTasksEnabled) {
+        recordWitnessEvent(
+          this.brains,
+          this.actors,
+          action.kind === 'medbay_scan' ? 'medbay' : 'visual_task',
+          actor,
+          this.lockedDoors,
+          this.sabotage?.kind === 'lights',
+          undefined,
+          action.kind,
+          this.botTakeoverIds,
+        );
+      }
       return;
     }
 
@@ -735,17 +1045,154 @@ export class AmongSunSimulation {
         colorId: actor.colorId,
         at: this.simTime,
       });
-      if (task.kind === 'medbay_scan' && actor.alive) {
+      if (this.settings.visualTasksEnabled && task.visual && actor.alive) {
         recordWitnessEvent(
           this.brains,
           this.actors,
-          'medbay',
+          task.kind === 'medbay_scan' ? 'medbay' : 'visual_task',
           actor,
           this.lockedDoors,
           this.sabotage?.kind === 'lights',
+          undefined,
+          task.kind,
+          this.botTakeoverIds,
         );
       }
+      this.emitNetEvent('task_done', {
+        actorId: actor.id,
+        x: task.x,
+        y: task.y,
+        meta: `${task.kind}|${!actor.alive ? 'ghost' : 'alive'}`,
+      });
       this.hooks.onTaskCompleted?.(actor.id, task, !actor.alive);
+      this.checkWinConditions();
+      return;
+    }
+
+    if (action.type === 'guardian_protect') {
+      if (this.phase !== 'playing' || actor.alive || actor.role !== 'guardian_angel') return;
+      if (actor.protectCooldown > 0) return;
+      const target = this.getActor(action.targetId);
+      if (!target || !target.alive || target.id === actor.id) return;
+      if (Math.hypot(actor.x - target.x, actor.y - target.y) > PROTECT_RANGE) return;
+
+      target.protectedUntil = this.simTime + 10;
+      target.protectedById = actor.id;
+      actor.protectCooldown = 32;
+      this.worldEffects.push({
+        id: this.nextEventId++,
+        kind: 'shield_cast',
+        x: target.x,
+        y: target.y,
+        colorId: 'cyan',
+        at: this.simTime,
+      });
+      this.emitNetEvent('shield_cast', {
+        actorId: actor.id,
+        targetId: target.id,
+        x: target.x,
+        y: target.y,
+      });
+      this.hooks.onShieldCast?.(actor.id, target.id);
+      return;
+    }
+
+    if (action.type === 'sheriff_shoot') {
+      if (this.phase !== 'playing' || !actor.alive || actor.role !== 'sheriff') return;
+      if (actor.sheriffCooldown > 0 || actor.inVentId) return;
+      const target = this.getActor(action.targetId);
+      if (!target || !target.alive || target.id === actor.id || target.inVentId) return;
+      if (Math.hypot(actor.x - target.x, actor.y - target.y) > KILL_RANGE) return;
+
+      const hitImpostor = target.team === 'impostor';
+      actor.sheriffCooldown = this.settings.sheriffCooldownSec ?? 24;
+
+      if (hitImpostor) {
+        // Heroic Sheriff kills the Impostor!
+        target.alive = false;
+        target.diedAt = this.simTime;
+        target.watchingCameras = false;
+        target.workingTaskUntil = 0;
+        actor.x = target.x;
+        actor.y = target.y;
+
+        this.worldEffects.push({
+          id: this.nextEventId++,
+          kind: 'sheriff_shot',
+          x: target.x,
+          y: target.y,
+          colorId: target.colorId,
+          at: this.simTime,
+        });
+        const roomId = getRoomAt(target.x, target.y)?.id ?? 'cafeteria';
+        this.bodies.push({
+          id: `body_${this.nextEventId++}`,
+          victimId: target.id,
+          victimName: target.name,
+          colorId: target.colorId,
+          hatId: target.hatId,
+          roomId,
+          x: target.x,
+          y: target.y,
+          createdAt: this.simTime,
+        });
+        this.killEvent = {
+          id: this.nextEventId++,
+          killerId: actor.id,
+          killerName: actor.name,
+          killerColorId: actor.colorId,
+          killerHatId: actor.hatId,
+          victimId: target.id,
+          victimName: target.name,
+          victimColorId: target.colorId,
+          victimHatId: target.hatId,
+          animation: 'gun',
+          at: this.simTime,
+        };
+        this.emitNetEvent('sheriff_shot', {
+          actorId: actor.id,
+          targetId: target.id,
+          x: target.x,
+          y: target.y,
+          meta: 'hit',
+        });
+        this.hooks.onSheriffShot?.(actor.id, target.id, true);
+      } else {
+        // Sheriff misfired on an innocent Crewmate or Jester -> Sheriff dies!
+        actor.alive = false;
+        actor.diedAt = this.simTime;
+        actor.watchingCameras = false;
+        actor.workingTaskUntil = 0;
+
+        this.worldEffects.push({
+          id: this.nextEventId++,
+          kind: 'sheriff_shot',
+          x: actor.x,
+          y: actor.y,
+          colorId: actor.colorId,
+          at: this.simTime,
+        });
+        const roomId = getRoomAt(actor.x, actor.y)?.id ?? 'cafeteria';
+        this.bodies.push({
+          id: `body_${this.nextEventId++}`,
+          victimId: actor.id,
+          victimName: actor.name,
+          colorId: actor.colorId,
+          hatId: actor.hatId,
+          roomId,
+          x: actor.x,
+          y: actor.y,
+          createdAt: this.simTime,
+        });
+        this.emitNetEvent('sheriff_misfire', {
+          actorId: actor.id,
+          targetId: target.id,
+          x: actor.x,
+          y: actor.y,
+          meta: 'misfire',
+        });
+        this.hooks.onSheriffShot?.(actor.id, target.id, false);
+      }
       this.checkWinConditions();
       return;
     }
@@ -757,6 +1204,40 @@ export class AmongSunSimulation {
       if (!target || !target.alive || target.team === 'impostor' || target.inVentId) return;
       if (Math.hypot(actor.x - target.x, actor.y - target.y) > KILL_RANGE) return;
 
+      // GUARDIAN ANGEL SHIELD BLOCK!
+      if (target.protectedUntil > this.simTime) {
+        const guardianId = target.protectedById ?? '';
+        target.protectedUntil = 0;
+        target.protectedById = null;
+        actor.killCooldown = Math.max(8, Math.round(this.settings.killCooldownSec * 0.5));
+        // Gentle recoil push back away from protected victim
+        const dx = actor.x - target.x;
+        const dy = actor.y - target.y;
+        const dist = Math.hypot(dx, dy) || 1;
+        const pushX = actor.x + (dx / dist) * 28;
+        const pushY = actor.y + (dy / dist) * 28;
+        if (isPositionWalkable(pushX, pushY, ACTOR_RADIUS, this.lockedDoors)) {
+          actor.x = pushX;
+          actor.y = pushY;
+        }
+        this.worldEffects.push({
+          id: this.nextEventId++,
+          kind: 'shield_break',
+          x: target.x,
+          y: target.y,
+          colorId: 'cyan',
+          at: this.simTime,
+        });
+        this.emitNetEvent('shield_block', {
+          actorId: guardianId,
+          targetId: target.id,
+          x: target.x,
+          y: target.y,
+        });
+        this.hooks.onShieldBlock?.(guardianId, target.id);
+        return;
+      }
+
       target.alive = false;
       target.diedAt = this.simTime;
       target.watchingCameras = false;
@@ -764,6 +1245,15 @@ export class AmongSunSimulation {
       actor.x = target.x;
       actor.y = target.y;
       actor.killCooldown = this.settings.killCooldownSec;
+
+      // First murdered Crewmate becomes Guardian Angel if enabled!
+      if (this.settings.enableGuardianAngel && !this.guardianAssigned && target.team === 'crew') {
+        this.guardianAssigned = true;
+        target.role = 'guardian_angel';
+        target.protectCooldown = 6;
+        this.emitNetEvent('guardian_awakened', { actorId: target.id });
+        this.hooks.onGuardianAwakened?.(target.id);
+      }
 
       this.worldEffects.push({
         id: this.nextEventId++,
@@ -803,6 +1293,14 @@ export class AmongSunSimulation {
         at: this.simTime,
       };
 
+      this.emitNetEvent('kill_confirmed', {
+        actorId: actor.id,
+        targetId: target.id,
+        x: target.x,
+        y: target.y,
+        meta: chosenAnim,
+      });
+
       recordWitnessEvent(
         this.brains,
         this.actors,
@@ -811,6 +1309,8 @@ export class AmongSunSimulation {
         this.lockedDoors,
         this.sabotage?.kind === 'lights',
         target.id,
+        undefined,
+        this.botTakeoverIds,
       );
       this.hooks.onKill?.(actor.id, target.id, chosenAnim);
       this.checkWinConditions();
@@ -837,6 +1337,7 @@ export class AmongSunSimulation {
           colorId: actor.disguise ? actor.disguise.colorId : actor.colorId,
           at: this.simTime,
         });
+        this.emitNetEvent('vent_exit', { actorId: actor.id, x: actor.x, y: actor.y });
         recordWitnessEvent(
           this.brains,
           this.actors,
@@ -844,8 +1345,11 @@ export class AmongSunSimulation {
           actor,
           this.lockedDoors,
           this.sabotage?.kind === 'lights',
+          undefined,
+          undefined,
+          this.botTakeoverIds,
         );
-        this.hooks.onVent?.(actor.id);
+        this.hooks.onVent?.(actor.id, 'out');
         return;
       }
 
@@ -870,6 +1374,7 @@ export class AmongSunSimulation {
         colorId: actor.disguise ? actor.disguise.colorId : actor.colorId,
         at: this.simTime,
       });
+      this.emitNetEvent('vent_enter', { actorId: actor.id, x: nearVent.x, y: nearVent.y });
       recordWitnessEvent(
         this.brains,
         this.actors,
@@ -877,8 +1382,11 @@ export class AmongSunSimulation {
         actor,
         this.lockedDoors,
         this.sabotage?.kind === 'lights',
+        undefined,
+        undefined,
+        this.botTakeoverIds,
       );
-      this.hooks.onVent?.(actor.id);
+      this.hooks.onVent?.(actor.id, 'in');
       return;
     }
 
@@ -890,7 +1398,7 @@ export class AmongSunSimulation {
       actor.inVentId = next.id;
       actor.x = next.x;
       actor.y = next.y;
-      this.hooks.onVent?.(actor.id);
+      this.hooks.onVent?.(actor.id, 'move');
       return;
     }
 
@@ -899,6 +1407,7 @@ export class AmongSunSimulation {
       if (action.targetId === null) {
         actor.disguise = null;
         actor.shapeshiftCooldown = 16;
+        this.emitNetEvent('shapeshift', { actorId: actor.id, x: actor.x, y: actor.y });
         this.hooks.onShapeshift?.(actor.id);
         return;
       }
@@ -928,6 +1437,7 @@ export class AmongSunSimulation {
         colorId: target.colorId,
         at: this.simTime,
       });
+      this.emitNetEvent('shapeshift', { actorId: actor.id, x: actor.x, y: actor.y });
       this.hooks.onShapeshift?.(actor.id);
       return;
     }
@@ -947,8 +1457,20 @@ export class AmongSunSimulation {
           action.kind === 'lights'
             ? [false, Math.random() < 0.5, false, Math.random() < 0.5, false]
             : [true, true, true, true, true],
+        holdingReactorPanels:
+          action.kind === 'reactor'
+            ? { panel_reactor_top: [], panel_reactor_bot: [] }
+            : undefined,
+        reactorBothHeldSec: action.kind === 'reactor' ? 0 : undefined,
+        commsTargetFreq:
+          action.kind === 'comms' ? 18 + Math.floor(Math.random() * 64) : undefined,
       };
-      this.hooks.onSabotageStarted?.();
+      // Comms sabotage kicks everyone off security cameras
+      if (action.kind === 'comms') {
+        for (const a of this.actors) a.watchingCameras = false;
+      }
+      this.emitNetEvent('sabotage_start', { meta: action.kind });
+      this.hooks.onSabotageStarted?.(action.kind);
       return;
     }
 
@@ -962,14 +1484,17 @@ export class AmongSunSimulation {
       for (const slot of matching) {
         this.lockedDoors = this.lockedDoors.filter((d) => d.doorId !== slot.doorId);
         this.lockedDoors.push({ ...slot, unlockAt: this.simTime + 10, lockedAt: this.simTime });
+        const cx = slot.x + slot.w / 2;
+        const cy = slot.y + slot.h / 2;
         this.worldEffects.push({
           id: this.nextEventId++,
           kind: 'door_slam',
-          x: slot.x + slot.w / 2,
-          y: slot.y + slot.h / 2,
+          x: cx,
+          y: cy,
           colorId: 'gray',
           at: this.simTime,
         });
+        this.emitNetEvent('door_close', { x: cx, y: cy, meta: action.roomId });
       }
       return;
     }
@@ -982,8 +1507,29 @@ export class AmongSunSimulation {
       this.sabotage.lightSwitches[action.index] = !this.sabotage.lightSwitches[action.index];
       if (this.sabotage.lightSwitches.every(Boolean)) {
         this.sabotage = null;
-        this.hooks.onSabotageFixed?.(actor.id);
+        this.emitNetEvent('sabotage_fixed', { actorId: actor.id, meta: 'lights' });
+        this.hooks.onSabotageFixed?.(actor.id, 'lights');
       }
+      return;
+    }
+
+    if (action.type === 'hold_reactor_panel') {
+      if (this.phase !== 'playing' || !actor.alive || this.sabotage?.kind !== 'reactor') return;
+      if (action.panelId !== 'panel_reactor_top' && action.panelId !== 'panel_reactor_bot') return;
+      const panel = SABOTAGE_PANELS.find((p) => p.id === action.panelId);
+      if (!panel) return;
+      const holds = this.sabotage.holdingReactorPanels ?? {
+        panel_reactor_top: [],
+        panel_reactor_bot: [],
+      };
+      const curList = holds[action.panelId] ?? [];
+      if (action.holding) {
+        if (Math.hypot(actor.x - panel.x, actor.y - panel.y) > 145) return;
+        if (!curList.includes(actor.id)) curList.push(actor.id);
+      } else {
+        holds[action.panelId] = curList.filter((id) => id !== actor.id);
+      }
+      this.sabotage.holdingReactorPanels = holds;
       return;
     }
 
@@ -993,13 +1539,33 @@ export class AmongSunSimulation {
         (p) => p.id === action.panelId && p.kind === this.sabotage!.kind,
       );
       if (!panel || Math.hypot(actor.x - panel.x, actor.y - panel.y) > 135) return;
+
+      // Reactor requires simultaneous hold unless <=2 alive players remain!
+      if (this.sabotage.kind === 'reactor') {
+        const aliveTotal = this.actors.filter((a) => a.alive).length;
+        if (aliveTotal > 2) {
+          this.applyAction(actorId, {
+            type: 'hold_reactor_panel',
+            panelId: action.panelId,
+            holding: true,
+          });
+          return;
+        }
+        this.sabotage = null;
+        this.emitNetEvent('sabotage_fixed', { actorId: actor.id, meta: 'reactor' });
+        this.hooks.onSabotageFixed?.(actor.id, 'reactor');
+        return;
+      }
+
       if (!this.sabotage.fixedPanels.includes(panel.id)) {
         this.sabotage.fixedPanels.push(panel.id);
       }
-      const needed = SABOTAGE_PANELS.filter((p) => p.kind === this.sabotage!.kind).length;
+      const kind = this.sabotage.kind;
+      const needed = SABOTAGE_PANELS.filter((p) => p.kind === kind).length;
       if (this.sabotage.fixedPanels.length >= needed) {
         this.sabotage = null;
-        this.hooks.onSabotageFixed?.(actor.id);
+        this.emitNetEvent('sabotage_fixed', { actorId: actor.id, meta: kind });
+        this.hooks.onSabotageFixed?.(actor.id, kind);
       }
       return;
     }
@@ -1016,7 +1582,10 @@ export class AmongSunSimulation {
       if (this.phase !== 'playing' || !actor.alive || actor.inVentId) return;
       if (actor.emergencyCallsLeft <= 0 || this.simTime < this.emergencyCooldownUntil) return;
       if (this.sabotage && (this.sabotage.kind === 'reactor' || this.sabotage.kind === 'o2')) return;
-      if (Math.hypot(actor.x - CAFETERIA_TABLE.x, actor.y - CAFETERIA_TABLE.y) > CAFETERIA_TABLE.interactRadius + 24) {
+      if (
+        Math.hypot(actor.x - CAFETERIA_TABLE.x, actor.y - CAFETERIA_TABLE.y) >
+        CAFETERIA_TABLE.interactRadius + 24
+      ) {
         return;
       }
       actor.emergencyCallsLeft -= 1;
@@ -1026,7 +1595,10 @@ export class AmongSunSimulation {
 
     if (action.type === 'meeting_chat') {
       if (this.phase !== 'meeting' || !this.meeting) return;
-      const clean = String(action.text || '').replace(/\s+/g, ' ').trim().slice(0, 180);
+      const clean = String(action.text || '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 180);
       if (!clean) return;
       this.meeting.chat.push({
         id: `mc_${this.nextEventId++}`,
@@ -1037,15 +1609,19 @@ export class AmongSunSimulation {
         isGhost: !actor.alive,
         ts: this.simTime,
       });
-      if (actor.isBot) {
+      if (this.isBotControlled(actor)) {
         this.lastBotChatSimTime = this.simTime;
       }
-      this.hooks.onMeetingChat?.(actor.id, actor.isBot);
+      this.emitNetEvent('chat_pop', {
+        actorId: actor.id,
+        meta: !actor.alive ? 'ghost' : 'alive',
+      });
+      this.hooks.onMeetingChat?.(actor.id, this.isBotControlled(actor));
       if (actor.alive && this.meeting.voteRevealEndsAt === null) {
         const botMsgCount = this.meeting.chat.filter(
-          (m) => m.fromId !== 'system' && this.getActor(m.fromId)?.isBot,
+          (m) => m.fromId !== 'system' && this.getActor(m.fromId) && this.isBotControlled(this.getActor(m.fromId)!),
         ).length;
-        const allowDebateReplies = !actor.isBot || botMsgCount < 14;
+        const allowDebateReplies = !this.isBotControlled(actor) || botMsgCount < 14;
         parseFreeChatForBots(
           this.brains,
           this.actors,
@@ -1053,7 +1629,9 @@ export class AmongSunSimulation {
           clean,
           this.simTime,
           allowDebateReplies,
-          actor.isBot,
+          this.isBotControlled(actor),
+          this.settings,
+          this.botTakeoverIds,
         );
       }
       return;
@@ -1077,7 +1655,7 @@ export class AmongSunSimulation {
       } else if (action.claimKind === 'vent_saw' && target) {
         text = `${tLabel} havalandırmadan çıkarken yakaladım!`;
       } else if (action.claimKind === 'vouch' && target) {
-        text = `${tLabel} benimleydi, kesin temiz!`;
+        text = `${tLabel} benimleydi, kesin masum!`;
       } else if (action.claimKind === 'alibi') {
         text = `Ben ${roomLabel} odasında görev yapıyordum.`;
       }
@@ -1092,7 +1670,8 @@ export class AmongSunSimulation {
         isGhost: false,
         ts: this.simTime,
       });
-      this.hooks.onMeetingChat?.(actor.id, actor.isBot);
+      this.emitNetEvent('chat_pop', { actorId: actor.id, meta: 'alive' });
+      this.hooks.onMeetingChat?.(actor.id, this.isBotControlled(actor));
       applyClaimToBotBrains(
         this.brains,
         this.actors,
@@ -1102,6 +1681,7 @@ export class AmongSunSimulation {
         this.simTime,
         true,
         action.claimKind === 'alibi' ? roomLabel : undefined,
+        this.botTakeoverIds,
       );
       return;
     }
@@ -1116,14 +1696,18 @@ export class AmongSunSimulation {
         if (!target || !target.alive) return;
       }
       this.meeting.votes[actor.id] = action.targetId;
+      this.emitNetEvent('vote_cast', { actorId: actor.id });
+      this.hooks.onVoteCast?.(actor.id);
     }
   }
 
   /** Builds a cheat-proof, role-masked view tailored strictly to viewerId (or spectator) */
   buildViewForPlayer(viewerId: string, isSpectator = false): PublicAmongView {
     const me = this.getActor(viewerId) ?? this.actors[0];
-    const revealAllRoles = this.phase === 'game_over' || isSpectator || (!me.alive && !isSpectator);
+    const revealAllRoles =
+      this.phase === 'game_over' || isSpectator || (!me.alive && !isSpectator);
     const viewerIsImpostor = !isSpectator && me.team === 'impostor';
+    const canSeeShields = revealAllRoles || (!isSpectator && me.role === 'guardian_angel');
 
     const actorsView: PublicActorView[] = this.actors.map((a) => {
       const showRole =
@@ -1151,6 +1735,7 @@ export class AmongSunSimulation {
         medbayScanning: a.medbayScanningUntil > this.simTime,
         workingTask: a.workingTaskUntil > this.simTime,
         watchingCameras: a.watchingCameras,
+        isProtected: canSeeShields && a.protectedUntil > this.simTime ? true : undefined,
         knownRole: showRole ? a.role : undefined,
         displayName: a.disguise ? a.disguise.name : a.name,
         displayColorId: a.disguise ? a.disguise.colorId : a.colorId,
@@ -1175,6 +1760,38 @@ export class AmongSunSimulation {
         }
       : null;
 
+    // Role-safe masking on netEvents so living crew NEVER learn hidden killer/vent/shapeshifter IDs!
+    const safeEvents: AmongNetEvent[] = this.netEvents
+      .filter((ev) => {
+        if (ev.kind === 'chat_pop' && ev.meta === 'ghost' && me.alive && !isSpectator) return false;
+        if (ev.kind === 'guardian_awakened' && ev.actorId !== me.id && !revealAllRoles) return false;
+        if (ev.kind === 'shield_cast' && !canSeeShields) return false;
+        return true;
+      })
+      .map((ev) => {
+        if (
+          (ev.kind === 'kill_confirmed' || ev.kind === 'vent_enter' || ev.kind === 'vent_exit' || ev.kind === 'shapeshift') &&
+          !revealAllRoles &&
+          ev.actorId !== me.id &&
+          !viewerIsImpostor
+        ) {
+          return { ...ev, actorId: undefined };
+        }
+        return ev;
+      });
+
+    // Only expose killEvent to killer, victim, fellow impostors, ghosts, or spectators (prevent leaking killerId!)
+    const safeKillEvent: KillBannerEvent | null =
+      this.killEvent &&
+      (revealAllRoles ||
+        this.killEvent.killerId === me.id ||
+        this.killEvent.victimId === me.id ||
+        viewerIsImpostor)
+        ? this.killEvent
+        : null;
+
+    const commsSabotaged = this.sabotage?.kind === 'comms';
+
     return {
       simTime: this.simTime,
       phase: this.phase,
@@ -1185,6 +1802,8 @@ export class AmongSunSimulation {
       myTeam: isSpectator ? 'crew' : me.team,
       myTasks: isSpectator ? [] : me.tasks,
       myKillCooldown: viewerIsImpostor ? me.killCooldown : 0,
+      mySheriffCooldown: !isSpectator && me.role === 'sheriff' ? me.sheriffCooldown : 0,
+      myProtectCooldown: !isSpectator && me.role === 'guardian_angel' ? me.protectCooldown : 0,
       myVentCooldown: !isSpectator ? me.ventCooldown : 0,
       myVentStayTimer: !isSpectator ? me.ventStayTimer : 0,
       myShapeshiftCooldown: !isSpectator && me.role === 'shapeshifter' ? me.shapeshiftCooldown : 0,
@@ -1193,22 +1812,28 @@ export class AmongSunSimulation {
       myDisguiseColorId: !isSpectator && me.disguise ? me.disguise.colorId : null,
       myEmergencyCallsLeft: !isSpectator ? me.emergencyCallsLeft : 0,
       emergencyCooldownLeft: Math.max(0, this.emergencyCooldownUntil - this.simTime),
-      sabotageCooldownLeft: viewerIsImpostor ? Math.max(0, this.sabotageCooldownUntil - this.simTime) : 0,
+      sabotageCooldownLeft: viewerIsImpostor
+        ? Math.max(0, this.sabotageCooldownUntil - this.simTime)
+        : 0,
       doorCooldowns: viewerIsImpostor ? doorCooldowns : {},
-      totalTasksCompleted: done,
-      totalTasksCount: total,
+      commsSabotaged,
+      totalTasksCompleted: commsSabotaged && !revealAllRoles ? 0 : done,
+      totalTasksCount: commsSabotaged && !revealAllRoles ? 0 : total,
       actors: actorsView,
       bodies: this.bodies,
       evidences: this.evidences,
       worldEffects: this.worldEffects,
+      events: safeEvents,
       sabotage: this.sabotage,
       lockedDoors: this.lockedDoors,
       meeting: meetingView,
       ejection: this.ejection,
-      killEvent: this.killEvent,
+      killEvent: safeKillEvent,
       gameOver: this.gameOver,
       settings: this.settings,
-      camerasActiveCount: this.actors.filter((a) => a.alive && a.watchingCameras).length,
+      camerasActiveCount: commsSabotaged
+        ? 0
+        : this.actors.filter((a) => a.alive && a.watchingCameras).length,
     };
   }
 }

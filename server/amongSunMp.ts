@@ -25,12 +25,17 @@ export interface AmongSunRoomSettings {
   botTaskSpeed: 'slow' | 'balanced' | 'fast';
   botDifficulty: 'standard' | 'detective';
   killCooldownSec: number;
+  sheriffCooldownSec: number;
   playerSpeed: number;
   discussionSec: number;
   votingSec: number;
   enableEngineer: boolean;
   enableScientist: boolean;
   enableShapeshifter: boolean;
+  enableSheriff: boolean;
+  enableJester: boolean;
+  enableGuardianAngel: boolean;
+  visualTasksEnabled: boolean;
   confirmEjects: boolean;
 }
 
@@ -62,6 +67,8 @@ interface AmongRoom {
   players: AmongPlayer[];
   spectators: AmongSpectator[];
   rematchVotes: string[];
+  /** Server-RAM-only failover snapshot; NEVER broadcast to regular clients! */
+  lastCheckpoint: unknown | null;
 }
 
 const DEFAULT_COLORS = [
@@ -80,12 +87,17 @@ function defaultSettings(): AmongSunRoomSettings {
     botTaskSpeed: 'balanced',
     botDifficulty: 'standard',
     killCooldownSec: 22,
+    sheriffCooldownSec: 24,
     playerSpeed: 1,
     discussionSec: 25,
     votingSec: 35,
     enableEngineer: true,
     enableScientist: true,
     enableShapeshifter: true,
+    enableSheriff: true,
+    enableJester: true,
+    enableGuardianAngel: true,
+    visualTasksEnabled: true,
     confirmEjects: true,
   };
 }
@@ -190,6 +202,7 @@ function sanitizeSettings(
     botTaskSpeed,
     botDifficulty,
     killCooldownSec: Math.round(clamp(patch.killCooldownSec, 12, 40, current.killCooldownSec)),
+    sheriffCooldownSec: Math.round(clamp(patch.sheriffCooldownSec, 12, 45, current.sheriffCooldownSec)),
     playerSpeed: Number(clamp(patch.playerSpeed, 0.85, 1.5, current.playerSpeed).toFixed(2)),
     discussionSec: Math.round(clamp(patch.discussionSec, 15, 60, current.discussionSec)),
     votingSec: Math.round(clamp(patch.votingSec, 20, 90, current.votingSec)),
@@ -201,6 +214,18 @@ function sanitizeSettings(
       typeof patch.enableShapeshifter === 'boolean'
         ? patch.enableShapeshifter
         : current.enableShapeshifter,
+    enableSheriff:
+      typeof patch.enableSheriff === 'boolean' ? patch.enableSheriff : current.enableSheriff,
+    enableJester:
+      typeof patch.enableJester === 'boolean' ? patch.enableJester : current.enableJester,
+    enableGuardianAngel:
+      typeof patch.enableGuardianAngel === 'boolean'
+        ? patch.enableGuardianAngel
+        : current.enableGuardianAngel,
+    visualTasksEnabled:
+      typeof patch.visualTasksEnabled === 'boolean'
+        ? patch.visualTasksEnabled
+        : current.visualTasksEnabled,
     confirmEjects:
       typeof patch.confirmEjects === 'boolean' ? patch.confirmEjects : current.confirmEjects,
   };
@@ -272,6 +297,32 @@ export function attachAmongSunRoomServer(
     }
   };
 
+  const notifyHostMigration = (room: AmongRoom, nextHost: AmongPlayer) => {
+    const snap = serializeRoom(room);
+    // Send private failover checkpoint ONLY to the newly promoted host!
+    sendJson(nextHost.ws, {
+      type: 'host_migrated',
+      newHostId: nextHost.id,
+      newHostName: nextHost.name,
+      room: snap,
+      checkpoint: room.inGame ? room.lastCheckpoint : null,
+    });
+    const publicPayload = {
+      type: 'host_migrated',
+      newHostId: nextHost.id,
+      newHostName: nextHost.name,
+      room: snap,
+    };
+    for (const p of room.players) {
+      if (p.id !== nextHost.id && p.connected && p.ws) {
+        sendJson(p.ws, publicPayload);
+      }
+    }
+    for (const s of room.spectators) {
+      sendJson(s.ws, publicPayload);
+    }
+  };
+
   // Sweep stale sockets, keep proxy WebSockets alive via ping, & expire reconnect slots every 15s
   setInterval(() => {
     const now = Date.now();
@@ -308,6 +359,9 @@ export function attachAmongSunRoomServer(
           if (!room.players.some((p) => p.id === room.hostId && p.connected)) {
             const nextHost = room.players.find((p) => p.connected) ?? room.players[0];
             room.hostId = nextHost.id;
+            if (room.inGame && nextHost.connected) {
+              notifyHostMigration(room, nextHost);
+            }
           }
           publishRoomToLan(room);
           broadcastRoom(room, { type: 'room_state', room: serializeRoom(room) });
@@ -357,12 +411,7 @@ export function attachAmongSunRoomServer(
         const nextHost = room.players.find((p) => p.connected && p.id !== member.id);
         if (nextHost) {
           room.hostId = nextHost.id;
-          broadcastRoom(room, {
-            type: 'host_migrated',
-            newHostId: nextHost.id,
-            newHostName: nextHost.name,
-            room: serializeRoom(room),
-          });
+          notifyHostMigration(room, nextHost);
         }
       } else {
         if (member.botTakeoverTimer) clearTimeout(member.botTakeoverTimer);
@@ -407,6 +456,19 @@ export function attachAmongSunRoomServer(
       if (room.hostId === meta.id) {
         const nextHost = room.players.find((p) => p.connected) ?? room.players[0];
         room.hostId = nextHost.id;
+        if (room.inGame && nextHost.connected) {
+          notifyHostMigration(room, nextHost);
+        }
+      } else if (room.inGame) {
+        const host = room.players.find((p) => p.id === room.hostId && p.connected);
+        if (host) {
+          sendJson(host.ws, {
+            type: 'player_bot_takeover',
+            playerId: member.id,
+            playerName: member.name,
+            active: true,
+          });
+        }
       }
       publishRoomToLan(room);
       broadcastRoom(room, { type: 'room_state', room: serializeRoom(room) });
@@ -492,6 +554,7 @@ export function attachAmongSunRoomServer(
           ],
           spectators: [],
           rematchVotes: [],
+          lastCheckpoint: null,
         };
         rooms.set(code, room);
         meta.roomCode = code;
@@ -582,11 +645,15 @@ export function attachAmongSunRoomServer(
           return;
         }
 
-        // Reconnect grace check
+        // Reconnect grace check (name-based fallback)
         const disconnected = room.players.find(
           (p) => !p.connected && p.name.toLowerCase() === name.toLowerCase(),
         );
         if (disconnected) {
+          if (disconnected.botTakeoverTimer) {
+            clearTimeout(disconnected.botTakeoverTimer);
+            disconnected.botTakeoverTimer = undefined;
+          }
           disconnected.connected = true;
           disconnected.ws = ws;
           disconnected.disconnectedAt = undefined;
@@ -594,6 +661,21 @@ export function attachAmongSunRoomServer(
           meta.roomCode = code;
           meta.isSpectator = false;
           sendJson(ws, { type: 'welcome', playerId: disconnected.id });
+          sendJson(ws, {
+            type: 'session_token',
+            roomCode: code,
+            playerId: disconnected.id,
+            token: disconnected.reconnectToken,
+          });
+          const host = room.players.find((p) => p.id === room.hostId && p.connected);
+          if (host && host.id !== disconnected.id) {
+            sendJson(host.ws, {
+              type: 'player_bot_takeover',
+              playerId: disconnected.id,
+              playerName: disconnected.name,
+              active: false,
+            });
+          }
           broadcastRoom(room, { type: 'room_state', room: serializeRoom(room) });
           if (room.inGame) {
             sendJson(ws, { type: 'match_start', room: serializeRoom(room), reconnect: true });
@@ -745,6 +827,7 @@ export function attachAmongSunRoomServer(
         if (room.hostId !== meta.id) return;
         room.inGame = true;
         room.rematchVotes = [];
+        room.lastCheckpoint = null;
         publishRoomToLan(room);
         const snap = serializeRoom(room);
         for (const p of room.players) {
@@ -761,9 +844,18 @@ export function attachAmongSunRoomServer(
         if (room.hostId !== meta.id) return;
         room.inGame = false;
         room.rematchVotes = [];
+        room.lastCheckpoint = null;
         publishRoomToLan(room);
         broadcastRoom(room, { type: 'room_state', room: serializeRoom(room) });
         broadcastRoomsList();
+        return;
+      }
+
+      if (type === 'host_checkpoint') {
+        if (room.hostId !== meta.id || !room.inGame) return;
+        if (!isSafeAction(msg.checkpoint, 384 * 1024)) return;
+        // Stored ONLY in server RAM; never broadcast to clients!
+        room.lastCheckpoint = msg.checkpoint;
         return;
       }
 
@@ -840,6 +932,7 @@ export function attachAmongSunRoomServer(
         if (room.rematchVotes.length >= connectedCount) {
           room.inGame = true;
           room.rematchVotes = [];
+          room.lastCheckpoint = null;
           const snap = serializeRoom(room);
           for (const p of room.players) {
             sendJson(p.ws, { type: 'match_start', room: snap, spectator: false, rematch: true });

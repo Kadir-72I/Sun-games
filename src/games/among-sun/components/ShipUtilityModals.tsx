@@ -126,7 +126,17 @@ export const SecurityModal: React.FC<{ view: PublicAmongView; onClose: () => voi
           </div>
         </div>
 
-        {focusedIdx !== null ? (
+        {view.commsSabotaged ? (
+          <div className="flex h-[320px] flex-col items-center justify-center rounded-xl border-2 border-rose-500/60 bg-[#0c0408] text-center font-mono">
+            <div className="text-4xl animate-pulse">📡</div>
+            <div className="mt-2 text-lg font-black tracking-widest text-rose-400">
+              İLETİŞİM KESİLDİ — SİNYAL YOK
+            </div>
+            <p className="mt-1.5 max-w-sm text-xs text-rose-200/75">
+              Kamera yayını parazit altında! Yönetim odasındaki İletişim Radyo Konsolu tamir edilene kadar kameralar çevrimdışı.
+            </p>
+          </div>
+        ) : focusedIdx !== null ? (
           <div className="relative overflow-hidden rounded-xl border-2 border-sky-400/50 bg-black">
             <canvas
               ref={singleCanvasRef}
@@ -242,6 +252,17 @@ export const AdminMapModal: React.FC<{ view: PublicAmongView; onClose: () => voi
         </p>
 
         {/* Interactive SVG Holographic Ship Blueprint */}
+        {view.commsSabotaged ? (
+          <div className="flex h-[320px] flex-col items-center justify-center rounded-xl border-2 border-rose-500/60 bg-[#0d0508] text-center font-mono">
+            <div className="text-4xl animate-pulse">📡</div>
+            <div className="mt-2 text-lg font-black tracking-widest text-rose-400">
+              İLETİŞİM KESİLDİ — RADAR ÇEVRİMDIŞI
+            </div>
+            <p className="mt-1.5 max-w-sm text-xs text-rose-200/75">
+              Yönetim odasındaki radyo frekansı yeniden hizalanana kadar gemi radarı çalışmıyor.
+            </p>
+          </div>
+        ) : (
         <div className="overflow-hidden rounded-xl border border-emerald-500/35 bg-[#020a07] p-2">
           <svg viewBox={`0 0 ${MAP_WIDTH} ${MAP_HEIGHT}`} className="h-auto w-full">
             <defs>
@@ -344,6 +365,7 @@ export const AdminMapModal: React.FC<{ view: PublicAmongView; onClose: () => voi
             })}
           </svg>
         </div>
+        )}
       </div>
     </div>
   );
@@ -400,6 +422,17 @@ export const VitalsModal: React.FC<{ view: PublicAmongView; onClose: () => void 
           </button>
         </div>
 
+        {view.commsSabotaged ? (
+          <div className="flex h-[260px] flex-col items-center justify-center rounded-xl border-2 border-rose-500/60 bg-[#0c0408] text-center font-mono">
+            <div className="text-4xl animate-pulse">📡</div>
+            <div className="mt-2 text-lg font-black tracking-widest text-rose-400">
+              İLETİŞİM KESİLDİ — EKG SİNYALİ YOK
+            </div>
+            <p className="mt-1.5 max-w-sm text-xs text-rose-200/75">
+              İletişim sabotajı aktifken biyometrik yaşam verileri alınamaz.
+            </p>
+          </div>
+        ) : (
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 md:grid-cols-3">
           {view.actors.map((a, idx) => {
             const col = COLOR_BY_ID[a.colorId] ?? COLOR_BY_ID.red;
@@ -467,6 +500,7 @@ export const VitalsModal: React.FC<{ view: PublicAmongView; onClose: () => void 
             );
           })}
         </div>
+        )}
       </div>
     </div>
   );
@@ -485,6 +519,7 @@ export const SabotageModal: React.FC<{
     { kind: 'lights', roomId: 'electrical', icon: '⚡', label: 'IŞIKLAR' },
     { kind: 'reactor', roomId: 'reactor', icon: '☢️', label: 'REAKTÖR' },
     { kind: 'o2', roomId: 'weapons_o2', icon: '🫧', label: 'OKSİJEN' },
+    { kind: 'comms', roomId: 'admin', icon: '📡', label: 'İLETİŞİM' },
   ];
 
   return (
@@ -511,7 +546,7 @@ export const SabotageModal: React.FC<{
         </div>
 
         <p className="mb-3 text-xs text-rose-200/75">
-          Harita üzerindeki <strong className="text-amber-300">⚡/☢️/🫧</strong> simgelerine tıklayarak kritik sabotaj başlat veya <strong className="text-rose-300">🔒</strong> simgeleriyle oda kapılarını 10 sn kilitle!
+          Harita üzerindeki <strong className="text-amber-300">⚡/☢️/🫧/📡</strong> simgelerine tıklayarak sabotaj başlat veya <strong className="text-rose-300">🔒</strong> simgeleriyle oda kapılarını 10 sn kilitle!
         </p>
 
         {/* Interactive SVG Sabotage Blueprint */}

@@ -177,6 +177,7 @@ export const SABOTAGE_PANELS: SabotagePanelDef[] = [
   { id: 'panel_reactor_bot', kind: 'reactor', label: 'Alt Reaktör El Tarayıcı', roomId: 'reactor', x: 225, y: 865 },
   { id: 'panel_o2_weapons', kind: 'o2', label: 'O₂ Filtre Paneli (Silah)', roomId: 'weapons_o2', x: 1775, y: 395 },
   { id: 'panel_o2_admin', kind: 'o2', label: 'O₂ Yedek Paneli (Yönetim)', roomId: 'admin', x: 1640, y: 805 },
+  { id: 'panel_comms', kind: 'comms', label: 'İletişim Radyo Konsolu (Yönetim)', roomId: 'admin', x: 1825, y: 745 },
 ];
 
 export const SECURITY_CAMERAS: CameraDef[] = [

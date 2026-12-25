@@ -737,6 +737,54 @@ function drawWorldEffects(
         ctx.arc(Math.cos(a) * r, Math.sin(a) * r, 2.5 * (1 - t * 0.6), 0, Math.PI * 2);
         ctx.fill();
       }
+    } else if (fx.kind === 'shield_cast') {
+      ctx.globalAlpha = Math.max(0, 0.9 * (1 - t));
+      ctx.strokeStyle = '#67e8f9';
+      ctx.fillStyle = 'rgba(34, 211, 238, 0.18)';
+      ctx.lineWidth = 3.5 * (1 - t * 0.4);
+      ctx.beginPath();
+      ctx.arc(0, -4, 18 + t * 28, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2 + t * 2.4;
+        ctx.fillStyle = '#e0f2fe';
+        ctx.beginPath();
+        ctx.arc(Math.cos(a) * (16 + t * 26), -4 + Math.sin(a) * (16 + t * 26), 2.8 * (1 - t * 0.5), 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (fx.kind === 'shield_break') {
+      ctx.globalAlpha = Math.max(0, 1 - t);
+      ctx.strokeStyle = '#22d3ee';
+      ctx.lineWidth = 4 * (1 - t * 0.5);
+      ctx.beginPath();
+      ctx.arc(0, -4, 24 + t * 38, 0, Math.PI * 2);
+      ctx.stroke();
+      for (let i = 0; i < 10; i++) {
+        const a = (i / 10) * Math.PI * 2 + 0.15;
+        const r = 14 + t * 52;
+        ctx.save();
+        ctx.translate(Math.cos(a) * r, -4 + Math.sin(a) * r);
+        ctx.rotate(a + t * 4);
+        ctx.fillStyle = i % 2 === 0 ? '#67e8f9' : '#ffffff';
+        ctx.fillRect(-4, -2, 8 * (1 - t * 0.5), 4 * (1 - t * 0.5));
+        ctx.restore();
+      }
+    } else if (fx.kind === 'sheriff_shot') {
+      ctx.globalAlpha = Math.max(0, 1 - t);
+      ctx.fillStyle = 'rgba(250, 204, 21, 0.72)';
+      ctx.beginPath();
+      ctx.arc(0, -4, 18 * (1 - t * 0.5), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#fef08a';
+      ctx.lineWidth = 4.5 * (1 - t * 0.6);
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * 10, -4 + Math.sin(a) * 10);
+        ctx.lineTo(Math.cos(a) * (24 + t * 34), -4 + Math.sin(a) * (24 + t * 34));
+        ctx.stroke();
+      }
     }
 
     ctx.restore();
@@ -1470,6 +1518,23 @@ function drawShipFloorAndProps(ctx: CanvasRenderingContext2D, view: PublicAmongV
       ctx.beginPath();
       ctx.arc(0, 0, 6.5, 0, Math.PI * 2);
       ctx.fill();
+    } else if (sp.kind === 'comms') {
+      // Radio frequency console + glowing wave screen + tuning knob
+      ctx.fillStyle = '#07131e';
+      ctx.fillRect(-13, -8, 18, 12);
+      ctx.strokeStyle = view.sabotage?.kind === 'comms' ? '#f43f5e' : '#34d399';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(-11, -2);
+      ctx.lineTo(-7, -5);
+      ctx.lineTo(-3, 1);
+      ctx.lineTo(1, -5);
+      ctx.lineTo(4, -2);
+      ctx.stroke();
+      ctx.fillStyle = '#cbd5e1';
+      ctx.beginPath();
+      ctx.arc(10, 1, 4, 0, Math.PI * 2);
+      ctx.fill();
     } else {
       // O2 keypad + tiny yellow sticky note
       ctx.fillStyle = '#334155';
@@ -1630,8 +1695,8 @@ export function renderAmongWorld(
 
   drawShipFloorAndProps(ctx, view);
 
-  // Highlight player's uncompleted task stations
-  if (!cameraOverride && !view.isSpectator) {
+  // Highlight player's uncompleted task stations (hidden while Comms are sabotaged!)
+  if (!cameraOverride && !view.isSpectator && !view.commsSabotaged) {
     for (const t of view.myTasks) {
       if (t.completed) continue;
       const pulse = 0.65 + 0.35 * Math.sin(view.simTime * 5);
@@ -1710,6 +1775,9 @@ export function renderAmongWorld(
 
     const isImpostorName = a.knownRole === 'impostor' || a.knownRole === 'shapeshifter';
     const isSpecialCrew = a.knownRole === 'engineer' || a.knownRole === 'scientist';
+    const isSheriff = a.knownRole === 'sheriff';
+    const isJester = a.knownRole === 'jester';
+    const isAngel = a.knownRole === 'guardian_angel';
 
     let ventAnimProgress: number | undefined;
     if (a.ventAnimAt !== undefined && view.simTime - a.ventAnimAt >= 0 && view.simTime - a.ventAnimAt < 0.38) {
@@ -1726,11 +1794,36 @@ export function renderAmongWorld(
       alive: a.alive,
       medbayScanning: a.medbayScanning,
       workingTask: a.workingTask,
-      nameColor: isImpostorName ? '#fb7185' : isSpecialCrew ? '#38bdf8' : '#f8fafc',
+      nameColor: isImpostorName
+        ? '#fb7185'
+        : isSheriff
+          ? '#facc15'
+          : isJester
+            ? '#e879f9'
+            : isAngel
+              ? '#67e8f9'
+              : isSpecialCrew
+                ? '#38bdf8'
+                : '#f8fafc',
       simTime: view.simTime,
       ventAnimProgress,
       ventAnimDir: a.ventAnimDir,
     });
+
+    // Guardian Angel Invisible Shield Halo (only populated for ghosts / Guardian Angel / spectators!)
+    if (a.isProtected && a.alive) {
+      const sp = 0.65 + 0.35 * Math.sin(view.simTime * 6);
+      ctx.save();
+      ctx.translate(a.x, a.y - 4);
+      ctx.strokeStyle = `rgba(103, 232, 249, ${(0.55 + sp * 0.35).toFixed(2)})`;
+      ctx.fillStyle = `rgba(34, 211, 238, ${(0.1 + sp * 0.08).toFixed(2)})`;
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.arc(0, 0, 28 + sp * 2.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 
   // World visual effects (kill slash, vent poof, shapeshift cocoon, task sparks)
@@ -1809,7 +1902,7 @@ export function renderAmongWorld(
       if (panels[0] && Math.hypot(panels[0].x - me.x, panels[0].y - me.y) > 130) {
         targetPoint = { x: panels[0].x, y: panels[0].y, color: '#f43f5e' };
       }
-    } else if (view.myTeam === 'crew') {
+    } else if (view.myTeam === 'crew' && !view.commsSabotaged) {
       const nearestTask = view.myTasks
         .filter((t) => !t.completed)
         .sort((a, b) => Math.hypot(a.x - me.x, a.y - me.y) - Math.hypot(b.x - me.x, b.y - me.y))[0];

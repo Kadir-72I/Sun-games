@@ -7,6 +7,7 @@ import {
   isPositionWalkable,
   ROOM_BY_ID,
   ROOMS,
+  SABOTAGE_PANELS,
   TASK_STATIONS,
   VENTS,
 } from '../src/games/among-sun/map.ts';
@@ -530,4 +531,315 @@ test('Vent toggle records ventAnim metadata and lock_door records lockedAt + doo
   assert.ok(sim.lockedDoors.length > 0);
   assert.ok(sim.lockedDoors[0].lockedAt !== undefined);
   assert.ok(sim.worldEffects.some((fx) => fx.kind === 'door_slam'));
+});
+
+test('Sheriff kills Impostor cleanly and dies on innocent misfire', () => {
+  // Case 1: Sheriff shoots Impostor -> Impostor dies, Sheriff survives, Crew wins!
+  const simHit = new AmongSunSimulation({
+    humans: [{ id: 'p1', name: 'Serif', colorId: 'yellow', hatId: 'none' }],
+    settings: { maxPlayers: 5, impostorCount: 1, enableSheriff: true, enableJester: false },
+    forcedRoleForFirstHuman: 'sheriff',
+  });
+  advance(simHit, 4);
+  const sheriff = simHit.getActor('p1');
+  const imp = simHit.actors.find((a) => a.team === 'impostor');
+  assert.ok(sheriff && imp);
+  sheriff.sheriffCooldown = 0;
+  sheriff.x = 1260;
+  sheriff.y = 200;
+  imp.x = 1290;
+  imp.y = 200;
+
+  simHit.applyAction(sheriff.id, { type: 'sheriff_shoot', targetId: imp.id });
+  assert.equal(imp.alive, false);
+  assert.equal(sheriff.alive, true);
+  assert.equal(simHit.phase, 'game_over');
+  assert.equal(simHit.gameOver?.winner, 'crew');
+
+  // Case 2: Sheriff misfires on innocent Crewmate -> Sheriff dies, innocent survives!
+  const simMiss = new AmongSunSimulation({
+    humans: [{ id: 'p1', name: 'Serif', colorId: 'yellow', hatId: 'none' }],
+    settings: { maxPlayers: 5, impostorCount: 1, enableSheriff: true, enableJester: false },
+    forcedRoleForFirstHuman: 'sheriff',
+  });
+  advance(simMiss, 4);
+  const s2 = simMiss.getActor('p1');
+  const innocent = simMiss.actors.find((a) => a.id !== s2.id && a.team === 'crew');
+  assert.ok(s2 && innocent);
+  s2.sheriffCooldown = 0;
+  s2.x = 1260;
+  s2.y = 200;
+  innocent.x = 1290;
+  innocent.y = 200;
+
+  simMiss.applyAction(s2.id, { type: 'sheriff_shoot', targetId: innocent.id });
+  assert.equal(s2.alive, false);
+  assert.equal(innocent.alive, true);
+});
+
+test('Jester fake tasks do not count and ejecting Jester triggers solo neutral victory', () => {
+  const sim = new AmongSunSimulation({
+    humans: [{ id: 'p1', name: 'Soytari', colorId: 'purple', hatId: 'none' }],
+    settings: { maxPlayers: 6, impostorCount: 1, enableJester: true, discussionSec: 2, votingSec: 15 },
+    forcedRoleForFirstHuman: 'jester',
+  });
+  advance(sim, 4);
+  const jester = sim.getActor('p1');
+  assert.equal(jester.role, 'jester');
+  assert.equal(jester.team, 'neutral');
+
+  // Trying to complete a task as Jester does not change crew task totals
+  const beforeView = sim.buildViewForPlayer('p1', false);
+  if (jester.tasks[0]) {
+    jester.x = jester.tasks[0].x;
+    jester.y = jester.tasks[0].y;
+    sim.applyAction(jester.id, { type: 'complete_task', taskId: jester.tasks[0].id });
+  }
+  const afterView = sim.buildViewForPlayer('p1', false);
+  assert.equal(afterView.totalTasksCompleted, beforeView.totalTasksCompleted);
+
+  // Trigger meeting and vote Jester out by majority
+  sim.emergencyCooldownUntil = 0;
+  jester.x = 1330;
+  jester.y = 215;
+  sim.applyAction(jester.id, { type: 'call_emergency' });
+  advance(sim, 2.2);
+
+  for (const a of sim.actors) {
+    if (a.alive) {
+      sim.applyAction(a.id, { type: 'cast_vote', targetId: a.id === jester.id ? 'skip' : jester.id });
+    }
+  }
+  advance(sim, 3.0);
+  assert.equal(sim.phase, 'ejecting');
+  assert.equal(sim.ejection?.wasJester, true);
+
+  advance(sim, 5.2);
+  assert.equal(sim.phase, 'game_over');
+  assert.equal(sim.gameOver?.winner, 'neutral');
+  assert.equal(sim.gameOver?.jesterWinnerId, jester.id);
+});
+
+test('Guardian Angel awakens on first Crew murder, casts invisible shield, and blocks Impostor kill', () => {
+  const sim = new AmongSunSimulation({
+    humans: [
+      { id: 'h_imp', name: 'Katil', colorId: 'red', hatId: 'none' },
+      { id: 'h_crew1', name: 'MelekAdayi', colorId: 'cyan', hatId: 'none' },
+      { id: 'h_crew2', name: 'Korunan', colorId: 'green', hatId: 'none' },
+    ],
+    settings: { maxPlayers: 6, impostorCount: 1, enableGuardianAngel: true, enableJester: false },
+    forcedRoleForFirstHuman: 'impostor',
+  });
+  advance(sim, 4);
+  const imp = sim.getActor('h_imp');
+  const firstVictim = sim.getActor('h_crew1');
+  const secondCrew = sim.getActor('h_crew2');
+  assert.ok(imp && firstVictim && secondCrew);
+
+  // First murder awakens victim as Guardian Angel!
+  imp.x = 1220;
+  imp.y = 200;
+  imp.killCooldown = 0;
+  firstVictim.x = 1245;
+  firstVictim.y = 200;
+  sim.applyAction(imp.id, { type: 'kill', targetId: firstVictim.id });
+  assert.equal(firstVictim.alive, false);
+  assert.equal(firstVictim.role, 'guardian_angel');
+
+  // Guardian Angel protects secondCrew
+  firstVictim.protectCooldown = 0;
+  firstVictim.x = 1400;
+  firstVictim.y = 210;
+  secondCrew.x = 1430;
+  secondCrew.y = 210;
+  sim.applyAction(firstVictim.id, { type: 'guardian_protect', targetId: secondCrew.id });
+  assert.ok(secondCrew.protectedUntil > sim.simTime);
+
+  // Shield must be VISIBLE to Guardian Angel & Spectators, but HIDDEN from living Impostor!
+  const angelView = sim.buildViewForPlayer(firstVictim.id, false);
+  const impView = sim.buildViewForPlayer(imp.id, false);
+  assert.equal(angelView.actors.find((a) => a.id === secondCrew.id)?.isProtected, true);
+  assert.equal(Boolean(impView.actors.find((a) => a.id === secondCrew.id)?.isProtected), false);
+
+  // Impostor attempts kill -> BLOCKED by shield, victim survives, kill CD halved!
+  imp.killCooldown = 0;
+  imp.x = 1410;
+  imp.y = 210;
+  sim.applyAction(imp.id, { type: 'kill', targetId: secondCrew.id });
+  assert.equal(secondCrew.alive, true);
+  assert.equal(secondCrew.protectedUntil, 0);
+  assert.ok(imp.killCooldown >= 8);
+  assert.ok(sim.worldEffects.some((fx) => fx.kind === 'shield_break'));
+});
+
+test('Comms sabotage masks task totals and kicks cameras, and panel_comms repairs it', () => {
+  const sim = new AmongSunSimulation({
+    humans: [
+      { id: 'h_imp', name: 'Sabotajci', colorId: 'red', hatId: 'none' },
+      { id: 'h_crew', name: 'Teknisyen', colorId: 'blue', hatId: 'none' },
+    ],
+    settings: { maxPlayers: 5, impostorCount: 1 },
+    forcedRoleForFirstHuman: 'impostor',
+  });
+  advance(sim, 4);
+  const imp = sim.getActor('h_imp');
+  const crew = sim.getActor('h_crew');
+  sim.applyAction(crew.id, { type: 'set_cameras', active: true });
+  assert.equal(crew.watchingCameras, true);
+
+  sim.sabotageCooldownUntil = 0;
+  sim.applyAction(imp.id, { type: 'sabotage', kind: 'comms' });
+  assert.equal(sim.sabotage?.kind, 'comms');
+  assert.equal(crew.watchingCameras, false);
+
+  const maskedView = sim.buildViewForPlayer(crew.id, false);
+  assert.equal(maskedView.commsSabotaged, true);
+  assert.equal(maskedView.totalTasksCount, 0);
+
+  const commsPanel = SABOTAGE_PANELS.find((p) => p.id === 'panel_comms');
+  assert.ok(commsPanel);
+  crew.x = commsPanel.x;
+  crew.y = commsPanel.y;
+  sim.applyAction(crew.id, { type: 'fix_sabotage_panel', panelId: 'panel_comms' });
+  assert.equal(sim.sabotage, null);
+  const restoredView = sim.buildViewForPlayer(crew.id, false);
+  assert.equal(restoredView.commsSabotaged, false);
+  assert.ok(restoredView.totalTasksCount > 0);
+});
+
+test('Reactor sabotage requires simultaneous top + bottom panel hold when >2 players alive', () => {
+  const sim = new AmongSunSimulation({
+    humans: [
+      { id: 'h_imp', name: 'Sabotajci', colorId: 'red', hatId: 'none' },
+      { id: 'h_c1', name: 'Ekip1', colorId: 'blue', hatId: 'none' },
+      { id: 'h_c2', name: 'Ekip2', colorId: 'green', hatId: 'none' },
+    ],
+    settings: { maxPlayers: 5, impostorCount: 1 },
+    forcedRoleForFirstHuman: 'impostor',
+  });
+  advance(sim, 4);
+  const imp = sim.getActor('h_imp');
+  const c1 = sim.getActor('h_c1');
+  const c2 = sim.getActor('h_c2');
+  sim.sabotageCooldownUntil = 0;
+  sim.applyAction(imp.id, { type: 'sabotage', kind: 'reactor' });
+  assert.equal(sim.sabotage?.kind, 'reactor');
+
+  const topP = SABOTAGE_PANELS.find((p) => p.id === 'panel_reactor_top');
+  const botP = SABOTAGE_PANELS.find((p) => p.id === 'panel_reactor_bot');
+  assert.ok(topP && botP);
+
+  // Only holding top panel is NOT enough!
+  c1.x = topP.x;
+  c1.y = topP.y;
+  sim.applyAction(c1.id, { type: 'hold_reactor_panel', panelId: 'panel_reactor_top', holding: true });
+  advance(sim, 1.0);
+  assert.equal(sim.sabotage?.kind, 'reactor');
+
+  // Holding bottom panel simultaneously for 0.65s clears Reactor!
+  c2.x = botP.x;
+  c2.y = botP.y;
+  sim.applyAction(c2.id, { type: 'hold_reactor_panel', panelId: 'panel_reactor_bot', holding: true });
+  advance(sim, 0.7);
+  assert.equal(sim.sabotage, null);
+});
+
+test('All 4 visual tasks clear player for nearby witness bots when visualTasksEnabled is true', () => {
+  const sim = new AmongSunSimulation({
+    humans: [{ id: 'p1', name: 'TemizOyuncu', colorId: 'cyan', hatId: 'none' }],
+    settings: { maxPlayers: 5, impostorCount: 1, visualTasksEnabled: true },
+    forcedRoleForFirstHuman: 'crewmate',
+  });
+  advance(sim, 4);
+  const human = sim.getActor('p1');
+  const witness = sim.actors.find((a) => a.isBot && a.team === 'crew');
+  assert.ok(human && witness);
+  human.x = 1280;
+  human.y = 200;
+  witness.x = 1350;
+  witness.y = 200;
+
+  sim.applyAction(human.id, { type: 'trigger_visual_task', kind: 'clear_asteroids' });
+  const brain = sim.getBrain(witness.id);
+  assert.equal(brain?.clearedIds.has(human.id), true);
+  assert.equal(brain?.clearedVisualTasks.get(human.id), 'clear_asteroids');
+});
+
+test('Host Failover Checkpoint exports & restores live match cleanly without role leaks', () => {
+  const sim = new AmongSunSimulation({
+    humans: [
+      { id: 'h1', name: 'Host', colorId: 'red', hatId: 'none' },
+      { id: 'h2', name: 'Konuk', colorId: 'blue', hatId: 'none' },
+    ],
+    settings: { maxPlayers: 6, impostorCount: 1, enableSheriff: true, enableJester: true },
+    forcedRoleForFirstHuman: 'impostor',
+  });
+  advance(sim, 5);
+  const cp = sim.exportCheckpoint();
+  assert.equal(cp.v, 1);
+
+  // Restore on promoted host (h2)
+  const restored = AmongSunSimulation.fromCheckpoint(cp);
+  assert.equal(restored.phase, sim.phase);
+  assert.equal(restored.actors.length, sim.actors.length);
+  assert.equal(restored.getActor('h1')?.role, sim.getActor('h1')?.role);
+
+  // Advance restored sim & verify role masking holds for crewmate h2!
+  advance(restored, 1.5);
+  const h2View = restored.buildViewForPlayer('h2', false);
+  const leakedImps = h2View.actors.filter(
+    (a) => a.knownRole === 'impostor' || a.knownRole === 'shapeshifter',
+  );
+  assert.equal(leakedImps.length, 0);
+});
+
+test('Guest netEvents mask secret killer identity and detective bots resist Jester bait', () => {
+  const sim = new AmongSunSimulation({
+    humans: [
+      { id: 'h_imp', name: 'GizliKatil', colorId: 'red', hatId: 'none' },
+      { id: 'h_crew', name: 'MasumKonuk', colorId: 'blue', hatId: 'none' },
+    ],
+    settings: {
+      maxPlayers: 6,
+      impostorCount: 1,
+      botDifficulty: 'detective',
+      enableJester: true,
+      discussionSec: 15,
+      votingSec: 20,
+    },
+    forcedRoleForFirstHuman: 'impostor',
+  });
+  advance(sim, 4);
+  const imp = sim.getActor('h_imp');
+  const crew = sim.getActor('h_crew');
+  const botVictim = sim.actors.find((a) => a.isBot && a.team === 'crew');
+  assert.ok(imp && crew && botVictim);
+
+  // Kill far from h_crew -> h_crew's view.events must NOT leak killer actorId!
+  imp.x = 1220;
+  imp.y = 200;
+  imp.killCooldown = 0;
+  botVictim.x = 1245;
+  botVictim.y = 200;
+  crew.x = 2150;
+  crew.y = 700;
+  sim.applyAction(imp.id, { type: 'kill', targetId: botVictim.id });
+
+  const crewView = sim.buildViewForPlayer(crew.id, false);
+  const killEv = crewView.events.find((e) => e.kind === 'kill_confirmed');
+  assert.ok(killEv);
+  assert.equal(killEv.actorId, undefined, 'Killer actorId MUST be masked from innocent guests');
+
+  // Detective bots resist obvious Jester bait in meeting chat!
+  sim.emergencyCooldownUntil = 0;
+  crew.x = 1330;
+  crew.y = 215;
+  sim.applyAction(crew.id, { type: 'call_emergency' });
+  sim.applyAction(crew.id, { type: 'meeting_chat', text: 'Beni atın! Oylar bana!' });
+
+  const detectiveBot = sim.actors.find((a) => a.isBot && a.alive && a.team === 'crew');
+  assert.ok(detectiveBot);
+  const dBrain = sim.getBrain(detectiveBot.id);
+  assert.equal(dBrain?.jesterBaitIds.has(crew.id), true);
+  assert.ok((dBrain?.suspicion[crew.id] ?? 0) < 0);
 });

@@ -15,6 +15,8 @@ export interface TaskModalProps {
   ) => void;
   onToggleLightSwitch: (idx: number) => void;
   onFixSabotagePanel: (panelId: string) => void;
+  onHoldReactorPanel?: (panelId: string, holding: boolean) => void;
+  aliveCount?: number;
   onClose: () => void;
 }
 
@@ -693,6 +695,8 @@ export const TaskModal: React.FC<TaskModalProps> = ({
   onTriggerVisualTask,
   onToggleLightSwitch,
   onFixSabotagePanel,
+  onHoldReactorPanel,
+  aliveCount = 6,
   onClose,
 }) => {
   const [doneBanner, setDoneBanner] = useState(false);
@@ -933,7 +937,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
   const [manifoldNext, setManifoldNext] = useState(1);
   const [manifoldErr, setManifoldErr] = useState(false);
 
-  // === SABOTAGE: O2 CODE & REACTOR HOLD ===
+  // === SABOTAGE: O2 CODE, SIMULTANEOUS REACTOR HOLD & COMMS RADIO TUNER ===
   const o2Code = useMemo(
     () => String(10000 + Math.floor(Math.random() * 89999)),
     [sabotagePanelId],
@@ -942,11 +946,32 @@ export const TaskModal: React.FC<TaskModalProps> = ({
   const [reactorHoldPct, setReactorHoldPct] = useState(0);
   const [reactorHolding, setReactorHolding] = useState(false);
 
+  const commsTarget = sabotage?.commsTargetFreq ?? 52;
+  const [commsFreq, setCommsFreq] = useState(() => (commsTarget > 50 ? 18 : 82));
+  const [commsLockSec, setCommsLockSec] = useState(0);
+  const commsCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const commsAccuracy = Math.max(0, Math.round(100 - Math.abs(commsFreq - commsTarget) * 2.5));
+  const commsFixedRef = useRef(false);
+
+  const needsSimultaneousReactor = sabotage?.kind === 'reactor' && aliveCount > 2;
+
+  // Broadcast live hold_reactor_panel state when simultaneous reactor is required!
   useEffect(() => {
-    if (!reactorHolding || !sabotagePanelId) return;
+    if (!needsSimultaneousReactor || !sabotagePanelId) return;
+    onHoldReactorPanel?.(sabotagePanelId, reactorHolding);
+    return () => {
+      if (reactorHolding) {
+        onHoldReactorPanel?.(sabotagePanelId, false);
+      }
+    };
+  }, [needsSimultaneousReactor, sabotagePanelId, reactorHolding, onHoldReactorPanel]);
+
+  // Solo / <=2 alive fallback reactor hold progress bar
+  useEffect(() => {
+    if (needsSimultaneousReactor || !reactorHolding || !sabotagePanelId) return;
     const iv = window.setInterval(() => {
       setReactorHoldPct((p) => {
-        const next = Math.min(100, p + 7);
+        const next = Math.min(100, p + 9);
         if (next >= 100) {
           window.clearInterval(iv);
           callbacksRef.current.onFixSabotagePanel(sabotagePanelId);
@@ -954,16 +979,101 @@ export const TaskModal: React.FC<TaskModalProps> = ({
         }
         return next;
       });
+    }, 90);
+    return () => window.clearInterval(iv);
+  }, [needsSimultaneousReactor, reactorHolding, sabotagePanelId]);
+
+  // Comms Radio Frequency Oscilloscope + 1.2s Signal Lock!
+  useEffect(() => {
+    if (sabotage?.kind !== 'comms' || !sabotagePanelId) return;
+    commsFixedRef.current = false;
+    let rafId = 0;
+    const t0 = performance.now();
+    const drawWave = (now: number) => {
+      rafId = window.requestAnimationFrame(drawWave);
+      const c = commsCanvasRef.current;
+      if (!c) return;
+      const ctx = c.getContext('2d');
+      if (!ctx) return;
+      const W = c.width;
+      const H = c.height;
+      const t = (now - t0) / 1000;
+      ctx.fillStyle = '#030b12';
+      ctx.fillRect(0, 0, W, H);
+      ctx.strokeStyle = 'rgba(56,189,248,0.12)';
+      ctx.lineWidth = 1;
+      for (let x = 0; x < W; x += 30) {
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, H);
+        ctx.stroke();
+      }
+      ctx.beginPath();
+      ctx.moveTo(0, H / 2);
+      ctx.lineTo(W, H / 2);
+      ctx.stroke();
+
+      const targetCycles = 1.5 + (commsTarget / 100) * 5.2;
+      const myCycles = 1.5 + (commsFreq / 100) * 5.2;
+      const noiseAmt = Math.max(0, (100 - commsAccuracy) / 100) * 14;
+
+      // Target Red Wave
+      ctx.strokeStyle = 'rgba(244, 63, 94, 0.85)';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      for (let x = 0; x <= W; x += 3) {
+        const phase = (x / W) * Math.PI * 2 * targetCycles + t * 3.5;
+        const y = H / 2 + Math.sin(phase) * (H * 0.34);
+        if (x === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+
+      // Player Green Wave (static jitter decreases as frequency aligns!)
+      ctx.strokeStyle = commsAccuracy >= 92 ? '#34d399' : '#38bdf8';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      for (let x = 0; x <= W; x += 3) {
+        const phase = (x / W) * Math.PI * 2 * myCycles + t * 3.5;
+        const jitter = noiseAmt > 0.5 ? (Math.sin(x * 0.7 + t * 26) * noiseAmt) : 0;
+        const y = H / 2 + Math.sin(phase) * (H * 0.34) + jitter;
+        if (x === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    };
+    rafId = window.requestAnimationFrame(drawWave);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [sabotage?.kind, sabotagePanelId, commsTarget, commsFreq, commsAccuracy]);
+
+  useEffect(() => {
+    if (sabotage?.kind !== 'comms' || !sabotagePanelId) return;
+    const iv = window.setInterval(() => {
+      if (commsAccuracy >= 92) {
+        setCommsLockSec((s) => {
+          const next = Math.min(1.2, s + 0.1);
+          if (next >= 1.2 && !commsFixedRef.current) {
+            commsFixedRef.current = true;
+            callbacksRef.current.onFixSabotagePanel(sabotagePanelId);
+            callbacksRef.current.onClose();
+          }
+          return next;
+        });
+      } else {
+        setCommsLockSec((s) => Math.max(0, s - 0.15));
+      }
     }, 100);
     return () => window.clearInterval(iv);
-  }, [reactorHolding, sabotagePanelId]);
+  }, [sabotage?.kind, sabotagePanelId, commsAccuracy]);
 
   const title = sabotage
     ? sabotage.kind === 'lights'
       ? '⚡ Işık Sigorta Kutusu'
       : sabotage.kind === 'reactor'
         ? '☢️ Reaktör Biyometrik El Tarayıcısı'
-        : '🫧 O₂ Acil Şifre Paneli'
+        : sabotage.kind === 'comms'
+          ? '📡 İletişim Radyo Frekans Eşleştirme'
+          : '🫧 O₂ Acil Şifre Paneli'
     : task?.title ?? 'Görev Konsolu';
 
   return (
@@ -1059,39 +1169,140 @@ export const TaskModal: React.FC<TaskModalProps> = ({
             </div>
           )}
 
-          {/* === SABOTAGE: REACTOR === */}
-          {sabotage?.kind === 'reactor' && (
-            <div className="space-y-4 text-center">
-              <p className="text-xs text-rose-200">
-                Reaktörü stabilize etmek için el tarayıcı sensörüne basılı tut!
-              </p>
-              <button
-                type="button"
-                onPointerDown={() => {
-                  amongAudio.playClick();
-                  setReactorHolding(true);
-                }}
-                onPointerUp={() => setReactorHolding(false)}
-                onPointerLeave={() => setReactorHolding(false)}
-                className={`relative mx-auto flex h-40 w-40 flex-col items-center justify-center overflow-hidden rounded-2xl border-2 font-mono text-xs font-black transition cursor-pointer ${
-                  reactorHolding
-                    ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200 scale-95 shadow-[0_0_30px_rgba(16,185,129,0.35)]'
-                    : 'border-rose-400/75 bg-rose-950/50 text-rose-200 hover:bg-rose-900/50'
-                }`}
-              >
-                {reactorHolding && (
-                  <div
-                    className="pointer-events-none absolute inset-x-0 h-1 bg-emerald-300 shadow-[0_0_12px_#34d399]"
-                    style={{ top: `${reactorHoldPct}%` }}
-                  />
+          {/* === SABOTAGE: REACTOR (Simultaneous 2-Player Hold!) === */}
+          {sabotage?.kind === 'reactor' && (() => {
+            const topHeld = (sabotage.holdingReactorPanels?.panel_reactor_top?.length ?? 0) > 0;
+            const botHeld = (sabotage.holdingReactorPanels?.panel_reactor_bot?.length ?? 0) > 0;
+            const syncPct = needsSimultaneousReactor
+              ? Math.min(100, Math.round(((sabotage.reactorBothHeldSec ?? 0) / 0.6) * 100))
+              : reactorHoldPct;
+            return (
+              <div className="space-y-4 text-center">
+                <p className="text-xs text-rose-200">
+                  {needsSimultaneousReactor
+                    ? 'Üst ve Alt Reaktör tarayıcılarını AYNI ANDA basılı tut! (Diğer panelde bir arkadaşın veya bot beklemeli)'
+                    : 'Reaktörü stabilize etmek için el tarayıcı sensörüne basılı tut!'}
+                </p>
+                {needsSimultaneousReactor && (
+                  <div className="grid grid-cols-2 gap-2 font-mono text-[11px] font-black">
+                    <div
+                      className={`rounded-lg border px-2.5 py-1.5 ${
+                        topHeld
+                          ? 'border-emerald-400 bg-emerald-500/20 text-emerald-300'
+                          : 'border-rose-500/40 bg-rose-950/35 text-rose-300'
+                      }`}
+                    >
+                      ÜST PANEL: {topHeld ? '✓ BASILI' : 'BEKLİYOR'}
+                    </div>
+                    <div
+                      className={`rounded-lg border px-2.5 py-1.5 ${
+                        botHeld
+                          ? 'border-emerald-400 bg-emerald-500/20 text-emerald-300'
+                          : 'border-rose-500/40 bg-rose-950/35 text-rose-300'
+                      }`}
+                    >
+                      ALT PANEL: {botHeld ? '✓ BASILI' : 'BEKLİYOR'}
+                    </div>
+                  </div>
                 )}
-                <span className="text-5xl">🖐️</span>
-                <span className="mt-2">{reactorHolding ? 'EL TARANIYOR...' : 'BASILI TUT'}</span>
-              </button>
-              <div className="h-3.5 w-full overflow-hidden rounded-full border border-white/10 bg-slate-950">
+                <button
+                  type="button"
+                  onPointerDown={() => {
+                    amongAudio.playClick();
+                    setReactorHolding(true);
+                  }}
+                  onPointerUp={() => setReactorHolding(false)}
+                  onPointerLeave={() => setReactorHolding(false)}
+                  onPointerCancel={() => setReactorHolding(false)}
+                  className={`relative mx-auto flex h-40 w-40 flex-col items-center justify-center overflow-hidden rounded-2xl border-2 font-mono text-xs font-black transition cursor-pointer ${
+                    reactorHolding
+                      ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200 scale-95 shadow-[0_0_30px_rgba(16,185,129,0.35)]'
+                      : 'border-rose-400/75 bg-rose-950/50 text-rose-200 hover:bg-rose-900/50'
+                  }`}
+                >
+                  {reactorHolding && (
+                    <div
+                      className="pointer-events-none absolute inset-x-0 h-1 bg-emerald-300 shadow-[0_0_12px_#34d399]"
+                      style={{ top: `${Math.max(12, syncPct)}%` }}
+                    />
+                  )}
+                  <span className="text-5xl">🖐️</span>
+                  <span className="mt-2">
+                    {reactorHolding
+                      ? topHeld && botHeld
+                        ? 'EŞZAMANLI KİLİT!'
+                        : 'BASILI TUTULUYOR...'
+                      : 'BASILI TUT'}
+                  </span>
+                </button>
+                <div className="h-3.5 w-full overflow-hidden rounded-full border border-white/10 bg-slate-950">
+                  <div
+                    className="h-full bg-gradient-to-r from-emerald-600 to-emerald-400 transition-all"
+                    style={{ width: `${syncPct}%` }}
+                  />
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* === SABOTAGE: COMMS RADIO FREQUENCY MATCHING === */}
+          {sabotage?.kind === 'comms' && sabotagePanelId && (
+            <div className="space-y-4">
+              <p className="text-xs text-slate-300">
+                Yeşil dalgayı kırmızı hedef dalgayla <strong className="text-emerald-300">%92+</strong> eşleştir ve 1.2 saniye sabit tut!
+              </p>
+              <div className="overflow-hidden rounded-xl border-2 border-sky-500/40 bg-[#030b12] p-2">
+                <canvas
+                  ref={commsCanvasRef}
+                  width={420}
+                  height={130}
+                  className="block h-[130px] w-full rounded-lg"
+                />
+              </div>
+              <div className="flex items-center justify-between font-mono text-xs font-black">
+                <span className={commsAccuracy >= 92 ? 'text-emerald-300' : 'text-amber-300'}>
+                  SİNYAL UYUMU: %{commsAccuracy}
+                </span>
+                <span className="text-sky-300">
+                  {commsAccuracy >= 92
+                    ? `KİLİTLENİYOR (${Math.round((commsLockSec / 1.2) * 100)}%)`
+                    : `FREKANS: ${(88 + commsFreq * 0.2).toFixed(1)} MHz`}
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    amongAudio.playClick();
+                    setCommsFreq((f) => Math.max(0, f - 2));
+                  }}
+                  className="rounded-lg border border-slate-600 bg-slate-900 px-3 py-1.5 font-mono text-sm font-black text-white hover:border-sky-400 cursor-pointer"
+                >
+                  −
+                </button>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={commsFreq}
+                  onChange={(e) => setCommsFreq(Number(e.target.value))}
+                  className="flex-1 accent-emerald-400 cursor-pointer"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    amongAudio.playClick();
+                    setCommsFreq((f) => Math.min(100, f + 2));
+                  }}
+                  className="rounded-lg border border-slate-600 bg-slate-900 px-3 py-1.5 font-mono text-sm font-black text-white hover:border-sky-400 cursor-pointer"
+                >
+                  +
+                </button>
+              </div>
+              <div className="h-3 w-full overflow-hidden rounded-full border border-white/10 bg-slate-950">
                 <div
-                  className="h-full bg-gradient-to-r from-emerald-600 to-emerald-400 transition-all"
-                  style={{ width: `${reactorHoldPct}%` }}
+                  className="h-full bg-gradient-to-r from-sky-500 to-emerald-400 transition-all"
+                  style={{ width: `${Math.round((commsLockSec / 1.2) * 100)}%` }}
                 />
               </div>
             </div>

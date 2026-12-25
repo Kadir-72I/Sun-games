@@ -11,6 +11,7 @@ import type {
   AmongMatchSettings,
   AmongRoomListing,
   AmongRoomState,
+  AmongSimulationCheckpoint,
   PublicAmongView,
 } from './types';
 
@@ -33,7 +34,12 @@ export interface AmongMpCallbacks {
   onPing?: (ms: number) => void;
   onError?: (msg: string) => void;
   onReconnecting?: (attempt: number) => void;
-  onHostMigrated?: (newHostId: string, newHostName: string, room: AmongRoomState) => void;
+  onHostMigrated?: (
+    newHostId: string,
+    newHostName: string,
+    room: AmongRoomState,
+    checkpoint?: AmongSimulationCheckpoint | null,
+  ) => void;
   onBotTakeover?: (playerId: string, playerName: string, active: boolean) => void;
 }
 
@@ -224,11 +230,18 @@ export class AmongMpClient {
           token: msg.token,
         };
       } else if (t === 'host_migrated' && msg.room) {
-        this.cb.onHostMigrated?.(
-          String(msg.newHostId ?? ''),
-          String(msg.newHostName ?? 'Oyuncu'),
-          msg.room as AmongRoomState,
-        );
+        const room = msg.room as AmongRoomState;
+        const newHostId = String(msg.newHostId ?? room.hostId ?? '');
+        const newHostName = String(msg.newHostName ?? 'Oyuncu');
+        const checkpoint = (msg.checkpoint as AmongSimulationCheckpoint | null | undefined) ?? null;
+        this.hostId = newHostId;
+        const remotes = room.players.filter((p) => p.id !== this.playerId && p.connected);
+        this.expectedPeers = remotes.length;
+        this.p2p.closeAll();
+        this.cb.onHostMigrated?.(newHostId, newHostName, room, checkpoint);
+        if (newHostId === this.playerId) {
+          for (const peer of remotes) void this.p2p.connectToPeer(peer.id);
+        }
       } else if (t === 'player_bot_takeover' && typeof msg.playerId === 'string') {
         this.cb.onBotTakeover?.(
           msg.playerId,
@@ -258,7 +271,15 @@ export class AmongMpClient {
         this.pendingJoin = null;
         const room = msg.room as AmongRoomState;
         this.hostId = room.hostId;
-        this.expectedPeers = Math.max(0, room.players.filter((p) => p.id !== this.playerId && p.connected).length);
+        const remotes = room.players.filter((p) => p.id !== this.playerId && p.connected);
+        this.expectedPeers = remotes.length;
+        if (room.inGame && room.hostId === this.playerId) {
+          for (const peer of remotes) {
+            if (!this.p2p.isPeerOpen(peer.id)) {
+              void this.p2p.connectToPeer(peer.id);
+            }
+          }
+        }
         this.cb.onRoomState?.(room);
       } else if (t === 'match_start' && msg.room) {
         const room = msg.room as AmongRoomState;
@@ -389,6 +410,10 @@ export class AmongMpClient {
       if (this.p2p.sendToPeer(this.hostId, JSON.stringify({ type: 'client_action', action }), 24 * 1024)) return;
     }
     this.send({ type: 'client_action', action }, droppable);
+  }
+
+  sendHostCheckpoint(checkpoint: AmongSimulationCheckpoint): void {
+    this.send({ type: 'host_checkpoint', checkpoint }, true);
   }
 
   sendHostView(view: PublicAmongView, targetPlayerId?: string): void {

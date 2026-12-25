@@ -1,6 +1,14 @@
-export type AmongRole = 'crewmate' | 'impostor' | 'engineer' | 'scientist' | 'shapeshifter';
+export type AmongRole =
+  | 'crewmate'
+  | 'impostor'
+  | 'engineer'
+  | 'scientist'
+  | 'shapeshifter'
+  | 'sheriff'
+  | 'jester'
+  | 'guardian_angel';
 
-export type AmongTeam = 'crew' | 'impostor';
+export type AmongTeam = 'crew' | 'impostor' | 'neutral';
 
 export type BotTaskSpeed = 'slow' | 'balanced' | 'fast';
 export type BotDifficulty = 'standard' | 'detective';
@@ -28,7 +36,7 @@ export type TaskKind =
   | 'stabilize_steering'
   | 'align_engine_output';
 
-export type SabotageKind = 'lights' | 'reactor' | 'o2';
+export type SabotageKind = 'lights' | 'reactor' | 'o2' | 'comms';
 
 export type RoomId =
   | 'cafeteria'
@@ -63,12 +71,17 @@ export interface AmongMatchSettings {
   botTaskSpeed: BotTaskSpeed;
   botDifficulty: BotDifficulty;
   killCooldownSec: number;
+  sheriffCooldownSec: number;
   playerSpeed: number;
   discussionSec: number;
   votingSec: number;
   enableEngineer: boolean;
   enableScientist: boolean;
   enableShapeshifter: boolean;
+  enableSheriff: boolean;
+  enableJester: boolean;
+  enableGuardianAngel: boolean;
+  visualTasksEnabled: boolean;
   confirmEjects: boolean;
 }
 
@@ -113,6 +126,10 @@ export interface AmongActor {
   ventAnimDir?: 'in' | 'out';
   ventAnimVentId?: string;
   killCooldown: number;
+  sheriffCooldown: number;
+  protectCooldown: number;
+  protectedUntil: number;
+  protectedById?: string | null;
   shapeshiftCooldown: number;
   disguise: PlayerDisguise | null;
   medbayScanningUntil: number;
@@ -154,19 +171,57 @@ export interface WorldVisualEffect {
     | 'weapons_laser'
     | 'shields_glow'
     | 'trash_eject'
-    | 'door_slam';
+    | 'door_slam'
+    | 'shield_cast'
+    | 'shield_break'
+    | 'sheriff_shot';
   x: number;
   y: number;
   colorId: string;
   at: number;
 }
 
+export type AmongNetEventKind =
+  | 'task_done'
+  | 'sabotage_start'
+  | 'sabotage_fixed'
+  | 'vent_enter'
+  | 'vent_exit'
+  | 'door_close'
+  | 'kill_confirmed'
+  | 'shield_cast'
+  | 'shield_block'
+  | 'sheriff_shot'
+  | 'sheriff_misfire'
+  | 'shapeshift'
+  | 'chat_pop'
+  | 'vote_cast'
+  | 'vote_reveal_tick'
+  | 'meeting_called'
+  | 'ejection_start'
+  | 'guardian_awakened'
+  | 'game_over';
+
+export interface AmongNetEvent {
+  id: number;
+  at: number;
+  kind: AmongNetEventKind;
+  x?: number;
+  y?: number;
+  actorId?: string;
+  targetId?: string;
+  meta?: string;
+}
+
 export interface ActiveSabotage {
   kind: SabotageKind;
   startedAt: number;
-  deadlineAt: number | null; // null for lights
-  fixedPanels: string[]; // panel IDs fixed (reactor needs 2, o2 needs 2, lights needs 1)
+  deadlineAt: number | null; // null for lights & comms
+  fixedPanels: string[]; // panel IDs fixed (o2 needs 2, lights/comms need 1)
   lightSwitches: boolean[]; // 5 switches for electrical lights
+  holdingReactorPanels?: Record<string, string[]>; // panelId -> active holding actor IDs
+  reactorBothHeldSec?: number; // simultaneous hold progress (0..0.6s)
+  commsTargetFreq?: number; // 0..100 radio target frequency for Comms sabotage
 }
 
 export interface LockedDoor {
@@ -216,6 +271,7 @@ export interface EjectionState {
   ejectedColorId: string | null;
   ejectedHatId: string | null;
   wasImpostor: boolean;
+  wasJester?: boolean;
   confirmEjects: boolean;
   remainingImpostors: number;
   reasonText: string;
@@ -240,6 +296,7 @@ export interface GameOverState {
   winner: AmongTeam;
   reason: string;
   impostorIds: string[];
+  jesterWinnerId?: string | null;
 }
 
 export interface PublicActorView {
@@ -262,6 +319,8 @@ export interface PublicActorView {
   medbayScanning: boolean;
   workingTask: boolean;
   watchingCameras: boolean;
+  /** Visible ONLY to ghosts, spectators, or Guardian Angel */
+  isProtected?: boolean;
   /** Revealed only for self, fellow impostors (if viewer is impostor), ghosts, or game_over */
   knownRole?: AmongRole;
   /** Disguised appearance seen by other players */
@@ -282,6 +341,8 @@ export interface PublicAmongView {
   myTeam: AmongTeam;
   myTasks: TaskInstance[];
   myKillCooldown: number;
+  mySheriffCooldown: number;
+  myProtectCooldown: number;
   myVentCooldown: number;
   myVentStayTimer: number;
   myShapeshiftCooldown: number;
@@ -292,12 +353,14 @@ export interface PublicAmongView {
   emergencyCooldownLeft: number;
   sabotageCooldownLeft: number;
   doorCooldowns: Partial<Record<RoomId, number>>;
+  commsSabotaged: boolean;
   totalTasksCompleted: number;
   totalTasksCount: number;
   actors: PublicActorView[];
   bodies: DeadBody[];
   evidences: ShapeshiftEvidence[];
   worldEffects: WorldVisualEffect[];
+  events: AmongNetEvent[];
   sabotage: ActiveSabotage | null;
   lockedDoors: LockedDoor[];
   meeting: MeetingState | null;
@@ -306,6 +369,30 @@ export interface PublicAmongView {
   gameOver: GameOverState | null;
   settings: AmongMatchSettings;
   camerasActiveCount: number;
+}
+
+/** Compact serializable host failover snapshot stored strictly in server RAM (never broadcast to guests!) */
+export interface AmongSimulationCheckpoint {
+  v: 1;
+  simTime: number;
+  phase: AmongPhase;
+  phaseEndsAt: number;
+  settings: AmongMatchSettings;
+  actors: AmongActor[];
+  bodies: DeadBody[];
+  evidences: ShapeshiftEvidence[];
+  sabotage: ActiveSabotage | null;
+  lockedDoors: LockedDoor[];
+  meeting: MeetingState | null;
+  ejection: EjectionState | null;
+  gameOver: GameOverState | null;
+  emergencyCooldownUntil: number;
+  sabotageCooldownUntil: number;
+  doorCooldownUntil: Partial<Record<RoomId, number>>;
+  guardianAssigned: boolean;
+  botTakeoverIds: string[];
+  nextEventId: number;
+  receivedVotesByActor: [string, number][];
 }
 
 export type AmongClientAction =
@@ -317,11 +404,14 @@ export type AmongClientAction =
       kind: 'medbay_scan' | 'clear_asteroids' | 'prime_shields' | 'empty_chute';
     }
   | { type: 'kill'; targetId: string }
+  | { type: 'sheriff_shoot'; targetId: string }
+  | { type: 'guardian_protect'; targetId: string }
   | { type: 'vent_toggle' }
   | { type: 'vent_move'; ventId: string }
   | { type: 'sabotage'; kind: SabotageKind }
   | { type: 'lock_door'; roomId: RoomId }
   | { type: 'fix_sabotage_panel'; panelId: string }
+  | { type: 'hold_reactor_panel'; panelId: string; holding: boolean }
   | { type: 'toggle_light_switch'; index: number }
   | { type: 'report_body' }
   | { type: 'call_emergency' }
@@ -378,8 +468,11 @@ export interface AmongSaveData {
   matchesPlayed: number;
   crewWins: number;
   impostorWins: number;
+  jesterWins: number;
   tasksCompleted: number;
   impostorKills: number;
+  sheriffKills: number;
+  guardianSaves: number;
   correctEjects: number;
   sabotagesFixed: number;
   unlockedAchievements: string[];

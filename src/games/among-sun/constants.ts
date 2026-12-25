@@ -64,12 +64,17 @@ export const DEFAULT_AMONG_SETTINGS: AmongMatchSettings = {
   botTaskSpeed: 'balanced',
   botDifficulty: 'standard',
   killCooldownSec: 22,
+  sheriffCooldownSec: 24,
   playerSpeed: 1,
   discussionSec: 25,
   votingSec: 35,
   enableEngineer: true,
   enableScientist: true,
   enableShapeshifter: true,
+  enableSheriff: true,
+  enableJester: true,
+  enableGuardianAngel: true,
+  visualTasksEnabled: true,
   confirmEjects: true,
 };
 
@@ -94,6 +99,24 @@ export const ROLE_INFO: Record<
     teamLabel: 'Mürettebat (Özel)',
     color: '#2dd4bf',
     desc: 'Her yerden Vitals (C) nabız monitörünü açıp kimin hayatta veya ölü olduğunu takip edebilirsin!',
+  },
+  sheriff: {
+    name: 'ŞERİF',
+    teamLabel: 'Mürettebat (Özel)',
+    color: '#fbbf24',
+    desc: 'Sahtekâr olduğundan emin olduğun hedefi (F) vurabilirsin! Ancak masum birine sıkarsan kendin ölürsün.',
+  },
+  guardian_angel: {
+    name: 'KORUYUCU MELEK',
+    teamLabel: 'Mürettebat (Hayalet)',
+    color: '#67e8f9',
+    desc: 'Öteki taraftan görevlerini sürdür ve [C] ile yaşayan bir arkadaşına 10 sn görünmez Koruma Kalkanı ver!',
+  },
+  jester: {
+    name: 'SOYTARI',
+    teamLabel: 'Tarafsız (Tek Başına)',
+    color: '#f472b6',
+    desc: 'Ne Mürettebat ne Sahtekârsın! Toplantıda kendini şüpheli gösterip uzaya fırlatılırsan tek başına kazanırsın!',
   },
   impostor: {
     name: 'SAHTEKÂR',
@@ -176,6 +199,24 @@ export const AMONG_ACHIEVEMENTS: AmongAchievementSpec[] = [
     id: 'ghost_helper',
     name: 'Öteki Taraftan Yardım',
     description: 'Hayalet halindeyken bir görev tamamla.',
+    category: 'Mürettebat',
+  },
+  {
+    id: 'sheriff_justice',
+    name: 'Şerif Adaleti',
+    description: 'Şerif olarak gerçek bir Sahtekârı başarıyla vur.',
+    category: 'Mürettebat',
+  },
+  {
+    id: 'jester_master',
+    name: 'Usta Soytarı',
+    description: 'Soytarı olarak oylamada uzaya fırlatıl ve tek başına kazan.',
+    category: 'Tarafsız',
+  },
+  {
+    id: 'guardian_savior',
+    name: 'Koruyucu Kalkan',
+    description: 'Koruyucu Melek kalkanıyla bir mürettebatı Sahtekâr saldırısından kurtar.',
     category: 'Mürettebat',
   },
 ];

@@ -108,7 +108,16 @@ export const DropshipLobby: React.FC<DropshipLobbyProps> = ({
   const simTimeRef = useRef(0);
   const initialRosterDoneRef = useRef(false);
   const nearLaptopRef = useRef(false);
+  const stepAccumRef = useRef(0);
   const [joinToast, setJoinToast] = useState<string | null>(null);
+
+  // Calm sci-fi Dropship lobby music
+  useEffect(() => {
+    amongAudio.setMusicMode('lobby');
+    return () => {
+      amongAudio.setMusicMode('none');
+    };
+  }, []);
 
   const [nearLaptop, setNearLaptop] = useState(false);
   const [showLaptop, setShowLaptop] = useState(false);
@@ -400,6 +409,15 @@ export const DropshipLobby: React.FC<DropshipLobbyProps> = ({
           }
           if (Math.abs(a.vx) > 0.1) a.facing = a.vx > 0 ? 1 : -1;
           a.walkPhase += dt * (a.isMe ? 13 : 9);
+          if (a.isMe) {
+            stepAccumRef.current += dt;
+            if (stepAccumRef.current >= 0.27) {
+              stepAccumRef.current = 0;
+              amongAudio.playStep('metal', 0.65);
+            }
+          }
+        } else if (a.isMe) {
+          stepAccumRef.current = 0.2;
         }
 
         if (a.isMe) {
@@ -1184,13 +1202,17 @@ export const DropshipLobby: React.FC<DropshipLobbyProps> = ({
                     </div>
                   </div>
 
-                  {/* Row 4: Special Role Toggles */}
+                  {/* Row 4: Special Role & Match Option Toggles */}
                   <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                     {(
                       [
                         { key: 'enableEngineer', label: '🔧 Mühendis' },
                         { key: 'enableScientist', label: '🩺 Bilim İnsanı' },
                         { key: 'enableShapeshifter', label: '🎭 Şekil Değiştiren' },
+                        { key: 'enableSheriff', label: '🤠 Şerif' },
+                        { key: 'enableJester', label: '🤡 Soytarı' },
+                        { key: 'enableGuardianAngel', label: '👼 Koruyucu Melek' },
+                        { key: 'visualTasksEnabled', label: '✨ Görsel Görevler' },
                         { key: 'confirmEjects', label: '👁️ Rol Göster' },
                       ] as const
                     ).map((r) => (
