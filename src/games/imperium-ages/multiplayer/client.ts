@@ -64,6 +64,9 @@ export class ImperiumMpClient {
   } | null = null;
   public playerId = '';
   private hostId = '';
+  private myNationId = '';
+  private peerNationMap = new Map<string, string>();
+  private serverClockOffsetMs = 0;
   private expectedPeers = 0;
   private p2p: P2PRoomMesh;
 
@@ -79,14 +82,21 @@ export class ImperiumMpClient {
           } else if (type === 'pong' && typeof data.t === 'number') {
             this.cb.onPing?.(Math.max(1, Math.round(performance.now() - data.t)));
           } else if (type === 'player_action' && data.action) {
+            const payloadNation = typeof data.nationId === 'string' ? data.nationId.trim() : '';
+            const mappedNation = this.peerNationMap.get(fromId) ?? '';
+            // Always prefer authoritative peer->nation map on host, fallback to payload
+            const resolvedNationId = mappedNation || payloadNation;
+            if (!resolvedNationId) return;
             this.cb.onPlayerAction?.(
               fromId,
-              String(data.nationId ?? ''),
+              resolvedNationId,
               data.action as ImperiumClientAction,
             );
           } else if (type === 'sync_state' && data.room && data.state) {
+            const room = data.room as ImperiumRoomInfo;
+            this.syncRoomMeta(room);
             this.cb.onSyncState?.({
-              room: data.room as ImperiumRoomInfo,
+              room,
               state: data.state as ImperiumGameState,
               visualEvents: (data.visualEvents as TurnVisualEvent[]) ?? [],
               battles: (data.battles as BattleReport[]) ?? [],
@@ -101,6 +111,38 @@ export class ImperiumMpClient {
         }
       },
     });
+  }
+
+  private syncRoomMeta(room: ImperiumRoomInfo): void {
+    this.hostId = room.hostId;
+    if (typeof room.serverNow === 'number') {
+      this.serverClockOffsetMs = room.serverNow - Date.now();
+    }
+    this.peerNationMap.clear();
+    for (const p of room.players) {
+      if (p.nationId) this.peerNationMap.set(p.id, p.nationId);
+      if (p.id === this.playerId && p.nationId) this.myNationId = p.nationId;
+    }
+    this.expectedPeers = Math.max(
+      0,
+      room.players.filter((p) => p.id !== this.playerId && p.connected).length,
+    );
+  }
+
+  getRemainingTurnSeconds(room: ImperiumRoomInfo | null): number | null {
+    if (!room || !room.inGame || room.turnTimerSec <= 0 || !room.turnEndsAt) return null;
+    const approxServerNow = Date.now() + this.serverClockOffsetMs;
+    return Math.max(0, Math.ceil((room.turnEndsAt - approxServerNow) / 1000));
+  }
+
+  private reestablishHostP2P(room: ImperiumRoomInfo): void {
+    if (room.hostId !== this.playerId || !room.inGame) return;
+    this.p2p.closeAll();
+    const remotes = room.players.filter((p) => p.id !== this.playerId && p.connected);
+    this.expectedPeers = remotes.length;
+    for (const peer of remotes) {
+      void this.p2p.connectToPeer(peer.id);
+    }
   }
 
   getActiveHost(): string {
@@ -300,23 +342,22 @@ export class ImperiumMpClient {
       } else if (type === 'room_state' && data.room) {
         this.pendingJoin = null;
         const room = data.room as ImperiumRoomInfo;
-        this.hostId = room.hostId;
-        this.expectedPeers = Math.max(0, room.players.filter((p) => p.id !== this.playerId && p.connected).length);
+        this.syncRoomMeta(room);
         this.cb.onRoomState?.(room);
       } else if (type === 'match_start' && data.room && data.state) {
         const room = data.room as ImperiumRoomInfo;
-        this.hostId = room.hostId;
-        const remotes = room.players.filter((p) => p.id !== this.playerId && p.connected);
-        this.expectedPeers = remotes.length;
+        this.syncRoomMeta(room);
         this.cb.onMatchStart?.(room, data.state as ImperiumGameState);
         if (room.hostId === this.playerId) {
-          for (const peer of remotes) void this.p2p.connectToPeer(peer.id);
+          this.reestablishHostP2P(room);
         }
       } else if (type === 'rtc_signal' && typeof data.fromId === 'string' && data.signal) {
         void this.p2p.handleSignal(data.fromId, data.signal as P2PSignalPayload);
       } else if (type === 'sync_state' && data.room && data.state) {
+        const room = data.room as ImperiumRoomInfo;
+        this.syncRoomMeta(room);
         this.cb.onSyncState?.({
-          room: data.room as ImperiumRoomInfo,
+          room,
           state: data.state as ImperiumGameState,
           visualEvents: (data.visualEvents as TurnVisualEvent[]) ?? [],
           battles: (data.battles as BattleReport[]) ?? [],
@@ -326,19 +367,26 @@ export class ImperiumMpClient {
             null,
         });
       } else if (type === 'player_action' && data.action) {
-        this.cb.onPlayerAction?.(
-          String(data.fromId ?? ''),
-          String(data.nationId ?? ''),
-          data.action as ImperiumClientAction,
-        );
+        const fromId = String(data.fromId ?? '');
+        const nationId =
+          (typeof data.nationId === 'string' && data.nationId) ||
+          this.peerNationMap.get(fromId) ||
+          '';
+        if (nationId) {
+          this.cb.onPlayerAction?.(fromId, nationId, data.action as ImperiumClientAction);
+        }
       } else if (type === 'all_ready') {
         this.cb.onAllReady?.();
       } else if (type === 'player_reconnected') {
-        this.cb.onPlayerReconnected?.(
-          String(data.playerId ?? ''),
-          String(data.nationId ?? ''),
-          String(data.name ?? ''),
-        );
+        const pid = String(data.playerId ?? '');
+        const nid = String(data.nationId ?? '');
+        if (pid && nid && nid !== '__SPECTATOR__') {
+          this.peerNationMap.set(pid, nid);
+          if (this.hostId === this.playerId) {
+            void this.p2p.connectToPeer(pid);
+          }
+        }
+        this.cb.onPlayerReconnected?.(pid, nid, String(data.name ?? ''));
       } else if (type === 'player_disconnected') {
         this.cb.onPlayerDisconnected?.(
           String(data.playerId ?? ''),
@@ -346,7 +394,15 @@ export class ImperiumMpClient {
           String(data.name ?? ''),
         );
       } else if (type === 'promoted_host') {
-        this.cb.onPromotedHost?.(String(data.newHostId ?? ''));
+        const newHostId = String(data.newHostId ?? '');
+        this.hostId = newHostId;
+        if (data.room) {
+          const room = data.room as ImperiumRoomInfo;
+          this.syncRoomMeta(room);
+          this.reestablishHostP2P(room);
+          this.cb.onRoomState?.(room);
+        }
+        this.cb.onPromotedHost?.(newHostId);
       } else if (type === 'chat') {
         this.cb.onChat?.(data as unknown as ImperiumChatMessage);
       }
@@ -473,6 +529,8 @@ export class ImperiumMpClient {
     this.pendingJoin = null;
     this.p2p.closeAll();
     this.hostId = '';
+    this.myNationId = '';
+    this.peerNationMap.clear();
     this.expectedPeers = 0;
     this.send({ type: 'leave_room' });
     if (this.customHost) {
@@ -506,8 +564,20 @@ export class ImperiumMpClient {
   }
 
   sendAction(action: ImperiumClientAction): void {
-    if (this.hostId && this.hostId !== this.playerId && this.p2p.isPeerOpen(this.hostId)) {
-      if (this.p2p.sendToPeer(this.hostId, JSON.stringify({ type: 'player_action', action }))) return;
+    if (
+      this.hostId &&
+      this.hostId !== this.playerId &&
+      this.myNationId &&
+      this.p2p.isPeerOpen(this.hostId)
+    ) {
+      if (
+        this.p2p.sendToPeer(
+          this.hostId,
+          JSON.stringify({ type: 'player_action', nationId: this.myNationId, action }),
+        )
+      ) {
+        return;
+      }
     }
     this.send({ type: 'player_action', action });
   }

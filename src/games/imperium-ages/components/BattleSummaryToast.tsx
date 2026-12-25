@@ -76,14 +76,20 @@ export const BattleSummaryToast: React.FC<BattleSummaryToastProps> = ({
         </div>
       </div>
 
-      {(battle.terrainBonus > 0 || battle.fortBonus > 0) && (
-        <div className="flex items-center justify-center gap-3 border-t border-slate-800/80 bg-slate-950/60 px-3 py-1.5 text-[10px] text-slate-300">
-          <span className="flex items-center gap-1">
-            <Shield className="h-3 w-3 text-amber-400" />
-            Arazi: +%{Math.round(battle.terrainBonus * 100)}
-          </span>
-          {battle.fortBonus > 0 && (
-            <span>Kale: +%{Math.round(battle.fortBonus * 100)}</span>
+      {(battle.terrainBonus > 0 || battle.fortBonus > 0 || battle.encircled || (battle.supplyPenalty ?? 0) > 0) && (
+        <div className="flex flex-wrap items-center justify-center gap-3 border-t border-slate-800/80 bg-slate-950/60 px-3 py-1.5 text-[10px] text-slate-300">
+          {battle.terrainBonus > 0 && (
+            <span className="flex items-center gap-1">
+              <Shield className="h-3 w-3 text-amber-400" />
+              Arazi: +%{battle.terrainBonus}
+            </span>
+          )}
+          {battle.fortBonus > 0 && <span>Kale: +%{battle.fortBonus}</span>}
+          {battle.encircled && (
+            <span className="font-semibold text-amber-300">Kuşatma (-%18 Savunma)</span>
+          )}
+          {(battle.supplyPenalty ?? 0) > 0 && (
+            <span className="font-semibold text-rose-300">İkmal Aşımı (-%{battle.supplyPenalty})</span>
           )}
         </div>
       )}

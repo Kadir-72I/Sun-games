@@ -307,6 +307,31 @@ export function proposeResourceTrade(
   if (buyer.treasury < price * 2) {
     return { ok: false, message: `İlk peşinat için en az ${price * 2} Altın gerekli.` };
   }
+
+  // Human-to-Human Resource Trade Offer in Multiplayer!
+  const isTargetHuman =
+    sellerId !== buyerId &&
+    ((state.humanNationIds?.includes(sellerId) ?? false) || sellerId === state.playerNationId);
+  if (isTargetHuman) {
+    state.incomingOffers = state.incomingOffers.filter(
+      (o) => !(o.kind === 'resource_trade' && o.fromNationId === buyerId && o.toNationId === sellerId),
+    );
+    state.incomingOffers.push({
+      id: `offer:rtrade:${buyerId}:${sellerId}:${resource}:${state.turn}`,
+      fromNationId: buyerId,
+      toNationId: sellerId,
+      kind: 'resource_trade',
+      createdTurn: state.turn,
+      expiresTurn: state.turn + 5,
+      summary: `${buyer.name} (Oyuncu) senden 20 turluk ${RESOURCE_META[resource].name} ithalatı talep ediyor (+${price} Altın/tur).`,
+      resourceTrade: { resource, goldPerTurn: price },
+    });
+    return {
+      ok: true,
+      message: `${seller.name} (Oyuncu) devletine ${RESOURCE_META[resource].name} ticaret teklifi gönderildi!`,
+    };
+  }
+
   buyer.treasury -= price;
   seller.treasury += price;
 
@@ -429,9 +454,9 @@ export function evaluateProvincePurchase(
   }
 
   const fMod = getFocusModifiers(buyer);
+  const popPricePart = Math.round(Math.pow(Math.max(1, prov.population / 1000), 0.55) * 28);
   const rawPrice = Math.round(
-    (1600 + prov.economy * 5.2 + prov.development * 420 + (prov.population / 1000) * 14) *
-      fMod.purchaseDiscount,
+    (1600 + prov.economy * 4.5 + prov.development * 400 + popPricePart) * fMod.purchaseDiscount,
   );
   const price = Math.max(1800, rawPrice);
 
@@ -480,6 +505,32 @@ export function purchaseProvince(
     return { ok: false, message: `Yetersiz Hazine (${ev.price.toLocaleString('tr-TR')} Altın gerekli).` };
   }
   buyer.diplomacyPoints -= 2;
+
+  // Human-to-Human Province Purchase Offer in Multiplayer!
+  const isTargetHuman =
+    sellerId !== buyerId &&
+    ((state.humanNationIds?.includes(sellerId) ?? false) || sellerId === state.playerNationId);
+  if (isTargetHuman) {
+    const cityName = byId[provId]?.nameTr ?? provId;
+    state.incomingOffers = state.incomingOffers.filter(
+      (o) => !(o.kind === 'purchase_province' && o.fromNationId === buyerId && o.toNationId === sellerId),
+    );
+    state.incomingOffers.push({
+      id: `offer:buyprov:${buyerId}:${sellerId}:${provId}:${state.turn}`,
+      fromNationId: buyerId,
+      toNationId: sellerId,
+      kind: 'purchase_province',
+      createdTurn: state.turn,
+      expiresTurn: state.turn + 5,
+      summary: `${buyer.name} (Oyuncu), ${cityName} şehrini ${ev.price.toLocaleString('tr-TR')} Altın karşılığında satın almak istiyor.`,
+      purchaseProvince: { provId, price: ev.price },
+    });
+    return {
+      ok: true,
+      message: `${seller.name} (Oyuncu) devletine ${cityName} için satın alma teklifi gönderildi!`,
+    };
+  }
+
   if (!ev.willAccept) {
     return { ok: false, message: `${seller.name} teklifi reddetti! (${ev.reason})` };
   }
@@ -933,8 +984,13 @@ export function tickExpansionSystems(state: ImperiumGameState): void {
     }
   }
 
-  // 4. Fire pending follow-up Chain Event OR rare periodic Historical Event (every ~50-80 turns!)
-  if (state.pendingChainEvent && !state.activeEvent && state.turn >= state.pendingChainEvent.triggerTurn) {
+  // 4. Fire pending follow-up Chain Event OR rare periodic Historical Event (Single-Player only — never locks MP turns!)
+  const isMultiplayer = (state.humanNationIds?.length ?? 0) > 1;
+  if (isMultiplayer) {
+    // In Multiplayer, keep turns fluid & non-blocking: never freeze guests behind a host-only event modal!
+    state.activeEvent = null;
+    state.pendingChainEvent = null;
+  } else if (state.pendingChainEvent && !state.activeEvent && state.turn >= state.pendingChainEvent.triggerTurn) {
     const ev = CHAIN_FOLLOWUP_EVENTS[state.pendingChainEvent.eventId];
     if (ev) state.activeEvent = ev;
     state.pendingChainEvent = null;
@@ -1122,7 +1178,10 @@ export function createCustomCampaign(
       };
     }
 
-    const maxMp = Math.max(1200, Math.round(totalPop * 0.14));
+    const maxMp = clamp(Math.round(Math.pow(Math.max(40_000, totalPop) / 1000, 0.56) * 58), 2200, 110_000);
+    if (provinces[capId]) {
+      provinces[capId].armies = clamp(Math.round(maxMp * 0.08), 250, 2400);
+    }
     nations[nid] = {
       id: nid,
       name,
@@ -1132,7 +1191,7 @@ export function createCustomCampaign(
       ideologyId: ideoId,
       personality: 'expansionist',
       capitalId: capId,
-      treasury: 3600,
+      treasury: 2200,
       inflation: 1.5,
       antiInflationRate: 0.05,
       loans: 0,

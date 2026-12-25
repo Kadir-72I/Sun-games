@@ -421,7 +421,13 @@ export const TopBar: React.FC<TopBarProps> = ({
                             ? { text: 'İTTİFAK', cls: 'bg-sky-500/20 text-sky-300' }
                             : offer.kind === 'access'
                               ? { text: 'GEÇİŞ İZNİ', cls: 'bg-teal-500/20 text-teal-300' }
-                              : { text: 'PAKT', cls: 'bg-amber-500/20 text-amber-300' };
+                              : offer.kind === 'trade_pact'
+                                ? { text: 'TİCARET PAKTI', cls: 'bg-emerald-500/20 text-emerald-300' }
+                                : offer.kind === 'resource_trade'
+                                  ? { text: 'KAYNAK TİCARETİ', cls: 'bg-orange-500/20 text-orange-200' }
+                                  : offer.kind === 'purchase_province'
+                                    ? { text: 'TOPRAK TEKLİFİ', cls: 'bg-amber-500/25 text-amber-200' }
+                                    : { text: 'PAKT', cls: 'bg-amber-500/20 text-amber-300' };
                     return (
                       <div
                         key={offer.id}

@@ -48,6 +48,8 @@ export interface ImperiumRoomInfo {
   difficulty: DifficultyLevel;
   aiAggression: AiAggression;
   turnTimerSec: number;
+  turnEndsAt?: number | null;
+  serverNow?: number;
   hasPassword?: boolean;
   spectatorCount?: number;
   isLoadedSave: boolean;

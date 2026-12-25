@@ -67,6 +67,7 @@ import {
   upgradeCounterIntel,
   voteGlobalCouncil,
 } from '../expansionEngine';
+import type { ImperiumSoundKind } from '../audio';
 import { unlockImperiumAchievement } from '../save';
 import type { ImperiumGameState } from '../types';
 import { getWorldMap } from '../worldMap';
@@ -76,7 +77,7 @@ export interface ActionExecutionResult {
   ok: boolean;
   message?: string;
   tone: 'ok' | 'err' | 'war';
-  sound?: 'coin' | 'drum' | 'horn' | 'fanfare';
+  sound?: ImperiumSoundKind;
   annexed?: number;
   formed?: boolean;
   allied?: boolean;
@@ -97,19 +98,19 @@ export function applyHumanAction(
     case 'recruit': {
       const r = recruitTroops(state, nationId, action.provId, action.amount);
       return r.ok
-        ? { ok: true, message: `${r.recruited.toLocaleString('tr-TR')} asker silah altına alındı!`, tone: 'ok', sound: 'coin' }
+        ? { ok: true, message: `${r.recruited.toLocaleString('tr-TR')} asker silah altına alındı!`, tone: 'ok', sound: 'recruit' }
         : { ok: false, message: r.error ?? 'Asker alınamadı.', tone: 'err' };
     }
     case 'disband': {
       const r = disbandTroops(state, nationId, action.provId, action.amount);
       return r.ok
-        ? { ok: true, message: `${r.disbanded.toLocaleString('tr-TR')} asker terhis edildi (+${r.manpowerRefunded.toLocaleString('tr-TR')} İnsan Gücü).`, tone: 'ok', sound: 'drum' }
+        ? { ok: true, message: `${r.disbanded.toLocaleString('tr-TR')} asker terhis edildi (+${r.manpowerRefunded.toLocaleString('tr-TR')} İnsan Gücü).`, tone: 'ok', sound: 'march' }
         : { ok: false, message: r.error ?? 'Terhis başarısız.', tone: 'err' };
     }
     case 'build': {
       const r = buildStructure(state, nationId, action.provId, action.buildingId);
       return r.ok
-        ? { ok: true, message: 'Bina inşa edildi / geliştirildi!', tone: 'ok', sound: 'coin' }
+        ? { ok: true, message: 'Bina inşa edildi / geliştirildi!', tone: 'ok', sound: 'build' }
         : { ok: false, message: r.error ?? 'İnşaat başarısız.', tone: 'err' };
     }
     case 'assimilate': {
@@ -146,7 +147,7 @@ export function applyHumanAction(
     }
     case 'trade_pact': {
       const r = proposeTradePact(state, nationId, action.targetId);
-      return { ok: r.ok, message: r.message, tone: r.ok ? 'ok' : 'err', sound: r.ok ? 'coin' : undefined };
+      return { ok: r.ok, message: r.message, tone: r.ok ? 'ok' : 'err', sound: r.ok ? 'peace' : undefined };
     }
     case 'toggle_embargo': {
       const r = toggleEmbargo(state, nationId, action.targetId);
@@ -171,7 +172,7 @@ export function applyHumanAction(
                 ? `${action.troops.toLocaleString('tr-TR')} asker → ${byId[action.toId]?.nameTr ?? action.toId} (${r.hops} turluk otomatik rota)!`
                 : `${action.troops.toLocaleString('tr-TR')} asker → ${byId[action.toId]?.nameTr ?? action.toId} yürüyüş emri verildi.`,
             tone: 'ok',
-            sound: 'drum',
+            sound: 'march',
           }
         : { ok: false, message: r.error ?? 'Yürüyüş emri verilemedi.', tone: 'err' };
     }
@@ -195,23 +196,23 @@ export function applyHumanAction(
     }
     case 'rally_front': {
       const r = rallyAllArmiesToFront(state, nationId);
-      return { ok: r.ok, message: r.message, tone: r.ok ? 'ok' : 'err', sound: r.ok ? 'drum' : undefined };
+      return { ok: r.ok, message: r.message, tone: r.ok ? 'ok' : 'err', sound: r.ok ? 'march' : undefined };
     }
     case 'rally_capital': {
       const r = rallyAllArmiesToCapital(state, nationId);
-      return { ok: r.ok, message: r.message, tone: r.ok ? 'ok' : 'err', sound: r.ok ? 'drum' : undefined };
+      return { ok: r.ok, message: r.message, tone: r.ok ? 'ok' : 'err', sound: r.ok ? 'march' : undefined };
     }
     case 'rally_province': {
       const r = rallyAllArmiesToProvince(state, nationId, action.targetProvId);
-      return { ok: r.ok, message: r.message, tone: r.ok ? 'ok' : 'err', sound: r.ok ? 'drum' : undefined };
+      return { ok: r.ok, message: r.message, tone: r.ok ? 'ok' : 'err', sound: r.ok ? 'march' : undefined };
     }
     case 'recruit_border': {
       const r = recruitOnBorder(state, nationId, action.targetNationId, action.amountPerCity);
-      return { ok: r.ok, message: r.message, tone: r.ok ? 'ok' : 'err', sound: r.ok ? 'coin' : undefined };
+      return { ok: r.ok, message: r.message, tone: r.ok ? 'ok' : 'err', sound: r.ok ? 'recruit' : undefined };
     }
     case 'mass_recruit': {
       const r = massRecruitFrontline(state, nationId);
-      return { ok: r.ok, message: r.message, tone: r.ok ? 'ok' : 'err', sound: r.ok ? 'coin' : undefined };
+      return { ok: r.ok, message: r.message, tone: r.ok ? 'ok' : 'err', sound: r.ok ? 'recruit' : undefined };
     }
     case 'doctrine': {
       const r = setArmyDoctrine(state, nationId, action.doctrine);
@@ -245,7 +246,7 @@ export function applyHumanAction(
     case 'law': {
       const r = enactLaw(state, nationId, action.lawId);
       return r.ok
-        ? { ok: true, message: 'Yeni yasa yürürlüğe girdi!', tone: 'ok', sound: 'coin' }
+        ? { ok: true, message: 'Yeni yasa yürürlüğe girdi!', tone: 'ok', sound: 'peace' }
         : { ok: false, message: r.error ?? 'Yasa çıkarılamadı.', tone: 'err' };
     }
     case 'advisor': {
@@ -281,7 +282,7 @@ export function applyHumanAction(
             ? 'fanfare'
             : action.action === 'ultimatum'
               ? 'horn'
-              : 'coin'
+              : 'peace'
           : undefined,
         allied: r.ok && action.action === 'alliance',
       };
@@ -312,7 +313,7 @@ export function applyHumanAction(
         ok: r.ok,
         message: r.message,
         tone: r.ok ? 'ok' : 'err',
-        sound: r.ok ? 'fanfare' : undefined,
+        sound: r.ok ? 'peace' : undefined,
         annexed: r.provincesAnnexed,
       };
     }
@@ -322,18 +323,18 @@ export function applyHumanAction(
         ok: r.ok,
         message: r.message,
         tone: r.ok ? 'ok' : 'err',
-        sound: r.ok ? (action.accept ? 'fanfare' : 'drum') : undefined,
+        sound: r.ok ? (action.accept ? 'peace' : 'drum') : undefined,
         annexed: r.provincesAnnexed,
       };
     }
     case 'build_nuke': {
       const r = buildNuclearBomb(state, nationId);
       if (r.ok && nationId === state.playerNationId) unlockImperiumAchievement('nuclear_age');
-      return { ok: r.ok, message: r.message, tone: r.ok ? 'ok' : 'err', sound: r.ok ? 'fanfare' : undefined };
+      return { ok: r.ok, message: r.message, tone: r.ok ? 'ok' : 'err', sound: r.ok ? 'build' : undefined };
     }
     case 'launch_nuke': {
       const r = launchNuke(state, nationId, action.targetProvId);
-      return { ok: r.ok, message: r.message, tone: r.ok ? 'war' : 'err', sound: r.ok ? 'horn' : undefined };
+      return { ok: r.ok, message: r.message, tone: r.ok ? 'war' : 'err', sound: r.ok ? 'nuke' : undefined };
     }
     case 'plunder': {
       const r = plunderProvince(state, nationId, action.provId);
@@ -357,12 +358,12 @@ export function applyHumanAction(
     }
     case 'distribute_border': {
       const r = distributeArmiesToBorder(state, nationId, action.targetNationId);
-      return { ok: r.ok, message: r.message, tone: r.ok ? 'ok' : 'err', sound: r.ok ? 'drum' : undefined };
+      return { ok: r.ok, message: r.message, tone: r.ok ? 'ok' : 'err', sound: r.ok ? 'march' : undefined };
     }
     case 'mega_project': {
       const r = buildMegaProject(state, nationId, action.projectId);
       if (r.ok && nationId === state.playerNationId) unlockImperiumAchievement('mega_builder');
-      return { ok: r.ok, message: r.message, tone: r.ok ? 'ok' : 'err', sound: r.ok ? 'fanfare' : undefined };
+      return { ok: r.ok, message: r.message, tone: r.ok ? 'ok' : 'err', sound: r.ok ? 'build' : undefined };
     }
     case 'modernize_army': {
       const r = upgradeArmyModernization(state, nationId);
@@ -431,19 +432,19 @@ export function applyHumanAction(
         action.budgetFraction,
         action.targetNationId,
       );
-      return { ok: r.ok, message: r.message, tone: r.ok ? 'ok' : 'err', sound: r.ok ? 'coin' : undefined };
+      return { ok: r.ok, message: r.message, tone: r.ok ? 'ok' : 'err', sound: r.ok ? 'build' : undefined };
     }
     case 'set_specialization': {
       const r = setCitySpecialization(state, nationId, action.provId, action.spec);
-      return { ok: r.ok, message: r.message, tone: r.ok ? 'ok' : 'err', sound: r.ok ? 'coin' : undefined };
+      return { ok: r.ok, message: r.message, tone: r.ok ? 'ok' : 'err', sound: r.ok ? 'build' : undefined };
     }
     case 'rebuild_province': {
       const r = rebuildProvince(state, nationId, action.provId);
-      return { ok: r.ok, message: r.message, tone: r.ok ? 'ok' : 'err', sound: r.ok ? 'coin' : undefined };
+      return { ok: r.ok, message: r.message, tone: r.ok ? 'ok' : 'err', sound: r.ok ? 'build' : undefined };
     }
     case 'bulk_rebuild': {
       const r = bulkRebuildAllProvinces(state, nationId);
-      return { ok: r.ok, message: r.message, tone: r.ok ? 'ok' : 'err', sound: r.ok ? 'coin' : undefined };
+      return { ok: r.ok, message: r.message, tone: r.ok ? 'ok' : 'err', sound: r.ok ? 'build' : undefined };
     }
     case 'trade_market': {
       const r = tradeGlobalMarket(state, nationId, action.resource, action.side);

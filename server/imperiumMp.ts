@@ -42,6 +42,8 @@ interface ImpRoom {
   difficulty: 'normal' | 'hard' | 'legendary';
   aiAggression: 'normal' | 'high' | 'chaos';
   turnTimerSec: number; // 0 = unlimited, 45 | 60 | 90
+  turnEndsAt: number | null;
+  timerTriggeredAt: number;
   password: string;
   isLoadedSave: boolean;
   savedLabel: string;
@@ -77,6 +79,8 @@ function serializeRoom(room: ImpRoom) {
     difficulty: room.difficulty,
     aiAggression: room.aiAggression,
     turnTimerSec: room.turnTimerSec,
+    turnEndsAt: room.inGame ? room.turnEndsAt : null,
+    serverNow: Date.now(),
     hasPassword: Boolean(room.password),
     spectatorCount: room.spectators.length,
     isLoadedSave: room.isLoadedSave,
@@ -250,7 +254,12 @@ export function attachImperiumRoomServer(
     if (room.hostId === playerId) {
       const newHost = connected[0];
       room.hostId = newHost.id;
-      sendJson(newHost.ws, { type: 'promoted_host', newHostId: newHost.id });
+      room.timerTriggeredAt = 0;
+      sendJson(newHost.ws, {
+        type: 'promoted_host',
+        newHostId: newHost.id,
+        room: serializeRoom(room),
+      });
     }
 
     broadcastRoom(room);
@@ -291,8 +300,24 @@ export function attachImperiumRoomServer(
     });
   }, 25_000);
 
+  const turnTimerLoop = setInterval(() => {
+    const now = Date.now();
+    rooms.forEach((room) => {
+      if (!room.inGame || room.turnTimerSec <= 0 || !room.turnEndsAt) return;
+      if (now < room.turnEndsAt) return;
+      // Avoid double-triggering while host is resolving & broadcasting sync_state
+      if (room.timerTriggeredAt > 0 && now - room.timerTriggeredAt < 4000) return;
+      const host = room.players.find((p) => p.id === room.hostId && p.connected);
+      if (host) {
+        room.timerTriggeredAt = now;
+        sendJson(host.ws, { type: 'all_ready', reason: 'timer' });
+      }
+    });
+  }, 1000);
+
   httpServer.on('close', () => {
     clearInterval(heartbeat);
+    clearInterval(turnTimerLoop);
     unsubLan();
   });
 
@@ -373,6 +398,8 @@ export function attachImperiumRoomServer(
             ? String(msg.aiAggression)
             : 'high') as ImpRoom['aiAggression'],
           turnTimerSec: Number(msg.turnTimerSec ?? 60) || 0,
+          turnEndsAt: null,
+          timerTriggeredAt: 0,
           password: cleanPassword(msg.password),
           isLoadedSave: Boolean(msg.isLoadedSave),
           savedLabel: String(msg.savedLabel ?? ''),
@@ -626,6 +653,8 @@ export function attachImperiumRoomServer(
           return;
         }
         room.inGame = true;
+        room.turnEndsAt = room.turnTimerSec > 0 ? Date.now() + room.turnTimerSec * 1000 : null;
+        room.timerTriggeredAt = 0;
         for (const p of room.players) p.turnReady = false;
         publishRoomToLan(room);
         broadcastAll(room, {
@@ -674,6 +703,8 @@ export function attachImperiumRoomServer(
         if (room.hostId !== curId || !room.inGame) return;
         if (msg.resetTurnReady) {
           for (const p of room.players) p.turnReady = false;
+          room.turnEndsAt = room.turnTimerSec > 0 ? Date.now() + room.turnTimerSec * 1000 : null;
+          room.timerTriggeredAt = 0;
         }
         const targetPlayerId = typeof msg.targetPlayerId === 'string' ? msg.targetPlayerId : null;
         const payload = {

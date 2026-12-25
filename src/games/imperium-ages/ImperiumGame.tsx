@@ -14,7 +14,7 @@ import { clamp } from '../../engine/math';
 import { consumePendingInvite } from '../../engine/mpUtils';
 import type { GameComponentProps } from '../../engine/types';
 import { useParty } from '../../portal/PartyContext';
-import { imperiumAudio } from './audio';
+import { imperiumAudio, type ImperiumSoundKind } from './audio';
 import { AlertBanners } from './components/AlertBanners';
 import { ArmyManagerModal } from './components/ArmyManagerModal';
 import { BattleSummaryToast } from './components/BattleSummaryToast';
@@ -292,12 +292,29 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
     }
   }, []);
 
-  const playSound = (sound?: 'coin' | 'drum' | 'horn' | 'fanfare') => {
+  const playSound = (sound?: ImperiumSoundKind) => {
     if (sound === 'coin') imperiumAudio.playCoin();
     else if (sound === 'drum') imperiumAudio.playTurnDrum();
     else if (sound === 'horn') imperiumAudio.playWarHorn();
     else if (sound === 'fanfare') imperiumAudio.playFanfare();
+    else if (sound === 'march') imperiumAudio.playMarch();
+    else if (sound === 'recruit') imperiumAudio.playRecruit();
+    else if (sound === 'build') imperiumAudio.playBuild();
+    else if (sound === 'peace') imperiumAudio.playPeaceSeal();
+    else if (sound === 'capture') imperiumAudio.playCapture();
+    else if (sound === 'nuke') imperiumAudio.playNuke();
   };
+
+  const syncWarMusic = useCallback((st: ImperiumGameState | null) => {
+    if (!st) {
+      imperiumAudio.setWarMode(false);
+      return;
+    }
+    const inWar = st.wars.some(
+      (w) => w.attackerId === st.playerNationId || w.defenderId === st.playerNationId,
+    );
+    imperiumAudio.setWarMode(inWar);
+  }, []);
 
   // Coalesced Host sync: prevents 20-40x/sec slider drags from spamming multi-MB WS frames
   const scheduleHostSync = useCallback(
@@ -336,9 +353,17 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
   const resolveTurnAuthoritative = useCallback(() => {
     const st = stateRef.current;
     if (!st) return;
+    const room = mpRoomRef.current;
     if (st.activeEvent) {
-      showToast('Önce aktif Tarihî Olay için bir karar seçmelisin!', 'err');
-      return;
+      if (room) {
+        // In Multiplayer, never stall other players behind a host-only historical event modal!
+        const firstChoice = st.activeEvent.choices[0];
+        if (firstChoice) resolveHistoricalEvent(st, firstChoice);
+        else st.activeEvent = null;
+      } else {
+        showToast('Önce aktif Tarihî Olay için bir karar seçmelisin!', 'err');
+        return;
+      }
     }
 
     if (mpSyncThrottleRef.current !== null) {
@@ -346,7 +371,6 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
       mpSyncThrottleRef.current = null;
     }
 
-    const room = mpRoomRef.current;
     if (room) {
       // Only currently connected human players are excluded from AI!
       st.humanNationIds = room.players.filter((p) => p.connected && p.nationId).map((p) => p.nationId);
@@ -359,8 +383,15 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
       durationMs: 860,
     };
 
-    if (battles.length > 0) imperiumAudio.playBattleClash();
+    const hasNuke = visualEvents.some((ev) => ev.kind === 'nuke');
+    const playerCaptured = battles.some(
+      (b) => b.attackerId === st.playerNationId && b.attackerWon,
+    );
+    if (hasNuke) imperiumAudio.playNuke();
+    else if (playerCaptured) imperiumAudio.playCapture();
+    else if (battles.length > 0) imperiumAudio.playBattleClash();
     else imperiumAudio.playTurnDrum();
+    syncWarMusic(st);
 
     setMoveFromProvId(null);
     syncGlobalStats({ turns: 1 });
@@ -380,7 +411,7 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
     }
 
     bump();
-  }, [bump, syncGlobalStats]);
+  }, [bump, syncGlobalStats, syncWarMusic]);
 
   // Connect to /ws/imperium when opening Multiplayer tab
   const ensureMpConnected = useCallback(() => {
@@ -452,6 +483,7 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
         mpTurnSecRef.current = initSec;
         setMpTurnSecondsLeft(initSec);
         focusCameraOnNation(myNationId, 1.55);
+        syncWarMusic(incomingState);
         imperiumAudio.startAmbientMusic();
         imperiumAudio.playFanfare();
         bump();
@@ -463,6 +495,7 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
         const myNationId = me?.nationId || stateRef.current?.playerNationId || synced.playerNationId;
         synced.playerNationId = myNationId;
         stateRef.current = synced;
+        syncWarMusic(synced);
 
         // If reconnecting mid-game from lobby, jump straight into the live map!
         setMode((prev) => {
@@ -481,13 +514,16 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
             startMs: performance.now(),
             durationMs: 860,
           };
-          if (battles.length > 0) imperiumAudio.playBattleClash();
+          const hasNuke = visualEvents.some((ev) => ev.kind === 'nuke');
+          const myCapture = battles.some((b) => b.attackerId === myNationId && b.attackerWon);
+          if (hasNuke) imperiumAudio.playNuke();
+          else if (myCapture) imperiumAudio.playCapture();
+          else if (battles.length > 0) imperiumAudio.playBattleClash();
           else imperiumAudio.playTurnDrum();
           setMoveFromProvId(null);
-          if (room.turnTimerSec > 0) {
-            mpTurnSecRef.current = room.turnTimerSec;
-            setMpTurnSecondsLeft(room.turnTimerSec);
-          }
+          const rem = mpClientRef.current?.getRemainingTurnSeconds(room) ?? (room.turnTimerSec > 0 ? room.turnTimerSec : null);
+          mpTurnSecRef.current = rem;
+          setMpTurnSecondsLeft(rem);
         }
 
         if (toastForNation && toastForNation.nationId === myNationId) {
@@ -505,6 +541,9 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
           action.kind === 'declare_war' ||
           action.kind === 'peace' ||
           action.kind === 'diplomacy' ||
+          action.kind === 'trade_pact' ||
+          action.kind === 'resource_trade' ||
+          action.kind === 'purchase_province' ||
           action.kind === 'call_ally' ||
           action.kind === 'respond_offer';
         scheduleHostSync(
@@ -559,7 +598,17 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
         showToast(msg, 'err');
       },
       onPromotedHost: () => {
-        showToast('Yeni Oda Sahibi (Host) sensin!', 'ok');
+        const st = stateRef.current;
+        const room = mpRoomRef.current;
+        if (st && room && room.inGame) {
+          st.humanNationIds = room.players
+            .filter((p) => p.connected && p.nationId)
+            .map((p) => p.nationId);
+          // Immediately re-broadcast authoritative state so all peers stay synchronized!
+          mpClientRef.current?.syncState({ state: st });
+        }
+        showToast('Yeni Oda Sahibi (Host) sensin — bağlantı devralındı!', 'ok');
+        bump();
       },
       onChat: (msg) => {
         setMpChatMessages((prev) => [...prev.slice(-49), msg]);
@@ -592,34 +641,25 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
     );
   }, [ensureMpConnected]);
 
-  // Multiplayer Turn Countdown Timer (Uses ref so React StrictMode NEVER double-advances turns!)
+  // Server-Authoritative Multiplayer Turn Countdown Display (ZERO tab-sleep drift!)
+  // The server (/ws/imperium) owns turnEndsAt and fires 'all_ready' to the host when time expires.
   useEffect(() => {
     if (mode !== 'playing' || !mpRoom || mpRoom.turnTimerSec <= 0) {
       mpTurnSecRef.current = null;
       setMpTurnSecondsLeft(null);
       return;
     }
-    if (mpTurnSecRef.current === null) {
-      mpTurnSecRef.current = mpRoom.turnTimerSec;
-      setMpTurnSecondsLeft(mpRoom.turnTimerSec);
-    }
-    const id = window.setInterval(() => {
-      const cur = mpTurnSecRef.current;
-      if (cur === null) return;
-      if (cur <= 1) {
-        const nextReset = mpRoomRef.current?.turnTimerSec ?? 60;
-        mpTurnSecRef.current = nextReset;
-        setMpTurnSecondsLeft(nextReset);
-        if (mpRoomRef.current && mpRoomRef.current.hostId === mpPlayerIdRef.current) {
-          resolveTurnAuthoritative();
-        }
-      } else {
-        mpTurnSecRef.current = cur - 1;
-        setMpTurnSecondsLeft(cur - 1);
+    const updateRemaining = () => {
+      const rem = mpClientRef.current?.getRemainingTurnSeconds(mpRoomRef.current) ?? null;
+      if (rem !== null) {
+        mpTurnSecRef.current = rem;
+        setMpTurnSecondsLeft(rem);
       }
-    }, 1000);
+    };
+    updateRemaining();
+    const id = window.setInterval(updateRemaining, 250);
     return () => window.clearInterval(id);
-  }, [mode, mpRoom?.code, mpRoom?.turnTimerSec, resolveTurnAuthoritative]);
+  }, [mode, mpRoom?.code, mpRoom?.turnTimerSec, mpRoom?.turnEndsAt]);
 
   // Unified Action Dispatcher (Single-Player, Multiplayer Host, AND Multiplayer Guest!)
   const dispatchAction = useCallback(
@@ -641,6 +681,7 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
       const res = applyHumanAction(st, st.playerNationId, action);
       if (res.ok) {
         playSound(res.sound);
+        syncWarMusic(st);
         if (action.kind === 'peace') setPeaceWarId(null);
         if (
           (action.kind === 'disband' || action.kind === 'march') &&
@@ -663,6 +704,9 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
             action.kind === 'declare_war' ||
             action.kind === 'peace' ||
             action.kind === 'diplomacy' ||
+            action.kind === 'trade_pact' ||
+            action.kind === 'resource_trade' ||
+            action.kind === 'purchase_province' ||
             action.kind === 'call_ally' ||
             action.kind === 'respond_offer';
           scheduleHostSync(urgent);
@@ -672,7 +716,7 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
         showToast(res.message, 'err');
       }
     },
-    [bump, scheduleHostSync, showToast, syncGlobalStats],
+    [bump, scheduleHostSync, showToast, syncGlobalStats, syncWarMusic],
   );
 
   // Start Single-Player Campaign
@@ -699,12 +743,13 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
       setVictoryDismissed(false);
       setDefeatDismissed(false);
       focusCameraOnNation(fresh.playerNationId, 1.55);
+      syncWarMusic(fresh);
       imperiumAudio.startAmbientMusic();
       imperiumAudio.playFanfare();
       syncGlobalStats();
       bump();
     },
-    [bump, focusCameraOnNation, syncGlobalStats],
+    [bump, focusCameraOnNation, syncGlobalStats, syncWarMusic],
   );
 
   // Start Custom Scenario Campaign from Scenario Editor
@@ -731,12 +776,13 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
       setVictoryDismissed(false);
       setDefeatDismissed(false);
       focusCameraOnNation(fresh.playerNationId, 1.55);
+      syncWarMusic(fresh);
       imperiumAudio.startAmbientMusic();
       imperiumAudio.playFanfare();
       syncGlobalStats();
       bump();
     },
-    [bump, focusCameraOnNation, syncGlobalStats],
+    [bump, focusCameraOnNation, syncGlobalStats, syncWarMusic],
   );
 
   // Start Multiplayer Campaign (called by Host in MultiplayerLobby)
@@ -762,12 +808,13 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
       setVictoryDismissed(false);
       setDefeatDismissed(false);
       focusCameraOnNation(loadedState.playerNationId, 1.7);
+      syncWarMusic(loadedState);
       imperiumAudio.startAmbientMusic();
       imperiumAudio.playCoin();
       showToast('Kayıtlı kampanya yüklendi!', 'ok');
       bump();
     },
-    [bump, focusCameraOnNation, showToast],
+    [bump, focusCameraOnNation, showToast, syncWarMusic],
   );
 
   const handleBackToLobby = useCallback(() => {

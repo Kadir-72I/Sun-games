@@ -593,7 +593,7 @@ function ensureBakedMapLayer(
       fillColor = ratio > 0.65 ? '#fbbf24' : ratio > 0.32 ? '#f97316' : '#475569';
       fillAlpha = 0.48 + ratio * 0.48;
     } else if (mapMode === 'population') {
-      const popRatio = clamp(ps.population / 180000, 0, 1);
+      const popRatio = clamp(Math.log10(Math.max(10_000, ps.population) / 10_000) / 3.5, 0, 1);
       fillColor = popRatio > 0.65 ? '#10b981' : popRatio > 0.35 ? '#38bdf8' : popRatio > 0.15 ? '#6366f1' : '#334155';
       fillAlpha = 0.5 + popRatio * 0.45;
     } else if (mapMode === 'unrest') {

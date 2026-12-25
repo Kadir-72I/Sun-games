@@ -2,6 +2,7 @@ import { feature, neighbors as topoNeighbors } from 'topojson-client';
 import type { GeometryCollection, Topology } from 'topojson-specification';
 import worldAtlas50Raw from 'world-atlas/countries-50m.json';
 import type { ProvinceGeometry, ResourceType, TerrainType } from './types';
+import { REAL_COUNTRY_POP_MILLIONS } from './scenarios';
 import { COUNTRY_CITIES } from './worldCities';
 import worldCitiesDataRaw from './worldCitiesData.json';
 
@@ -455,6 +456,10 @@ export function getWorldMap(): WorldMapData {
 
     const compactSeeds = WORLD_CITIES_DATA[countryId];
     const createdCityIds: string[] = [];
+    const targetCountryPop =
+      REAL_COUNTRY_POP_MILLIONS[countryId] !== undefined
+        ? Math.round(REAL_COUNTRY_POP_MILLIONS[countryId] * 1_000_000)
+        : Math.max(250_000, Math.min(32_000_000, Math.round(countryArea * (isMajorHub ? 24_000 : 12_000))));
 
     if (compactSeeds && compactSeeds.length > 1) {
       const projSeeds = compactSeeds.map(([name, lon, lat, isCap]) => {
@@ -567,13 +572,27 @@ export function getWorldMap(): WorldMapData {
           seaNeighbors: [],
           terrain,
           resource,
-          basePopulation: Math.round((isMajorHub ? 24000 : 11500) * areaFactor * cityNorm * capBoost),
+          // Temporary weight; normalized immediately below to match real country population!
+          basePopulation: Math.max(1, Math.round(areaFactor * (sA.isCap ? 2.4 : 1.0) * 1000)),
           baseEconomy: Math.round((isMajorHub ? 880 : 440) * areaFactor * cityNorm * capBoost),
         };
         provinces.push(prov);
         byId[cityId] = prov;
         createdCityIds.push(cityId);
         if (sA.isCap) capitalCityByCountry[countryId] = cityId;
+      }
+
+      // Distribute authentic country population across its cities proportionally by weight
+      if (createdCityIds.length > 0) {
+        let weightSum = 0;
+        for (const cid of createdCityIds) weightSum += byId[cid].basePopulation;
+        for (const cid of createdCityIds) {
+          const p = byId[cid];
+          p.basePopulation = Math.max(
+            25_000,
+            Math.round((p.basePopulation / Math.max(1, weightSum)) * targetCountryPop),
+          );
+        }
       }
     }
 
@@ -619,7 +638,7 @@ export function getWorldMap(): WorldMapData {
         seaNeighbors: [],
         terrain,
         resource,
-        basePopulation: Math.round((isMajorHub ? 20000 : 9500) * areaFactor),
+        basePopulation: targetCountryPop,
         baseEconomy: Math.round((isMajorHub ? 780 : 380) * areaFactor),
       };
       provinces.push(prov);

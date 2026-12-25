@@ -209,6 +209,8 @@ export interface BattleReport {
   attackerWon: boolean;
   terrainBonus: number;
   fortBonus: number;
+  supplyPenalty?: number;
+  encircled?: boolean;
   x: number;
   y: number;
 }
@@ -278,13 +280,23 @@ export interface IncomingOffer {
   id: string;
   fromNationId: string;
   toNationId?: string; // Target human nation ID (defaults to playerNationId in single-player)
-  kind: 'alliance' | 'pact' | 'peace' | 'call_ally' | 'access';
+  kind:
+    | 'alliance'
+    | 'pact'
+    | 'peace'
+    | 'call_ally'
+    | 'access'
+    | 'trade_pact'
+    | 'resource_trade'
+    | 'purchase_province';
   createdTurn: number;
   expiresTurn: number;
   summary: string;
   isDemand?: boolean; // True when winning AI demands player's occupied cities!
   peaceDeal?: PeaceDealProposal;
   callAllyEnemyId?: string;
+  resourceTrade?: { resource: ResourceType; goldPerTurn: number };
+  purchaseProvince?: { provId: string; price: number };
 }
 
 export interface PeaceDealProposal {

@@ -21,12 +21,15 @@ import {
   BUILDINGS,
   deterministicNationColor,
   ECONOMIC_CYCLE_META,
+  ERA_POP_MULTIPLIER,
   FORMABLE_NATIONS,
+  getAuthenticScenarioIdeology,
   inferIdeologyId,
   LAWS,
   LEGACY_PERKS,
   MEGA_PROJECTS,
   NATIONAL_FOCUSES,
+  RESOURCE_META,
   SCENARIO_EMPIRES,
   SCENARIOS,
   TERRAIN_META,
@@ -175,6 +178,15 @@ export function getNationTotalArmy(state: ImperiumGameState, nationId: string): 
 
 export function getInflationMultiplier(nation: NationState): number {
   return 1 + Math.max(0, nation.inflation) / 100;
+}
+
+/**
+ * Maps realistic million-scale nation populations to clean, readable army manpower pools
+ * (e.g. Armenia 3M -> ~5.1k, Türkiye 85M -> ~33.6k, USA 336M -> ~72.5k, China 1.4B -> 95k).
+ */
+export function computeNationMaxManpower(totalPopulation: number, capMult = 1.0): number {
+  const scaled = Math.pow(Math.max(40_000, totalPopulation) / 1000, 0.56) * 58 * capMult;
+  return clamp(Math.round(scaled), 2200, 110_000);
 }
 
 export function getProvinceSupplyLimit(prov: ProvinceState, geo?: ProvinceGeometry): number {
@@ -412,8 +424,9 @@ export function calculateNationFinances(
     const specFactoryBonus = spec === 'industry' ? 1.12 : 1.0;
     const devPenalty = Math.max(0.45, 1 - ((p.devastation ?? 0) / 100) * 0.55);
     const factoryMult = (1 + p.buildings.factory * 0.16 + (p.buildings.port ?? 0) * 0.12) * specFactoryBonus;
-    // AoH2 exact economy scale + City Specialization & Devastation!
-    const baseTax = (p.economy * 0.28 + Math.min(240000, p.population) * 0.0042) * nation.taxRate * 1.45;
+    // Balanced tax formula: combines city economy with diminishing-return realistic population scale
+    const popTaxTerm = Math.pow(Math.max(1, p.population / 1000), 0.52) * 1.15;
+    const baseTax = (p.economy * 0.25 + popTaxTerm) * nation.taxRate * 1.38;
     taxIncome +=
       baseTax *
       assimFactor *
@@ -428,8 +441,15 @@ export function calculateNationFinances(
       embargoPenalty *
       aiBonus.eco;
 
-    // Building maintenance cost removed per balance update
-    buildingUpkeep += 0;
+    // Light, meaningful building maintenance (farms are free; forts/reactors carry real upkeep)
+    const rawBldUpkeep =
+      p.buildings.factory * 1.8 +
+      p.buildings.fort * 3.5 +
+      p.buildings.university * 2.5 +
+      (p.buildings.port ?? 0) * 1.8 +
+      p.buildings.watchtower * 1.0 +
+      (p.buildings.reactor ?? 0) * 16;
+    buildingUpkeep += rawBldUpkeep * (hasLegacy('war_economy') ? 0.8 : 1.0);
 
     if (geo) {
       if (geo.resource === 'gold') resourceIncome += 13;
@@ -514,9 +534,9 @@ export function calculateNationFinances(
         : 1.0;
   const docUpkeepMult = ARMY_DOCTRINES[nation.doctrine ?? 'balanced']?.upkeepMult ?? 1.0;
   const adminUpkeepDiscount = Math.max(0.68, 1 - nation.tech.administration * 0.035);
-  const warLogisticsMult = atWar ? (hasLegacy('war_economy') ? 1.06 : 1.22) : 1.0;
+  const warLogisticsMult = atWar ? (hasLegacy('war_economy') ? 1.14 : 1.35) : 1.0;
   const armyUpkeep =
-    totalArmies * 0.36 * upkeepLawMult * docUpkeepMult * adminUpkeepDiscount * warLogisticsMult * focusMod.upkeepMult * infMult;
+    totalArmies * 0.18 * upkeepLawMult * docUpkeepMult * adminUpkeepDiscount * warLogisticsMult * focusMod.upkeepMult * infMult;
 
   buildingUpkeep *= infMult;
 
@@ -566,8 +586,8 @@ export function calculateNationFinances(
       hoardingInflationDrain,
   );
 
-  // Manpower recovery per turn
-  const maxMp = Math.max(800, Math.round(totalPopulation * 0.14));
+  // Manpower recovery per turn (readable thousands/tens-of-thousands scale!)
+  const maxMp = computeNationMaxManpower(totalPopulation, focusMod.manpowerCapMult);
   const conscriptMult = nation.activeLaws.military === 'mil_conscription' ? 1.4 : 1.0;
   const farmMpMult = 1 + Math.min(1.2, farmLevels * 0.05);
   const bonusMpMult =
@@ -628,6 +648,7 @@ export function createNewCampaign(
 ): ImperiumGameState {
   const { provinces: geoList, byId, citiesByCountry, capitalCityByCountry } = getWorldMap();
   const scen = SCENARIOS.find((s) => s.id === scenarioId) ?? SCENARIOS[0];
+  const eraPopMult = ERA_POP_MULTIPLIER[scenarioId] ?? 1.0;
 
   const nations: Record<string, NationState> = {};
   const provinces: Record<string, ProvinceState> = {};
@@ -685,7 +706,7 @@ export function createNewCampaign(
     ideologyId: inferIdeologyId(ideology),
     personality,
     capitalId: capitalCityId,
-    treasury: Math.round(3200 + bonusTreasury * 1.6),
+    treasury: Math.round(1600 + bonusTreasury * 0.9),
     inflation: 1.5,
     antiInflationRate: 0.05,
     loans: 0,
@@ -753,7 +774,7 @@ export function createNewCampaign(
         assignedCities.add(cid);
         const geo = byId[cid];
         const isCap = cid === capCity;
-        const pop = Math.round(geo.basePopulation * (isCap ? 1.5 : 1.08));
+        const pop = Math.max(20_000, Math.round(geo.basePopulation * eraPopMult));
         totalPop += pop;
         provinces[cid] = {
           id: cid,
@@ -765,7 +786,7 @@ export function createNewCampaign(
           development: isCap ? 3 : 2,
           assimilation: isCap ? 100 : 90,
           unrest: 0,
-          armies: 0, // Zero starting armies so beginners never start in upkeep deficit!
+          armies: 0,
           buildings: {
             farm: isCap ? 1 : 0,
             factory: isCap ? 1 : 0,
@@ -778,7 +799,7 @@ export function createNewCampaign(
           isCapital: isCap,
         };
       }
-      nations[alt.id].maxManpower = Math.max(1200, Math.round(totalPop * 0.14));
+      nations[alt.id].maxManpower = computeNationMaxManpower(totalPop);
       nations[alt.id].manpower = Math.round(nations[alt.id].maxManpower * 0.62);
     }
   }
@@ -816,7 +837,7 @@ export function createNewCampaign(
           assignedCities.add(cid);
           const geo = byId[cid];
           const isCap = cid === capId;
-          const pop = Math.round(geo.basePopulation * (isCap ? 1.35 : 1));
+          const pop = Math.max(20_000, Math.round(geo.basePopulation * eraPopMult));
           totalPop += pop;
           provinces[cid] = {
             id: cid,
@@ -841,7 +862,7 @@ export function createNewCampaign(
             isCapital: isCap,
           };
         }
-        nations[sid].maxManpower = Math.max(1200, Math.round(totalPop * 0.14));
+        nations[sid].maxManpower = computeNationMaxManpower(totalPop);
         nations[sid].manpower = Math.round(nations[sid].maxManpower * 0.6);
       }
     }
@@ -881,7 +902,7 @@ export function createNewCampaign(
         assignedCities.add(cid);
         const geo = byId[cid];
         const isCap = cid === capCity;
-        const pop = Math.round(geo.basePopulation * (isCap ? 1.45 : 1));
+        const pop = Math.max(15_000, Math.round(geo.basePopulation * eraPopMult));
         totalPop += pop;
         provinces[cid] = {
           id: cid,
@@ -893,7 +914,6 @@ export function createNewCampaign(
           development: isCap ? 3 : 1,
           assimilation: isCap ? 100 : 86,
           unrest: isCap ? 0 : 4,
-          // Oyun başında 0 asker: yeni oyuncular tur geçince bakım gideriyle eksiye düşmez!
           armies: 0,
           buildings: {
             farm: isCap ? 1 : 0,
@@ -907,7 +927,7 @@ export function createNewCampaign(
           isCapital: isCap,
         };
       }
-      nations[emp.id].maxManpower = Math.max(1200, Math.round(totalPop * 0.14));
+      nations[emp.id].maxManpower = computeNationMaxManpower(totalPop);
       nations[emp.id].manpower = Math.round(nations[emp.id].maxManpower * 0.58);
     }
   }
@@ -942,23 +962,25 @@ export function createNewCampaign(
         : remaining[0];
     const nationName = TURKISH_COUNTRY_NAMES[countryId] ?? byId[capCity]?.countryNameTr ?? countryId;
 
+    const authIdeo = getAuthenticScenarioIdeology(scenarioId, countryId);
     nations[countryId] = makeNation(
       countryId,
       nationName,
       color,
-      (scenarioId === '2026' || scenarioId === '2026_alt') ? 'Cumhuriyet' : 'Krallık',
+      authIdeo.label,
       personalities[countryId.charCodeAt(0) % personalities.length],
       capCity,
       isMajor2026 ? 900 : 0,
       isMajor2026 ? 2 : 0,
     );
+    nations[countryId].ideologyId = authIdeo.id;
 
     let totalPop = 0;
     for (const cid of remaining) {
       assignedCities.add(cid);
       const geo = byId[cid];
       const isCap = cid === capCity;
-      const pop = Math.round(geo.basePopulation * (isMajor2026 ? 1.45 : 1.05));
+      const pop = Math.max(18_000, Math.round(geo.basePopulation * eraPopMult));
       totalPop += pop;
       provinces[cid] = {
         id: cid,
@@ -970,7 +992,6 @@ export function createNewCampaign(
         development: isCap ? (isMajor2026 ? 3 : 2) : 1,
         assimilation: 100,
         unrest: 0,
-        // Oyun başında 0 asker!
         armies: 0,
         buildings: {
           farm: isCap ? 1 : 0,
@@ -984,7 +1005,7 @@ export function createNewCampaign(
         isCapital: isCap,
       };
     }
-    nations[countryId].maxManpower = Math.max(900, Math.round(totalPop * 0.14));
+    nations[countryId].maxManpower = computeNationMaxManpower(totalPop);
     nations[countryId].manpower = Math.round(nations[countryId].maxManpower * 0.58);
   }
 
@@ -1096,6 +1117,47 @@ export function createNewCampaign(
     getRelation(state, 'GBR', 'FRA').allied = true;
     getRelation(state, 'GBR', 'FRA').score = 80;
     if (nations.SOV) getRelation(state, 'GER', 'SOV').score = -60;
+  }
+
+  // Seed realistic starting peacetime garrisons (capital + border cities) so NO country starts empty
+  // while keeping EVERY nation's Turn 1 budget comfortably positive!
+  const initIndex = buildNationProvinceIndex(state);
+  for (const nation of Object.values(state.nations)) {
+    if (nation.eliminated) continue;
+    const owned = initIndex.owned[nation.id] ?? [];
+    if (owned.length === 0) continue;
+    const fin = calculateNationFinances(state, nation.id, initIndex);
+    // Spend at most ~52% of pre-army net income on peacetime standing army upkeep (~0.17g/soldier)
+    const affordableArmies = Math.floor((Math.max(15, fin.netIncome) * 0.52) / 0.17);
+    const powerTarget = clamp(
+      Math.min(
+        affordableArmies,
+        Math.round(nation.maxManpower * 0.12 + owned.length * 32),
+      ),
+      180,
+      9000,
+    );
+    const borderCities = owned.filter((p) => {
+      if (p.id === nation.capitalId) return false;
+      return (byId[p.id]?.neighbors ?? []).some((nid) => {
+        const np = state.provinces[nid];
+        return np && !np.isSea && np.ownerId !== nation.id;
+      });
+    });
+    const capProv = state.provinces[nation.capitalId] ?? owned[0];
+    if (borderCities.length === 0 || powerTarget < 360) {
+      capProv.armies = powerTarget;
+    } else {
+      const capShare = Math.round(powerTarget * 0.42);
+      capProv.armies = capShare;
+      const chosenBorders = borderCities
+        .sort((a, b) => b.economy - a.economy)
+        .slice(0, Math.min(6, Math.max(1, Math.floor((powerTarget - capShare) / 140))));
+      const perBorder = Math.max(80, Math.floor((powerTarget - capShare) / chosenBorders.length));
+      for (const bc of chosenBorders) {
+        bc.armies = perBorder;
+      }
+    }
   }
 
   return state;
@@ -1475,13 +1537,16 @@ export function recruitTroops(
   }
   const conscriptMult = nation.activeLaws.military === 'mil_conscription' ? 1.4 : 1.0;
   const farmMult = 1 + prov.buildings.farm * 0.18;
-  const maxByCity = Math.max(120, Math.floor(prov.population * 0.12 * conscriptMult * farmMult));
+  const maxByCity = Math.max(
+    450,
+    Math.floor(Math.pow(Math.max(10_000, prov.population) / 1000, 0.56) * 28 * conscriptMult * farmMult),
+  );
   const infMult = getInflationMultiplier(nation);
   const ideoMult = getNationIdeology(nation).recruitCostMult;
   const focusMult = getFocusModifiers(nation).recruitCostMult;
   const resSummary = getNationResourceSummary(state, nationId);
   const fortressDiscount = prov.specialization === 'fortress' ? 0.8 : 1.0;
-  const costPerSoldier = 4.5 * infMult * ideoMult * focusMult * resSummary.recruitCostMult * fortressDiscount; // AoH2 scale + ideology/focus/resources/fortress!
+  const costPerSoldier = 4.5 * infMult * ideoMult * focusMult * resSummary.recruitCostMult * fortressDiscount;
   const maxByGold = Math.floor(Math.max(0, nation.treasury) / costPerSoldier);
   const amount = Math.min(Math.floor(requested), maxByCity, maxByGold, Math.floor(nation.manpower));
   if (amount < 50) {
@@ -1490,7 +1555,7 @@ export function recruitTroops(
   const cost = Math.round(amount * costPerSoldier);
   nation.treasury -= cost;
   nation.manpower = Math.max(0, nation.manpower - amount);
-  prov.population = Math.max(400, prov.population - Math.round(amount * 0.35));
+  prov.population = Math.max(10_000, prov.population - amount);
   prov.armies += amount;
   return { ok: true, recruited: amount };
 }
@@ -1795,6 +1860,25 @@ export function proposeTradePact(
   if ((rel.tradePactUntilTurn ?? 0) >= state.turn) {
     return { ok: false, message: 'Ticaret Anlaşması zaten yürürlükte.' };
   }
+
+  // Human-to-Human Trade Pact Offer in Multiplayer!
+  if (isHumanNation(state, targetId) && targetId !== actorId) {
+    actor.diplomacyPoints -= 2;
+    state.incomingOffers = state.incomingOffers.filter(
+      (o) => !(o.kind === 'trade_pact' && o.fromNationId === actorId && o.toNationId === targetId),
+    );
+    state.incomingOffers.push({
+      id: `offer:tradepact:${actorId}:${targetId}:${state.turn}`,
+      fromNationId: actorId,
+      toNationId: targetId,
+      kind: 'trade_pact',
+      createdTurn: state.turn,
+      expiresTurn: state.turn + 5,
+      summary: `${actor.name} (Oyuncu) seninle 18 turluk Ticaret Anlaşması imzalamak istiyor (+%8 Ticaret Geliri).`,
+    });
+    return { ok: true, message: `${target.name} (Oyuncu) devletine Ticaret Anlaşması teklifi gönderildi!` };
+  }
+
   if (rel.score < -15 && !rel.allied) {
     return { ok: false, message: `${target.name} düşük ilişkiler (${rel.score}) nedeniyle Ticaret Anlaşmasını reddetti.` };
   }
@@ -2979,6 +3063,88 @@ export function respondToIncomingOffer(
     return { ok: true, message: `${sender.name} ile 20 turluk Askeri Geçiş İzni imzalandı!`, provincesAnnexed: 0 };
   }
 
+  if (offer.kind === 'trade_pact') {
+    if (areAtWar(state, me, offer.fromNationId)) {
+      return { ok: false, message: 'Savaş halindeyken ticaret anlaşması imzalanamaz.', provincesAnnexed: 0 };
+    }
+    const rel = getRelation(state, me, offer.fromNationId);
+    rel.tradePactUntilTurn = state.turn + 18;
+    rel.score = clamp(rel.score + 12, -100, 100);
+    if (rel.embargoBy) rel.embargoBy = rel.embargoBy.filter((x) => x !== me && x !== offer.fromNationId);
+    state.newsFeed.unshift({
+      turn: state.turn,
+      text: `${meNation.name} ve ${sender.name} 18 turluk Ticaret Anlaşması imzaladı!`,
+      tone: 'peace',
+    });
+    return { ok: true, message: `${sender.name} ile Ticaret Anlaşması imzalandı!`, provincesAnnexed: 0 };
+  }
+
+  if (offer.kind === 'resource_trade' && offer.resourceTrade) {
+    if (areAtWar(state, me, offer.fromNationId)) {
+      return { ok: false, message: 'Savaş halindeyken kaynak ticareti yapılamaz.', provincesAnnexed: 0 };
+    }
+    const { resource, goldPerTurn } = offer.resourceTrade;
+    if (sender.treasury < goldPerTurn) {
+      return { ok: false, message: `${sender.name} peşinatı ödeyecek altına sahip değil.`, provincesAnnexed: 0 };
+    }
+    sender.treasury -= goldPerTurn;
+    meNation.treasury += goldPerTurn;
+    state.resourceTrades = state.resourceTrades ?? [];
+    state.resourceTrades.push({
+      id: `rtrade:${me}:${offer.fromNationId}:${resource}:${state.turn}`,
+      sellerId: me,
+      buyerId: offer.fromNationId,
+      resource,
+      goldPerTurn,
+      untilTurn: state.turn + 20,
+    });
+    const rel = getRelation(state, me, offer.fromNationId);
+    rel.score = clamp(rel.score + 8, -100, 100);
+    state.newsFeed.unshift({
+      turn: state.turn,
+      text: `📦 KAYNAK TİCARETİ: ${sender.name}, ${meNation.name}’den 20 turluk ${RESOURCE_META[resource].name} ithalatına başladı (${goldPerTurn}g/tur).`,
+      tone: 'peace',
+    });
+    return {
+      ok: true,
+      message: `${sender.name} ile 20 turluk ${RESOURCE_META[resource].name} satış anlaşması imzalandı!`,
+      provincesAnnexed: 0,
+    };
+  }
+
+  if (offer.kind === 'purchase_province' && offer.purchaseProvince) {
+    const { byId } = getWorldMap();
+    const { provId, price } = offer.purchaseProvince;
+    const prov = state.provinces[provId];
+    if (!prov || prov.ownerId !== me || prov.controllerId !== me || prov.isCapital) {
+      return { ok: false, message: 'Şehir artık satılabilir durumda değil.', provincesAnnexed: 0 };
+    }
+    if (sender.treasury < price) {
+      return { ok: false, message: `${sender.name} teklif ettiği altını artık karşılayamıyor.`, provincesAnnexed: 0 };
+    }
+    sender.treasury -= price;
+    meNation.treasury += price;
+    if (prov.armies > 0) {
+      repatriateTroopsToHome(state, me, prov.armies);
+      prov.armies = 0;
+    }
+    prov.ownerId = offer.fromNationId;
+    prov.controllerId = offer.fromNationId;
+    prov.assimilation = Math.max(55, prov.assimilation);
+    prov.unrest = Math.max(0, prov.unrest - 15);
+    const cityName = byId[provId]?.nameTr ?? provId;
+    state.newsFeed.unshift({
+      turn: state.turn,
+      text: `🤝 TOPRAK SATIŞI: ${meNation.name}, ${cityName} şehrini ${sender.name} devletine ${price.toLocaleString('tr-TR')} Altına sattı!`,
+      tone: 'peace',
+    });
+    return {
+      ok: true,
+      message: `${cityName} satıldı (+${price.toLocaleString('tr-TR')} Altın)!`,
+      provincesAnnexed: 0,
+    };
+  }
+
   if (offer.kind === 'peace' && offer.peaceDeal) {
     // If another human player sent us a peace deal (where deal.targetNationId === me), execute with proposer = offer.fromNationId!
     const proposer = offer.peaceDeal.targetNationId === me ? offer.fromNationId : me;
@@ -3459,8 +3625,8 @@ function runAiDecisions(state: ImperiumGameState, index: NationProvinceIndex): v
     else if (myWars.length > 0 && ai.treasury < 300) ai.taxRate = 0.29;
     else ai.taxRate = 0.24;
 
-    // Emergency wartime loan if desperate
-    if (myWars.length > 0 && ai.treasury < 150 && ai.loans < 3) {
+    // Emergency wartime loan if desperate (allows small/medium countries to mobilize defense!)
+    if (myWars.length > 0 && ai.treasury < 280 && ai.loans < 3) {
       takeLoan(state, ai.id);
     }
 
@@ -3649,9 +3815,17 @@ function runAiDecisions(state: ImperiumGameState, index: NationProvinceIndex): v
       }
     }
 
-    // 5. MULTI-CITY RECRUITMENT (up to 5 frontline cities/turn for big empires during war!)
-    const recruitThreshold = myWars.length > 0 ? 110 : isGreatPower ? 320 : 380;
-    if (ai.treasury > recruitThreshold && ai.manpower >= 180) {
+    // 5. MULTI-CITY RECRUITMENT & WARTIME MOBILIZATION (small & medium states actively mobilize 2-3+ cities!)
+    const currentAiArmy = index.armies[ai.id] ?? 0;
+    const peacetimeTargetArmy = clamp(
+      Math.round(ai.maxManpower * 0.22 + owned.length * 45),
+      750,
+      14_000,
+    );
+    const recruitThreshold = myWars.length > 0 ? 75 : isGreatPower ? 280 : 310;
+    const shouldRecruit =
+      myWars.length > 0 || (currentAiArmy < peacetimeTargetArmy && aiFin.netIncome > 10);
+    if (shouldRecruit && ai.treasury > recruitThreshold && ai.manpower >= 150) {
       const recruitCandidates = owned
         .filter((p) => p.controllerId === ai.id)
         .sort((a, b) => {
@@ -3662,16 +3836,21 @@ function runAiDecisions(state: ImperiumGameState, index: NationProvinceIndex): v
           const aFront = frontlineIds.has(a.id) ? 2 : borderIds.has(a.id) ? 1 : 0;
           const bFront = frontlineIds.has(b.id) ? 2 : borderIds.has(b.id) ? 1 : 0;
           if (aFront !== bFront) return bFront - aFront;
+          // Prefer reinforcing weaker border cities so the front has no empty holes
+          if (a.armies !== b.armies) return a.armies - b.armies;
           return (b.isCapital ? 1 : 0) - (a.isCapital ? 1 : 0);
         });
 
-      const maxRecruitCities = myWars.length > 0 ? clamp(Math.ceil(owned.length / 8), 1, 5) : 1;
-      for (let rIdx = 0; rIdx < Math.min(maxRecruitCities, recruitCandidates.length); rIdx++) {
-        if (ai.treasury < recruitThreshold || ai.manpower < 180) break;
+      const maxRecruitCities =
+        myWars.length > 0
+          ? Math.min(recruitCandidates.length, clamp(Math.max(2, Math.ceil(owned.length / 5)), 2, 6))
+          : Math.min(recruitCandidates.length, borderIds.size > 0 ? 2 : 1);
+      for (let rIdx = 0; rIdx < maxRecruitCities; rIdx++) {
+        if (ai.treasury < recruitThreshold || ai.manpower < 150) break;
         const targetCity = recruitCandidates[rIdx];
         const sup = getProvinceSupplyLimit(targetCity, byId[targetCity.id]);
-        if (targetCity.armies < sup * 0.9) {
-          recruitTroops(state, ai.id, targetCity.id, myWars.length > 0 ? 1400 : 550);
+        if (targetCity.armies < sup * 0.92) {
+          recruitTroops(state, ai.id, targetCity.id, myWars.length > 0 ? 1650 : 650);
         }
       }
     }
@@ -3705,7 +3884,7 @@ function runAiDecisions(state: ImperiumGameState, index: NationProvinceIndex): v
 
     // === 7. WARTIME GRAND STRATEGY: FULL-EMPIRE MOBILIZATION, LIBERATION, COUNTER-ATTACKS & CALLS ===
     if (myWars.length > 0) {
-      // Call willing allies into active wars
+      // Call willing allies into active wars + seek emergency defensive allies when losing!
       const myAllies = alliesMap[ai.id] ?? [];
       for (const enemyId of enemyIds) {
         for (const allyId of myAllies) {
@@ -3716,6 +3895,36 @@ function runAiDecisions(state: ImperiumGameState, index: NationProvinceIndex): v
               callAllyToWar(state, ai.id, allyId, enemyId, false);
             }
           }
+        }
+      }
+
+      // If losing badly and isolated, seek a defensive alliance with a friendly neighbor!
+      const losingBadly = myWars.some((w) => getWarScoreFor(w, ai.id) <= -18);
+      if (losingBadly && myAllies.length < 2 && Math.random() < 0.25) {
+        for (const p of owned) {
+          let linked = false;
+          for (const nid of byId[p.id]?.neighbors ?? []) {
+            const otherId = state.provinces[nid]?.ownerId;
+            if (!otherId || otherId === ai.id || otherId === 'SEA' || enemyIds.has(otherId)) continue;
+            if (isHumanNation(state, otherId)) continue;
+            const other = state.nations[otherId];
+            if (!other || other.eliminated) continue;
+            const rel = getRelation(state, ai.id, otherId);
+            if (!rel.allied && rel.score >= 5 && !areAtWar(state, ai.id, otherId)) {
+              rel.allied = true;
+              rel.score = clamp(rel.score + 18, -100, 100);
+              (alliesMap[ai.id] ??= []).push(otherId);
+              (alliesMap[otherId] ??= []).push(ai.id);
+              state.newsFeed.unshift({
+                turn: state.turn,
+                text: `ACİL İTTİFAK: ${ai.name} savaşta destek için ${other.name} ile savunma ittifakı kurdu!`,
+                tone: 'peace',
+              });
+              linked = true;
+              break;
+            }
+          }
+          if (linked) break;
         }
       }
 
@@ -3800,9 +4009,13 @@ function runAiDecisions(state: ImperiumGameState, index: NationProvinceIndex): v
           const best = scoredTargets[0];
 
           if (best) {
-            const minMargin = best.isSea ? 1.2 : 1.04;
+            const minMargin = best.isSea
+              ? 1.12
+              : best.target.buildings.fort === 0
+                ? 0.96
+                : 1.02;
             if (best.target.armies === 0 || best.winMargin >= minMargin) {
-              const sendRatio = best.target.armies === 0 ? 0.58 : best.target.isCapital ? 0.88 : 0.8;
+              const sendRatio = best.target.armies === 0 ? 0.62 : best.target.isCapital ? 0.88 : 0.82;
               queueMarchOrder(state, ai.id, p.id, best.target.id, Math.floor(p.armies * sendRatio));
             } else {
               // Concentrate forces with an adjacent frontline staging city to punch through!
@@ -3813,11 +4026,11 @@ function runAiDecisions(state: ImperiumGameState, index: NationProvinceIndex): v
                     adj &&
                     adj.controllerId === ai.id &&
                     frontlineIds.has(adj.id) &&
-                    adj.armies > p.armies * 1.1 &&
-                    adj.armies < getProvinceSupplyLimit(adj, byId[adj.id]) * 0.88,
+                    adj.armies > p.armies * 1.05 &&
+                    adj.armies < getProvinceSupplyLimit(adj, byId[adj.id]) * 0.9,
                 );
               if (strongerStage && p.armies >= 220) {
-                queueMarchOrder(state, ai.id, p.id, strongerStage.id, Math.floor(p.armies * 0.7));
+                queueMarchOrder(state, ai.id, p.id, strongerStage.id, Math.floor(p.armies * 0.72));
               }
             }
           }
@@ -3974,14 +4187,17 @@ function runAiDecisions(state: ImperiumGameState, index: NationProvinceIndex): v
         }
       }
     } else if (state.turn >= 2) {
-      // === 8. PEACETIME BORDER STAGING, ALLY-AWARE WAR DECLARATIONS & REAL COALITIONS ===
-      // Gently pre-stage surplus interior armies closer to rival borders for Great Powers
-      if (isGreatPower && borderIds.size > 0 && (state.turn + ai.id.charCodeAt(0)) % 3 === 0) {
-        if (capProv && capProv.controllerId === ai.id && !borderIds.has(capProv.id) && capProv.armies > 1600) {
-          const adj = (byId[capProv.id]?.neighbors ?? []).find(
-            (nid) => state.provinces[nid]?.controllerId === ai.id,
-          );
-          if (adj) queueMarchOrder(state, ai.id, capProv.id, adj, Math.floor(capProv.armies * 0.35));
+      // === 8. PEACETIME BORDER STAGING (ALL NATIONS!), ALLY-AWARE WAR DECLARATIONS & REAL COALITIONS ===
+      // Small, medium, AND great powers stage excess interior armies onto undefended border cities!
+      if (borderIds.size > 0 && (state.turn + ai.id.charCodeAt(0)) % 3 === 0) {
+        if (capProv && capProv.controllerId === ai.id && !borderIds.has(capProv.id) && capProv.armies > 900) {
+          const weakBorder = [...borderIds]
+            .map((bid) => state.provinces[bid])
+            .filter((bp): bp is ProvinceState => Boolean(bp && bp.controllerId === ai.id && bp.armies < 450))
+            .sort((a, b) => a.armies - b.armies)[0];
+          if (weakBorder) {
+            queueMarchOrder(state, ai.id, capProv.id, weakBorder.id, Math.floor(capProv.armies * 0.32));
+          }
         }
       }
 
@@ -4409,13 +4625,35 @@ export function advanceTurn(state: ImperiumGameState): {
     if (ARMY_DOCTRINES[defDoc]?.counters === attDoc) defDocMult += 0.1;
     if (defender && (defender.goldenAgeUntilTurn ?? 0) >= state.turn) defDocMult += 0.08;
 
-    // Naval Superiority & Sea-Crossing Blockade (Liman & Donanma!)
+    // Naval Superiority & Sea-Crossing Amphibious Modifier (Liman & Donanma!)
     let navalMult = 1.0;
     if (isSea) {
       const attNaval = getNationNavalPower(state, attacker.id, preIndex);
       const defNaval = getNationNavalPower(state, defenderId, preIndex);
-      if (attNaval > defNaval * 1.15 && attNaval > 0) navalMult = 1.15; // Amphibious Superiority!
-      else if (defNaval > attNaval * 1.25 && defNaval > 0) navalMult = 0.78; // Enemy Naval Blockade!
+      if (attNaval > defNaval * 1.15 && attNaval > 0) navalMult = 1.12; // Amphibious Superiority!
+      else if (defNaval > attNaval * 1.25 && defNaval > 0) navalMult = 0.74; // Enemy Naval Blockade!
+      else navalMult = 0.86; // Standard amphibious landing penalty
+    }
+
+    // Tactical Supply & Encirclement Modifiers (clean, readable, rewards flanking & smart logistics!)
+    const targetSupply = getProvinceSupplyLimit(target, toGeo);
+    const attOverRatio = ord.troops > targetSupply * 1.15 ? (ord.troops - targetSupply * 1.15) / targetSupply : 0;
+    const attSupplyPenalty = clamp(attOverRatio * 0.14, 0, 0.15);
+    const defOverRatio = target.armies > targetSupply * 1.3 ? (target.armies - targetSupply * 1.3) / targetSupply : 0;
+    const defSupplyPenalty = clamp(defOverRatio * 0.12, 0, 0.12);
+
+    // Encirclement check: defending land city surrounded on all land neighbors by hostile forces!
+    let encircled = false;
+    if (!target.isSea && target.armies > 0) {
+      const landNbrs = (toGeo.neighbors ?? []).filter(
+        (nid) => !toGeo.seaNeighbors.includes(nid) && !byId[nid]?.isSea,
+      );
+      if (landNbrs.length >= 2) {
+        encircled = landNbrs.every((nid) => {
+          const np = state.provinces[nid];
+          return np && (np.controllerId === ord.nationId || areAtWar(state, defenderId, np.controllerId));
+        });
+      }
     }
 
     const attTech = 1 + attacker.tech.military * 0.08 + attacker.techLevel * 0.04;
@@ -4428,7 +4666,7 @@ export function advanceTurn(state: ImperiumGameState): {
     const attCmdDebuff = (attacker.commandWeakenedUntilTurn ?? 0) >= state.turn ? 0.86 : 1.0;
     const attResCombat = getNationResourceSummary(state, attacker.id).combatMult;
     const attPowerMult =
-      attTech * attGen * attLaw * attIron * attExh * attDocMult * navalMult * attAiBonus.combat * attIdeoCombat * attFocusCombat * attCmdDebuff * attResCombat;
+      attTech * attGen * attLaw * attIron * attExh * attDocMult * navalMult * attAiBonus.combat * attIdeoCombat * attFocusCombat * attCmdDebuff * attResCombat * (1 - attSupplyPenalty);
 
     const defTech = defender ? 1 + defender.tech.military * 0.08 + defender.techLevel * 0.04 : 1;
     const defGen = defender ? 1 + defender.generalRank * 0.07 + defender.advisors.military * 0.06 : 1;
@@ -4442,8 +4680,9 @@ export function advanceTurn(state: ImperiumGameState): {
     const rawFortBonus = target.buildings.fort * 0.24;
     const fortReduction = (attDoc === 'artillery' ? 0.45 : 1.0) * (attacker.unlockedLegacies?.includes('siege_corps') ? 0.72 : 1.0);
     const fortBonus = rawFortBonus * fortReduction;
+    const encirclementMult = encircled ? 0.82 : 1.0;
     const defPowerMult =
-      defTech * defGen * defLaw * defExh * defDocMult * defAiBonus.combat * defIdeoCombat * defFocusCombat * defCmdDebuff * (1 + terrainBonus + fortBonus);
+      defTech * defGen * defLaw * defExh * defDocMult * defAiBonus.combat * defIdeoCombat * defFocusCombat * defCmdDebuff * encirclementMult * (1 - defSupplyPenalty) * (1 + terrainBonus + fortBonus);
 
     const attStart = ord.troops;
     const defStart = target.armies;
@@ -4547,6 +4786,8 @@ export function advanceTurn(state: ImperiumGameState): {
         attackerWon,
         terrainBonus: Math.round(terrainBonus * 100),
         fortBonus: Math.round(fortBonus * 100),
+        supplyPenalty: Math.round(attSupplyPenalty * 100),
+        encircled,
         x: toGeo.center[0],
         y: toGeo.center[1],
       });
@@ -4679,8 +4920,9 @@ export function advanceTurn(state: ImperiumGameState): {
       nation.diplomacyPoints = Math.min(18, nation.diplomacyPoints + 1);
     }
 
-    // Manpower recovery
-    nation.maxManpower = Math.max(900, Math.round(fin.totalPopulation * 0.14));
+    // Manpower recovery (readable thousands scale synced with Focus modifiers)
+    const fModMp = getFocusModifiers(nation);
+    nation.maxManpower = computeNationMaxManpower(fin.totalPopulation, fModMp.manpowerCapMult);
     nation.manpower = Math.min(nation.maxManpower, nation.manpower + fin.manpowerGain);
 
     // War exhaustion & Aggressive Expansion decay
@@ -4912,6 +5154,18 @@ export function advanceTurn(state: ImperiumGameState): {
     }
     if (o.kind === 'access') {
       return !areAtWar(state, recipient, o.fromNationId) && (getRelation(state, recipient, o.fromNationId).militaryAccessUntilTurn ?? 0) <= state.turn;
+    }
+    if (o.kind === 'trade_pact') {
+      return !areAtWar(state, recipient, o.fromNationId) && (getRelation(state, recipient, o.fromNationId).tradePactUntilTurn ?? 0) < state.turn;
+    }
+    if (o.kind === 'resource_trade') {
+      return !areAtWar(state, recipient, o.fromNationId) && Boolean(o.resourceTrade);
+    }
+    if (o.kind === 'purchase_province') {
+      return (
+        !areAtWar(state, recipient, o.fromNationId) &&
+        Boolean(o.purchaseProvince && state.provinces[o.purchaseProvince.provId]?.ownerId === recipient)
+      );
     }
     return false;
   });

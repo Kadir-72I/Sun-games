@@ -1510,10 +1510,177 @@ export const DIFFICULTY_META = {
 } as const;
 
 export const AI_AGGRESSION_META = {
-  normal: { name: 'Normal', desc: 'İlk 8 tur barış & ekonomi, dünyada en fazla 6 aktif savaş' },
-  high: { name: 'Yüksek', desc: '7. turdan sonra aktif genişleme, en fazla 10 eşzamanlı savaş' },
-  chaos: { name: 'Kaos', desc: '3. turdan itibaren yoğun çatışmalar, en fazla 18 savaş' },
+  normal: { name: 'Normal', desc: 'İlk 6 tur barış & ekonomi, dünyada en fazla 12 aktif savaş (turda maks 2)' },
+  high: { name: 'Yüksek', desc: '4. turdan sonra aktif genişleme, en fazla 20 eşzamanlı savaş (turda maks 3)' },
+  chaos: { name: 'Kaos', desc: '2. turdan itibaren yoğun çatışmalar, en fazla 28 savaş (turda maks 5)' },
 } as const;
+
+/** Authentic 2026 country populations (in millions) so ledger & map show realistic global scale */
+export const REAL_COUNTRY_POP_MILLIONS: Record<string, number> = {
+  '156': 1410, '356': 1435, '840': 336, '360': 279, '586': 245, '566': 228,
+  '076': 217, '050': 174, '643': 144, '484': 130, '231': 129, '392': 124,
+  '608': 118, '818': 114, '180': 105, '704': 100, '364': 89, '792': 85.5,
+  '276': 84.5, '764': 72, '826': 68.5, '250': 68.2, '834': 68, '710': 61,
+  '380': 59, '404': 56, '104': 55, '170': 52.5, '410': 51.7, '800': 49,
+  '729': 49, '724': 48.5, '032': 46.5, '012': 46, '368': 46, '004': 42,
+  '124': 40.5, '504': 38, '616': 37.5, '682': 37, '804': 37, '024': 37,
+  '860': 36.5, '887': 35, '458': 34.5, '604': 34.5, '288': 34, '508': 34,
+  '450': 31, '524': 31, '862': 29, '384': 29, '120': 28.5, '562': 27,
+  '036': 27, '408': 26.2, '760': 24, '158': 23.5, '466': 23.5, '854': 23,
+  '144': 22, '454': 21, '894': 20.5, '398': 20.1, '152': 19.6, '642': 19,
+  '706': 18.5, '148': 18.5, '218': 18.2, '686': 18, '528': 17.9, '320': 17.8,
+  '116': 17, '716': 16.5, '324': 14.2, '646': 14, '204': 13.8, '108': 13.5,
+  '788': 12.5, '068': 12.4, '332': 11.8, '056': 11.8, '400': 11.4, '214': 11.3,
+  '192': 11.1, '728': 11.2, '203': 10.9, '752': 10.6, '620': 10.5, '300': 10.4,
+  '762': 10.3, '031': 10.2, '598': 10.3, '340': 10.6, '784': 10, '376': 9.8,
+  '348': 9.6, '112': 9.2, '040': 9.1, '756': 8.9, '694': 8.8, '768': 9.1,
+  '418': 7.6, '417': 7.1, '434': 6.9, '600': 6.8, '558': 7, '688': 6.6,
+  '795': 6.5, '100': 6.4, '222': 6.3, '178': 6.1, '208': 5.95, '246': 5.6,
+  '578': 5.55, '703': 5.45, '275': 5.4, '372': 5.3, '422': 5.3, '554': 5.25,
+  '188': 5.2, '430': 5.4, '140': 5.6, '478': 4.9, '512': 4.7, '591': 4.5,
+  '414': 4.3, '191': 3.85, '232': 3.75, '268': 3.7, '496': 3.45, '858': 3.4,
+  '070': 3.2, '051': 3.0, '440': 2.88, '388': 2.8, '634': 2.8, '008': 2.75,
+  '270': 2.75, '072': 2.68, '516': 2.6, '498': 2.5, '266': 2.45, '426': 2.3,
+  '705': 2.12, '624': 2.15, '428': 1.87, '807': 1.83, '226': 1.7, 'XKX': 1.6,
+  '780': 1.53, '233': 1.37, '626': 1.36, '480': 1.26, '748': 1.2, '262': 1.15,
+  '196': 0.92, '242': 0.93, '328': 0.81, '064': 0.79, '732': 0.6, '442': 0.67,
+  '499': 0.62, '740': 0.62, '096': 0.45, '084': 0.41, '044': 0.41, '352': 0.39,
+  'NCY': 0.38, '548': 0.33, '090': 0.74, '304': 0.056,
+};
+
+export const ERA_POP_MULTIPLIER: Record<ScenarioId, number> = {
+  '1444': 0.075,
+  '1914': 0.23,
+  '1936': 0.28,
+  '2026': 1.0,
+  '2026_alt': 1.0,
+  shattered: 1.0,
+  custom: 1.0,
+};
+
+/** Authentic real-world regimes for 2026 / 2026_alt (fixes 181/181 Cumhuriyet issue!) */
+export const MODERN_COUNTRY_IDEOLOGIES: Record<string, { label: string; id: IdeologyId }> = {
+  // Constitutional & Absolute Monarchies
+  '826': { label: 'Monarşi', id: 'monarchy' },
+  '724': { label: 'Monarşi', id: 'monarchy' },
+  '392': { label: 'Monarşi', id: 'monarchy' },
+  '752': { label: 'Monarşi', id: 'monarchy' },
+  '578': { label: 'Monarşi', id: 'monarchy' },
+  '208': { label: 'Monarşi', id: 'monarchy' },
+  '528': { label: 'Monarşi', id: 'monarchy' },
+  '056': { label: 'Monarşi', id: 'monarchy' },
+  '442': { label: 'Monarşi', id: 'monarchy' },
+  '682': { label: 'Monarşi', id: 'monarchy' },
+  '400': { label: 'Monarşi', id: 'monarchy' },
+  '504': { label: 'Monarşi', id: 'monarchy' },
+  '512': { label: 'Monarşi', id: 'monarchy' },
+  '634': { label: 'Monarşi', id: 'monarchy' },
+  '784': { label: 'Monarşi', id: 'monarchy' },
+  '414': { label: 'Monarşi', id: 'monarchy' },
+  '764': { label: 'Monarşi', id: 'monarchy' },
+  '458': { label: 'Monarşi', id: 'monarchy' },
+  '116': { label: 'Monarşi', id: 'monarchy' },
+  '064': { label: 'Monarşi', id: 'monarchy' },
+  '096': { label: 'Monarşi', id: 'monarchy' },
+  '426': { label: 'Monarşi', id: 'monarchy' },
+  '748': { label: 'Monarşi', id: 'monarchy' },
+  // Socialist / Communist One-Party States
+  '156': { label: 'Komünizm', id: 'communism' },
+  '408': { label: 'Komünizm', id: 'communism' },
+  '704': { label: 'Komünizm', id: 'communism' },
+  '192': { label: 'Komünizm', id: 'communism' },
+  '418': { label: 'Komünizm', id: 'communism' },
+  // Theocratic States
+  '364': { label: 'Teokrasi', id: 'theocracy' },
+  '004': { label: 'Teokrasi', id: 'theocracy' },
+  // Authoritarian / Strongman Regimes
+  '104': { label: 'Faşizm', id: 'fascism' },
+  '232': { label: 'Faşizm', id: 'fascism' },
+  '795': { label: 'Faşizm', id: 'fascism' },
+  '112': { label: 'Faşizm', id: 'fascism' },
+  // Parliamentary / Liberal Democracies
+  '840': { label: 'Demokrasi', id: 'democracy' },
+  '276': { label: 'Demokrasi', id: 'democracy' },
+  '250': { label: 'Demokrasi', id: 'democracy' },
+  '380': { label: 'Demokrasi', id: 'democracy' },
+  '124': { label: 'Demokrasi', id: 'democracy' },
+  '036': { label: 'Demokrasi', id: 'democracy' },
+  '554': { label: 'Demokrasi', id: 'democracy' },
+  '410': { label: 'Demokrasi', id: 'democracy' },
+  '158': { label: 'Demokrasi', id: 'democracy' },
+  '246': { label: 'Demokrasi', id: 'democracy' },
+  '352': { label: 'Demokrasi', id: 'democracy' },
+  '756': { label: 'Demokrasi', id: 'democracy' },
+  '040': { label: 'Demokrasi', id: 'democracy' },
+  '616': { label: 'Demokrasi', id: 'democracy' },
+  '203': { label: 'Demokrasi', id: 'democracy' },
+  '300': { label: 'Demokrasi', id: 'democracy' },
+  '620': { label: 'Demokrasi', id: 'democracy' },
+  '372': { label: 'Demokrasi', id: 'democracy' },
+  '376': { label: 'Demokrasi', id: 'democracy' },
+  '356': { label: 'Demokrasi', id: 'democracy' },
+  '076': { label: 'Demokrasi', id: 'democracy' },
+  '032': { label: 'Demokrasi', id: 'democracy' },
+  '152': { label: 'Demokrasi', id: 'democracy' },
+  '484': { label: 'Demokrasi', id: 'democracy' },
+  '710': { label: 'Demokrasi', id: 'democracy' },
+  '804': { label: 'Demokrasi', id: 'democracy' },
+  '642': { label: 'Demokrasi', id: 'democracy' },
+  '100': { label: 'Demokrasi', id: 'democracy' },
+  '191': { label: 'Demokrasi', id: 'democracy' },
+  '705': { label: 'Demokrasi', id: 'democracy' },
+  '703': { label: 'Demokrasi', id: 'democracy' },
+  '233': { label: 'Demokrasi', id: 'democracy' },
+  '428': { label: 'Demokrasi', id: 'democracy' },
+  '440': { label: 'Demokrasi', id: 'democracy' },
+  '858': { label: 'Demokrasi', id: 'democracy' },
+  '188': { label: 'Demokrasi', id: 'democracy' },
+  '196': { label: 'Demokrasi', id: 'democracy' },
+  // Republics (explicit clarity for key countries)
+  '792': { label: 'Cumhuriyet', id: 'republic' },
+  '643': { label: 'Cumhuriyet', id: 'republic' },
+  '031': { label: 'Cumhuriyet', id: 'republic' },
+  '051': { label: 'Cumhuriyet', id: 'republic' },
+  '268': { label: 'Cumhuriyet', id: 'republic' },
+  '398': { label: 'Cumhuriyet', id: 'republic' },
+  '860': { label: 'Cumhuriyet', id: 'republic' },
+  '818': { label: 'Cumhuriyet', id: 'republic' },
+  '368': { label: 'Cumhuriyet', id: 'republic' },
+  '760': { label: 'Cumhuriyet', id: 'republic' },
+  '586': { label: 'Cumhuriyet', id: 'republic' },
+  '360': { label: 'Cumhuriyet', id: 'republic' },
+  '566': { label: 'Cumhuriyet', id: 'republic' },
+};
+
+/** Authentic regimes for non-template countries in 1914 / 1936 */
+export const HISTORICAL_1936_REPUBLICS = new Set([
+  '840', '484', '076', '032', '152', '170', '604', '862', '068', '218', '858', '600',
+  '192', '756', '246', '616', '203', '703', '156', '372', '620', '724', '233', '428', '440',
+  '188', '591', '320', '340', '222', '558', '214', '332', '430',
+]);
+export const HISTORICAL_1936_COMMUNIST = new Set(['496']);
+
+export function getAuthenticScenarioIdeology(
+  scenarioId: ScenarioId,
+  countryId: string,
+): { label: string; id: IdeologyId } {
+  if (scenarioId === '2026' || scenarioId === '2026_alt') {
+    return MODERN_COUNTRY_IDEOLOGIES[countryId] ?? { label: 'Cumhuriyet', id: 'republic' };
+  }
+  if (scenarioId === '1936') {
+    if (HISTORICAL_1936_COMMUNIST.has(countryId)) return { label: 'Komünizm', id: 'communism' };
+    if (HISTORICAL_1936_REPUBLICS.has(countryId)) return { label: 'Cumhuriyet', id: 'republic' };
+    if (countryId === '620' || countryId === '300') return { label: 'Faşizm', id: 'fascism' };
+    return { label: 'Monarşi', id: 'monarchy' };
+  }
+  if (scenarioId === '1914') {
+    if (HISTORICAL_1936_REPUBLICS.has(countryId)) return { label: 'Cumhuriyet', id: 'republic' };
+    return { label: 'Monarşi', id: 'monarchy' };
+  }
+  // 1444 & fallback
+  if (countryId === '756' || countryId === '380') return { label: 'Cumhuriyet', id: 'republic' };
+  return { label: 'Monarşi', id: 'monarchy' };
+}
 
 export function deterministicNationColor(id: string): string {
   const palette = [
