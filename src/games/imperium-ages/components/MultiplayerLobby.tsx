@@ -361,11 +361,11 @@ export const MultiplayerLobby: React.FC<MultiplayerLobbyProps> = ({
   if (!room) {
     const savedSlots = ([1, 2, 3] as const).filter((id) => Boolean(saveData.slots[id]));
     return (
-      <div className="flex flex-1 items-center justify-center overflow-y-auto p-6">
+      <div className="flex flex-1 items-center justify-center overflow-y-auto bg-[#0F172A] p-6">
         <div className="w-full max-w-3xl space-y-5">
           <div className="text-center">
-            <div className="inline-flex items-center gap-2 rounded-full border border-amber-400/35 bg-amber-400/10 px-3 py-1 text-xs font-semibold text-amber-300">
-              <Wifi className={`h-3.5 w-3.5 ${connected ? 'text-emerald-400' : 'text-rose-400'}`} />
+            <div className="inline-flex items-center gap-2 rounded-full border border-white/[0.08] bg-[#131B2E] px-3 py-1 text-xs font-medium text-slate-200">
+              <Wifi className={`h-3.5 w-3.5 ${connected ? 'text-[#10B981]' : 'text-[#EF4444]'}`} />
               {connected
                 ? `Çok Oyunculu Sunucu Hazır${pingMs ? ` • ${pingMs} ms` : ''}`
                 : 'Sunucuya bağlanılıyor...'}
@@ -373,29 +373,29 @@ export const MultiplayerLobby: React.FC<MultiplayerLobbyProps> = ({
                 <button
                   type="button"
                   onClick={() => client.reconnectNow()}
-                  className="ml-1 rounded-full border border-amber-300/40 bg-amber-400/20 px-2 py-0.5 text-[10px] font-bold text-amber-100 hover:bg-amber-400/30"
+                  className="ml-1 rounded-full bg-[#D4A351] px-2 py-0.5 text-[10px] font-bold text-[#0B1120] hover:bg-[#E0B468]"
                 >
                   Tekrar Dene
                 </button>
               )}
             </div>
-            <h2 className="mt-2 font-serif text-2xl font-bold text-amber-100">
-              IMPERIUM Çok Oyunculu (2–8 Oyuncu)
+            <h2 className="mt-2 text-2xl font-bold text-white">
+              İMPERIUM Çok Oyunculu (2–8 Oyuncu)
             </h2>
             <p className="mt-1 text-xs text-slate-400">
-              Eş zamanlı tur planlama, oyuncular arası diplomasi & barış masası, oda sohbeti ve bağlantı kopunca AI devralma!
+              Eş zamanlı tur planlama, oyuncular arası diplomasi, oda sohbeti ve bağlantı kopunca AI devralma
             </p>
           </div>
 
           {error && (
-            <div className="rounded-xl border border-rose-500/50 bg-rose-500/15 px-4 py-2.5 text-center text-xs font-bold text-rose-200">
+            <div className="rounded-xl border border-[#EF4444]/40 bg-[#EF4444]/12 px-4 py-2.5 text-center text-xs font-semibold text-rose-200">
               {error}
             </div>
           )}
 
           {/* Player Name */}
-          <div className="mx-auto max-w-sm rounded-2xl border border-slate-800 bg-[#0a1328]/90 p-4">
-            <label className="block text-[11px] font-bold uppercase tracking-wider text-amber-300">
+          <div className="mx-auto max-w-sm rounded-xl border border-white/[0.08] bg-[#131B2E] p-4">
+            <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-400">
               Oyuncu Adın
             </label>
             <input
@@ -404,25 +404,25 @@ export const MultiplayerLobby: React.FC<MultiplayerLobbyProps> = ({
               onChange={(e) => updateName(e.target.value)}
               maxLength={18}
               placeholder="Örn: Fatih, Komutan..."
-              className="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 text-sm font-semibold text-white focus:border-amber-400 focus:outline-none"
+              className="mt-1.5 w-full rounded-lg border border-white/[0.08] bg-[#182235] px-3.5 py-2 text-sm font-semibold text-white focus:border-[#D4A351] focus:outline-none"
             />
           </div>
 
           {/* Live Open Rooms List (Local & LAN) */}
-          <div className="rounded-2xl border border-emerald-400/30 bg-[#0a1328]/90 p-4 shadow-xl">
+          <div className="rounded-xl border border-white/[0.08] bg-[#131B2E] p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <Globe className="h-4 w-4 text-emerald-400" />
-                <h3 className="font-serif text-base font-bold text-emerald-100">
+                <Globe className="h-4 w-4 text-[#10B981]" />
+                <h3 className="text-sm font-bold text-white">
                   Açık Odalar (Yerel &amp; Aynı Ağ)
                 </h3>
-                <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
+                <span className="rounded-full bg-[#10B981]/15 px-2 py-0.5 text-[10px] font-semibold text-[#10B981]">
                   {publicRooms.length}
                 </span>
               </div>
               <div className="flex items-center gap-2">
                 {localHost && (
-                  <span className="hidden rounded-lg border border-slate-700 bg-slate-950/80 px-2 py-1 font-mono text-[10px] text-slate-300 sm:inline-block">
+                  <span className="hidden rounded-lg border border-white/[0.08] bg-[#0F172A] px-2 py-1 font-mono text-[10px] text-slate-300 sm:inline-block">
                     Bu PC: {localHost}
                   </span>
                 )}
@@ -430,7 +430,7 @@ export const MultiplayerLobby: React.FC<MultiplayerLobbyProps> = ({
                   type="button"
                   disabled={!connected}
                   onClick={() => client.requestRoomsList()}
-                  className="flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-slate-200 transition hover:border-emerald-400/50 hover:text-emerald-200 disabled:opacity-40"
+                  className="flex items-center gap-1 rounded-lg border border-white/[0.08] bg-[#182235] px-2.5 py-1 text-[11px] font-semibold text-slate-200 transition hover:bg-white/[0.08] disabled:opacity-40"
                 >
                   <RefreshCw className="h-3 w-3" />
                   Yenile
@@ -439,8 +439,8 @@ export const MultiplayerLobby: React.FC<MultiplayerLobbyProps> = ({
             </div>
 
             {publicRooms.length === 0 ? (
-              <div className="mt-3 rounded-xl border border-slate-800/90 bg-slate-950/60 px-4 py-3 text-center text-xs text-slate-400">
-                Şu an aynı ağda açık IMPERIUM odası görünmüyor. Yeni oda kurabilir veya aşağıdan oda koduyla katılabilirsin.
+              <div className="mt-3 rounded-lg border border-white/[0.06] bg-[#0F172A]/80 px-4 py-3 text-center text-xs text-slate-400">
+                Şu an açık İMPERIUM odası görünmüyor. Yeni oda kurabilir veya aşağıdan oda koduyla katılabilirsin.
               </div>
             ) : (
               <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -449,25 +449,25 @@ export const MultiplayerLobby: React.FC<MultiplayerLobbyProps> = ({
                   return (
                     <div
                       key={`${r.hostIp}:${r.port}:${r.code}`}
-                      className="flex items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/80 px-3.5 py-2.5 transition hover:border-emerald-400/40"
+                      className="flex items-center justify-between gap-3 rounded-xl border border-white/[0.06] bg-[#182235] px-3.5 py-2.5 transition hover:border-[#D4A351]/40"
                     >
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5">
-                          <span className="font-mono text-sm font-black tracking-wider text-amber-300">
+                          <span className="font-mono text-sm font-bold tracking-wider text-[#D4A351]">
                             {r.code}
                           </span>
-                          {r.hasPassword && <Lock className="h-3 w-3 text-amber-400" />}
+                          {r.hasPassword && <Lock className="h-3 w-3 text-[#D4A351]" />}
                           <span
-                            className={`rounded px-1.5 py-0.5 text-[9px] font-bold uppercase ${
+                            className={`rounded px-1.5 py-0.5 text-[9px] font-semibold uppercase ${
                               r.isLocal
-                                ? 'bg-sky-500/20 text-sky-300'
-                                : 'bg-emerald-500/20 text-emerald-300'
+                                ? 'bg-sky-500/15 text-sky-300'
+                                : 'bg-[#10B981]/15 text-[#10B981]'
                             }`}
                           >
                             {r.isLocal ? 'Bu PC' : 'LAN'}
                           </span>
                           {r.inGame && (
-                            <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-bold text-amber-300">
+                            <span className="rounded bg-[#D4A351]/15 px-1.5 py-0.5 text-[9px] font-semibold text-[#D4A351]">
                               Oyunda
                             </span>
                           )}
@@ -485,7 +485,7 @@ export const MultiplayerLobby: React.FC<MultiplayerLobbyProps> = ({
                           disabled={!connected}
                           onClick={() => handleQuickJoinListing(r, true)}
                           title="Seyirci Olarak İzle"
-                          className="rounded-lg border border-sky-400/40 bg-sky-500/20 p-1.5 text-sky-200 transition hover:bg-sky-500/35 disabled:opacity-40"
+                          className="rounded-lg border border-white/[0.08] bg-[#0F172A] p-1.5 text-slate-300 transition hover:bg-white/[0.08] hover:text-white disabled:opacity-40"
                         >
                           <Eye className="h-3.5 w-3.5" />
                         </button>
@@ -493,7 +493,7 @@ export const MultiplayerLobby: React.FC<MultiplayerLobbyProps> = ({
                           type="button"
                           disabled={!connected || isFull}
                           onClick={() => handleQuickJoinListing(r, false)}
-                          className="rounded-lg bg-emerald-400 px-3 py-1.5 text-xs font-extrabold text-slate-950 transition hover:bg-emerald-300 disabled:opacity-40"
+                          className="rounded-lg bg-[#D4A351] px-3 py-1.5 text-xs font-bold text-[#0B1120] transition hover:bg-[#E0B468] disabled:opacity-40"
                         >
                           {isFull ? 'Dolu' : r.inGame ? 'Geri Gir' : 'Katıl'}
                         </button>
@@ -507,34 +507,35 @@ export const MultiplayerLobby: React.FC<MultiplayerLobbyProps> = ({
 
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             {/* Create Room Card */}
-            <div className="flex flex-col justify-between rounded-2xl border border-amber-400/30 bg-[#0a1328]/90 p-5 shadow-xl">
+            <div className="flex flex-col justify-between rounded-xl border border-white/[0.08] bg-[#131B2E] p-5">
               <div>
-                <h3 className="flex items-center gap-2 font-serif text-lg font-bold text-amber-100">
-                  <Crown className="h-5 w-5 text-amber-400" />
+                <h3 className="flex items-center gap-2 text-base font-bold text-white">
+                  <Crown className="h-4 w-4 text-[#D4A351]" />
                   Yeni Oda Kur
                 </h3>
                 <p className="mt-1 text-xs text-slate-400">
-                  4 haneli oda kodu, Davet Linki ve QR Kod oluştur. Senaryo, şifre ve tur süresini sen belirle.
+                  4 haneli oda kodu, davet linki ve QR kod oluştur. Senaryo, şifre ve tur süresini sen belirle.
                 </p>
 
                 <div className="mt-3">
-                  <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  <label className="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">
                     Oda Şifresi (Opsiyonel)
                   </label>
                   <input
                     type="password"
+                    autoComplete="new-password"
                     maxLength={16}
                     value={createPassword}
                     onChange={(e) => setCreatePassword(e.target.value)}
                     placeholder="Herkese açık için boş bırak"
-                    className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-950/80 px-3 py-1.5 text-xs text-white focus:border-amber-400 focus:outline-none"
+                    className="mt-1 w-full rounded-lg border border-white/[0.08] bg-[#182235] px-3 py-1.5 text-xs text-white focus:border-[#D4A351] focus:outline-none"
                   />
                 </div>
 
                 {savedSlots.length > 0 && (
                   <div className="mt-4 space-y-1.5">
-                    <div className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                      <FolderOpen className="h-3 w-3 text-emerald-400" />
+                    <div className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                      <FolderOpen className="h-3 w-3 text-[#10B981]" />
                       veya Kayıtlı Oyundan Devam Et
                     </div>
                     {savedSlots.map((sid) => {
@@ -545,12 +546,12 @@ export const MultiplayerLobby: React.FC<MultiplayerLobbyProps> = ({
                           type="button"
                           disabled={!connected}
                           onClick={() => handleCreateRoom(sid)}
-                          className="flex w-full items-center justify-between rounded-xl border border-slate-800 bg-slate-900/80 px-3 py-2 text-left text-xs transition hover:border-emerald-400/50 hover:bg-slate-800 disabled:opacity-40"
+                          className="flex w-full items-center justify-between rounded-lg border border-white/[0.06] bg-[#182235] px-3 py-2 text-left text-xs transition hover:border-[#D4A351]/40 disabled:opacity-40"
                         >
                           <span className="truncate font-semibold text-white">
                             Yuva {sid}: {sl.nationName} ({sl.year} T{sl.turn})
                           </span>
-                          <span className="text-[10px] font-bold text-emerald-300">Oda Aç</span>
+                          <span className="text-[10px] font-semibold text-[#10B981]">Oda Aç</span>
                         </button>
                       );
                     })}
@@ -562,67 +563,70 @@ export const MultiplayerLobby: React.FC<MultiplayerLobbyProps> = ({
                 type="button"
                 disabled={!connected}
                 onClick={() => handleCreateRoom()}
-                className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-amber-400 to-yellow-400 px-4 py-3 text-sm font-extrabold text-slate-950 shadow-lg transition hover:brightness-110 disabled:opacity-40"
+                className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-[#D4A351] px-4 py-2.5 text-sm font-bold text-[#0B1120] transition hover:bg-[#E0B468] disabled:opacity-40"
               >
                 <Users className="h-4 w-4" />
-                ODA KUR
+                Oda Kur
               </button>
             </div>
 
             {/* Join Room Card */}
             <form
               onSubmit={handleJoinRoom}
-              className="flex flex-col justify-between rounded-2xl border border-sky-400/30 bg-[#0a1328]/90 p-5 shadow-xl"
+              className="flex flex-col justify-between rounded-xl border border-white/[0.08] bg-[#131B2E] p-5"
             >
               <div>
-                <h3 className="flex items-center gap-2 font-serif text-lg font-bold text-sky-100">
-                  <Users className="h-5 w-5 text-sky-400" />
+                <h3 className="flex items-center gap-2 text-base font-bold text-white">
+                  <Users className="h-4 w-4 text-[#D4A351]" />
                   Odaya Katıl / Geri Bağlan
                 </h3>
                 <p className="mt-1 text-xs text-slate-400">
-                  Arkadaşının paylaştığı 4 haneli Oda Kodunu gir. Bağlantın koptuysa aynı isim ve kodla ülkene geri dönebilirsin!
+                  Arkadaşının paylaştığı 4 haneli oda kodunu gir. Bağlantın koptuysa aynı isim ve kodla ülkene geri dönebilirsin.
                 </p>
 
                 <div className="mt-4">
-                  <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  <label className="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">
                     4 Haneli Oda Kodu
                   </label>
                   <input
                     type="text"
+                    autoComplete="off"
                     value={joinCode}
                     onChange={(e) => setJoinCode(e.target.value.toUpperCase().slice(0, 4))}
                     placeholder="Örn: A7K2"
-                    className="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 px-4 py-3 text-center font-mono text-2xl font-extrabold tracking-[0.35em] text-amber-200 uppercase focus:border-sky-400 focus:outline-none"
+                    className="mt-1.5 w-full rounded-xl border border-white/[0.08] bg-[#182235] px-4 py-2.5 text-center font-mono text-2xl font-bold tracking-[0.35em] text-[#D4A351] uppercase focus:border-[#D4A351] focus:outline-none"
                   />
                 </div>
 
                 <div className="mt-3">
                   <input
                     type="password"
+                    autoComplete="new-password"
                     maxLength={16}
                     value={joinPassword}
                     onChange={(e) => setJoinPassword(e.target.value)}
                     placeholder="Oda Şifresi (varsa)"
-                    className="w-full rounded-lg border border-slate-800 bg-slate-950/80 px-3 py-1.5 text-xs text-white focus:border-sky-400 focus:outline-none"
+                    className="w-full rounded-lg border border-white/[0.08] bg-[#182235] px-3 py-1.5 text-xs text-white focus:border-[#D4A351] focus:outline-none"
                   />
                 </div>
 
                 <div className="mt-3">
-                  <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                    Host IP veya Uzak Tünel URL (Opsiyonel)
+                  <label className="block text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                    Host IP veya Uzak Adres (Opsiyonel)
                   </label>
                   <div className="mt-1 flex gap-1.5">
                     <input
                       type="text"
+                      autoComplete="off"
                       value={serverHostInput}
                       onChange={(e) => setServerHostInput(e.target.value)}
                       placeholder="192.168.1.42:5173 veya https://..."
-                      className="min-w-0 flex-1 rounded-lg border border-slate-800 bg-slate-950/80 px-3 py-1.5 font-mono text-xs text-slate-200 placeholder:text-slate-600 focus:border-sky-400 focus:outline-none"
+                      className="min-w-0 flex-1 rounded-lg border border-white/[0.08] bg-[#182235] px-3 py-1.5 font-mono text-xs text-slate-200 placeholder:text-slate-600 focus:border-[#D4A351] focus:outline-none"
                     />
                     <button
                       type="button"
                       onClick={() => client.setServerHost(serverHostInput)}
-                      className="shrink-0 rounded-lg border border-sky-400/40 bg-sky-500/15 px-2.5 py-1.5 text-[11px] font-bold text-sky-200 transition hover:bg-sky-500/25"
+                      className="shrink-0 rounded-lg border border-white/[0.08] bg-[#182235] px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 transition hover:bg-white/[0.08]"
                     >
                       {serverHostInput.trim() ? 'Bağlan' : 'Yerel'}
                     </button>
@@ -634,16 +638,16 @@ export const MultiplayerLobby: React.FC<MultiplayerLobbyProps> = ({
                 <button
                   type="submit"
                   disabled={!connected || joinCode.trim().length < 4}
-                  className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-sky-400 to-indigo-500 px-4 py-3 text-sm font-extrabold text-slate-950 shadow-lg transition hover:brightness-110 disabled:opacity-40"
+                  className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-[#D4A351] px-4 py-2.5 text-sm font-bold text-[#0B1120] transition hover:bg-[#E0B468] disabled:opacity-40"
                 >
-                  ODAYA KATIL
+                  Odaya Katıl
                 </button>
                 <button
                   type="button"
                   disabled={!connected || joinCode.trim().length < 4}
                   onClick={(e) => handleJoinRoom(e, true)}
                   title="Canlı Seyirci Olarak İzle"
-                  className="flex items-center justify-center gap-1.5 rounded-xl border border-sky-400/40 bg-sky-500/15 px-3.5 py-3 text-xs font-bold text-sky-200 transition hover:bg-sky-500/25 disabled:opacity-40"
+                  className="flex items-center justify-center gap-1.5 rounded-xl border border-white/[0.08] bg-[#182235] px-3.5 py-2.5 text-xs font-semibold text-slate-200 transition hover:bg-white/[0.08] disabled:opacity-40"
                 >
                   <Eye className="h-4 w-4" /> İzle
                 </button>
@@ -661,16 +665,16 @@ export const MultiplayerLobby: React.FC<MultiplayerLobbyProps> = ({
   return (
     <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[400px_1fr]">
       {/* Left Sidebar */}
-      <div className="flex min-h-0 flex-col border-r border-amber-400/15 bg-[#091124]/95">
+      <div className="flex min-h-0 flex-col border-r border-white/[0.08] bg-[#131B2E]">
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
           {/* Room Code Banner */}
-          <div className="rounded-xl border border-amber-400/40 bg-amber-400/10 px-3.5 py-2.5">
+          <div className="rounded-xl border border-white/[0.08] bg-[#182235] px-3.5 py-2.5">
             <div className="flex items-center justify-between">
               <div>
-                <div className="text-[10px] font-bold uppercase tracking-wider text-amber-300">
-                  ODA KODU {pingMs ? `• ${pingMs} ms` : ''}
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                  Oda Kodu {pingMs ? `• ${pingMs} ms` : ''}
                 </div>
-                <div className="font-mono text-2xl font-black tracking-[0.25em] text-amber-100">
+                <div className="font-mono text-2xl font-bold tracking-[0.25em] text-[#D4A351]">
                   {room.code}
                 </div>
               </div>
@@ -682,25 +686,25 @@ export const MultiplayerLobby: React.FC<MultiplayerLobbyProps> = ({
                     setCopied(true);
                     setTimeout(() => setCopied(false), 1800);
                   }}
-                  className="flex items-center gap-1 rounded-lg border border-amber-400/40 bg-slate-900 px-2.5 py-1.5 text-xs font-bold text-amber-200 transition hover:bg-slate-800"
+                  className="flex items-center gap-1 rounded-lg border border-white/[0.08] bg-[#0F172A] px-2.5 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-white/[0.08]"
                 >
-                  <Copy className="h-3.5 w-3.5" />
-                  {copied ? 'Kopyalandı!' : 'Kopyala'}
+                  <Copy className="h-3.5 w-3.5 text-[#D4A351]" />
+                  {copied ? 'Kopyalandı' : 'Kopyala'}
                 </button>
                 <button
                   type="button"
                   onClick={() => client.leaveRoom()}
                   title="Odadan Ayrıl"
-                  className="rounded-lg border border-rose-500/40 bg-rose-500/15 p-1.5 text-rose-300 transition hover:bg-rose-500/25"
+                  className="rounded-lg border border-[#EF4444]/35 bg-[#EF4444]/12 p-1.5 text-[#EF4444] transition hover:bg-[#EF4444]/20"
                 >
                   <LogOut className="h-4 w-4" />
                 </button>
               </div>
             </div>
             {localHost && (
-              <div className="mt-2 flex items-center justify-between gap-2 border-t border-amber-400/20 pt-1.5 text-[10px] text-amber-200/80">
+              <div className="mt-2 flex items-center justify-between gap-2 border-t border-white/[0.06] pt-1.5 text-[10px] text-slate-400">
                 <span className="truncate font-mono">
-                  Ağ IP: <strong className="text-amber-100">{localHost}</strong>
+                  Ağ IP: <strong className="text-slate-200">{localHost}</strong>
                 </span>
                 <button
                   type="button"
@@ -709,7 +713,7 @@ export const MultiplayerLobby: React.FC<MultiplayerLobbyProps> = ({
                     setCopiedIp(true);
                     setTimeout(() => setCopiedIp(false), 1800);
                   }}
-                  className="shrink-0 rounded bg-slate-900/90 px-1.5 py-0.5 font-semibold text-amber-300 hover:bg-slate-800"
+                  className="shrink-0 rounded bg-[#0F172A] px-1.5 py-0.5 font-semibold text-[#D4A351] hover:bg-white/[0.08]"
                 >
                   {copiedIp ? 'Kopyalandı' : 'IP Kopyala'}
                 </button>
@@ -729,26 +733,26 @@ export const MultiplayerLobby: React.FC<MultiplayerLobbyProps> = ({
           <div className="flex items-center justify-between">
             <MpPingBadge pingMs={pingMs} connected={connected} />
             {!me && (
-              <span className="rounded bg-sky-500/20 px-2 py-0.5 text-[10px] font-bold text-sky-300">
-                👁️ Seyirci Modu
+              <span className="rounded bg-sky-500/15 px-2 py-0.5 text-[10px] font-semibold text-sky-300">
+                Seyirci Modu
               </span>
             )}
           </div>
 
           {error && (
-            <div className="rounded-lg border border-rose-500/50 bg-rose-500/15 px-3 py-2 text-xs font-semibold text-rose-200">
+            <div className="rounded-lg border border-[#EF4444]/40 bg-[#EF4444]/12 px-3 py-2 text-xs font-semibold text-rose-200">
               {error}
             </div>
           )}
 
           {/* Host Settings */}
           {room.isLoadedSave ? (
-            <div className="rounded-xl border border-emerald-400/35 bg-emerald-500/10 p-3 text-xs text-emerald-100">
-              <div className="font-bold">Kayıtlı Kampanyadan Devam</div>
+            <div className="rounded-xl border border-[#10B981]/35 bg-[#10B981]/10 p-3 text-xs text-emerald-100">
+              <div className="font-semibold">Kayıtlı Kampanyadan Devam</div>
               <div className="mt-0.5 text-[11px] text-emerald-200/80">{room.savedLabel}</div>
             </div>
           ) : (
-            <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+            <div className="space-y-2 rounded-xl border border-white/[0.06] bg-[#182235] p-3">
               <div className="grid grid-cols-3 gap-1">
                 {SCENARIOS.map((s) => (
                   <button
@@ -756,10 +760,10 @@ export const MultiplayerLobby: React.FC<MultiplayerLobbyProps> = ({
                     type="button"
                     disabled={!isHost}
                     onClick={() => client.updateSettings({ scenarioId: s.id as ScenarioId })}
-                    className={`rounded-lg py-1.5 px-1 font-serif text-[11px] font-bold transition truncate ${
+                    className={`truncate rounded-lg px-1 py-1.5 text-[11px] font-semibold transition ${
                       room.scenarioId === s.id
-                        ? 'bg-amber-400 text-slate-950'
-                        : 'bg-slate-900 text-slate-300 hover:bg-slate-800 disabled:opacity-60'
+                        ? 'bg-[#D4A351] text-[#0B1120]'
+                        : 'bg-[#0F172A] text-slate-300 hover:bg-white/[0.06] disabled:opacity-60'
                     }`}
                   >
                     {s.id === '2026_alt' ? '2026 Alt.' : s.id === 'shattered' ? 'Parçalanmış' : s.id}
@@ -769,18 +773,18 @@ export const MultiplayerLobby: React.FC<MultiplayerLobbyProps> = ({
 
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <div className="mb-1 flex items-center gap-1 text-[10px] font-bold text-slate-400">
-                    <Shield className="h-3 w-3 text-amber-400" /> Zorluk
+                  <div className="mb-1 flex items-center gap-1 text-[10px] font-semibold text-slate-400">
+                    <Shield className="h-3 w-3 text-[#D4A351]" /> Zorluk
                   </div>
-                  <div className="grid grid-cols-3 gap-0.5 rounded-lg bg-slate-900 p-0.5">
+                  <div className="grid grid-cols-3 gap-0.5 rounded-lg bg-[#0F172A] p-0.5">
                     {(['normal', 'hard', 'legendary'] as DifficultyLevel[]).map((d) => (
                       <button
                         key={d}
                         type="button"
                         disabled={!isHost}
                         onClick={() => client.updateSettings({ difficulty: d })}
-                        className={`rounded py-1 text-[10px] font-bold ${
-                          room.difficulty === d ? 'bg-amber-400 text-slate-950' : 'text-slate-300'
+                        className={`rounded py-1 text-[10px] font-semibold ${
+                          room.difficulty === d ? 'bg-[#D4A351] text-[#0B1120]' : 'text-slate-300'
                         }`}
                       >
                         {DIFFICULTY_META[d].name}
@@ -789,18 +793,18 @@ export const MultiplayerLobby: React.FC<MultiplayerLobbyProps> = ({
                   </div>
                 </div>
                 <div>
-                  <div className="mb-1 flex items-center gap-1 text-[10px] font-bold text-slate-400">
-                    <Flame className="h-3 w-3 text-rose-400" /> AI Saldırganlık
+                  <div className="mb-1 flex items-center gap-1 text-[10px] font-semibold text-slate-400">
+                    <Flame className="h-3 w-3 text-[#EF4444]" /> AI Saldırganlık
                   </div>
-                  <div className="grid grid-cols-3 gap-0.5 rounded-lg bg-slate-900 p-0.5">
+                  <div className="grid grid-cols-3 gap-0.5 rounded-lg bg-[#0F172A] p-0.5">
                     {(['normal', 'high', 'chaos'] as AiAggression[]).map((a) => (
                       <button
                         key={a}
                         type="button"
                         disabled={!isHost}
                         onClick={() => client.updateSettings({ aiAggression: a })}
-                        className={`rounded py-1 text-[10px] font-bold ${
-                          room.aiAggression === a ? 'bg-rose-500 text-white' : 'text-slate-300'
+                        className={`rounded py-1 text-[10px] font-semibold ${
+                          room.aiAggression === a ? 'bg-[#EF4444] text-white' : 'text-slate-300'
                         }`}
                       >
                         {AI_AGGRESSION_META[a].name}
@@ -811,19 +815,19 @@ export const MultiplayerLobby: React.FC<MultiplayerLobbyProps> = ({
               </div>
 
               <div>
-                <div className="mb-1 flex items-center gap-1 text-[10px] font-bold text-slate-400">
-                  <Clock className="h-3 w-3 text-sky-400" /> Tur Süresi (Eş Zamanlı)
+                <div className="mb-1 flex items-center gap-1 text-[10px] font-semibold text-slate-400">
+                  <Clock className="h-3 w-3 text-[#D4A351]" /> Tur Süresi (Eş Zamanlı)
                 </div>
-                <div className="grid grid-cols-4 gap-1 rounded-lg bg-slate-900 p-0.5">
+                <div className="grid grid-cols-4 gap-1 rounded-lg bg-[#0F172A] p-0.5">
                   {TURN_TIMERS.map((tm) => (
                     <button
                       key={tm.sec}
                       type="button"
                       disabled={!isHost}
                       onClick={() => client.updateSettings({ turnTimerSec: tm.sec })}
-                      className={`rounded py-1 text-[10px] font-bold ${
+                      className={`rounded py-1 text-[10px] font-semibold ${
                         room.turnTimerSec === tm.sec
-                          ? 'bg-sky-400 text-slate-950'
+                          ? 'bg-[#D4A351] text-[#0B1120]'
                           : 'text-slate-300'
                       }`}
                     >
@@ -837,7 +841,7 @@ export const MultiplayerLobby: React.FC<MultiplayerLobbyProps> = ({
 
           {/* Quick Featured Nations Pick */}
           <div>
-            <div className="mb-1 text-[10px] font-bold uppercase tracking-wider text-amber-300">
+            <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
               Hızlı Ülke Seç (veya Haritaya Tıkla)
             </div>
             <div className="flex flex-wrap gap-1">
@@ -854,10 +858,10 @@ export const MultiplayerLobby: React.FC<MultiplayerLobbyProps> = ({
                     onClick={() => handlePickNation(nid)}
                     className={`flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-semibold transition ${
                       isMine
-                        ? 'border-amber-300 bg-amber-400/20 text-amber-100'
+                        ? 'border-[#D4A351]/60 bg-[#D4A351]/15 text-[#D4A351]'
                         : takenName
-                          ? 'cursor-not-allowed border-slate-800 bg-slate-900/40 text-slate-500 line-through'
-                          : 'border-slate-700 bg-slate-900 text-slate-200 hover:border-slate-500'
+                          ? 'cursor-not-allowed border-white/[0.04] bg-[#0F172A]/60 text-slate-500 line-through'
+                          : 'border-white/[0.06] bg-[#182235] text-slate-200 hover:border-white/[0.15]'
                     }`}
                   >
                     <span className="h-2 w-2 rounded-full" style={{ backgroundColor: nat.color }} />
@@ -869,8 +873,8 @@ export const MultiplayerLobby: React.FC<MultiplayerLobbyProps> = ({
           </div>
 
           {/* Player Roster (2–8) */}
-          <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 space-y-1.5">
-            <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-400">
+          <div className="space-y-1.5 rounded-xl border border-white/[0.06] bg-[#182235] p-3">
+            <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-slate-400">
               <span>Oyuncular ({room.players.length}/8)</span>
               <span>Ülke & Durum</span>
             </div>
@@ -879,36 +883,36 @@ export const MultiplayerLobby: React.FC<MultiplayerLobbyProps> = ({
               return (
                 <div
                   key={p.id}
-                  className="flex items-center justify-between rounded-lg bg-slate-900/90 px-2.5 py-1.5 text-xs"
+                  className="flex items-center justify-between rounded-lg bg-[#0F172A]/90 px-2.5 py-1.5 text-xs"
                 >
                   <div className="flex items-center gap-1.5">
-                    {p.id === room.hostId && <Crown className="h-3.5 w-3.5 text-amber-400" />}
-                    <span className="font-bold text-white">
+                    {p.id === room.hostId && <Crown className="h-3.5 w-3.5 text-[#D4A351]" />}
+                    <span className="font-semibold text-white">
                       {p.name}
-                      {p.id === playerId && <span className="ml-1 text-[10px] text-amber-300">(Sen)</span>}
+                      {p.id === playerId && <span className="ml-1 text-[10px] text-[#D4A351]">(Sen)</span>}
                     </span>
                   </div>
                   <div className="flex items-center gap-2">
                     {nat ? (
-                      <span className="flex items-center gap-1 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-semibold text-slate-200">
+                      <span className="flex items-center gap-1 rounded bg-[#182235] px-1.5 py-0.5 text-[10px] font-medium text-slate-200">
                         <span className="h-2 w-2 rounded-full" style={{ backgroundColor: nat.color }} />
                         {nat.name}
                       </span>
                     ) : (
-                      <span className="text-[10px] text-orange-300">Ülke seçiyor...</span>
+                      <span className="text-[10px] text-[#D4A351]">Ülke seçiyor...</span>
                     )}
                     {isHost && p.id !== playerId && (
                       <button
                         type="button"
                         onClick={() => client.kickPlayer(p.id)}
                         title="Oyuncuyu Odadan Çıkar"
-                        className="rounded bg-rose-500/20 p-1 text-rose-300 hover:bg-rose-500 hover:text-white"
+                        className="rounded bg-[#EF4444]/15 p-1 text-[#EF4444] hover:bg-[#EF4444] hover:text-white"
                       >
                         <UserMinus className="h-3 w-3" />
                       </button>
                     )}
                     {(p.id === room.hostId || p.ready) && (
-                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+                      <CheckCircle2 className="h-3.5 w-3.5 text-[#10B981]" />
                     )}
                   </div>
                 </div>
@@ -917,9 +921,9 @@ export const MultiplayerLobby: React.FC<MultiplayerLobbyProps> = ({
           </div>
 
           {/* Lobby Chat */}
-          <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-2.5">
-            <div className="mb-1 flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-              <MessageSquare className="h-3 w-3 text-amber-400" /> Lobi Sohbeti
+          <div className="rounded-xl border border-white/[0.06] bg-[#182235] p-2.5">
+            <div className="mb-1 flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+              <MessageSquare className="h-3 w-3 text-[#D4A351]" /> Lobi Sohbeti
             </div>
             <div className="max-h-24 space-y-1 overflow-y-auto text-[11px]">
               {chatMessages.length === 0 ? (
@@ -927,7 +931,7 @@ export const MultiplayerLobby: React.FC<MultiplayerLobbyProps> = ({
               ) : (
                 chatMessages.slice(-10).map((m) => (
                   <div key={m.id}>
-                    <strong className="text-amber-200">{m.fromName}:</strong>{' '}
+                    <strong className="text-[#D4A351]">{m.fromName}:</strong>{' '}
                     <span className="text-slate-200">{m.text}</span>
                   </div>
                 ))
@@ -947,11 +951,11 @@ export const MultiplayerLobby: React.FC<MultiplayerLobbyProps> = ({
                 value={chatInput}
                 onChange={(e) => setChatInput(e.target.value)}
                 placeholder="Mesaj..."
-                className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-white focus:border-amber-400 focus:outline-none"
+                className="min-w-0 flex-1 rounded-lg border border-white/[0.08] bg-[#0F172A] px-2 py-1 text-[11px] text-white focus:border-[#D4A351] focus:outline-none"
               />
               <button
                 type="submit"
-                className="rounded-lg bg-amber-400 px-2 py-1 text-slate-950 hover:bg-amber-300"
+                className="rounded-lg bg-[#D4A351] px-2 py-1 text-[#0B1120] hover:bg-[#E0B468]"
               >
                 <Send className="h-3 w-3" />
               </button>
@@ -960,37 +964,37 @@ export const MultiplayerLobby: React.FC<MultiplayerLobbyProps> = ({
         </div>
 
         {/* Bottom CTA */}
-        <div className="shrink-0 border-t border-amber-400/15 bg-[#080f22] p-3.5">
+        <div className="shrink-0 border-t border-white/[0.08] bg-[#0F172A] p-3.5">
           {isHost ? (
             <button
               type="button"
               disabled={!allReady}
               onClick={handleHostStart}
-              className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-amber-400 via-yellow-400 to-amber-500 px-5 py-3 text-sm font-extrabold text-slate-950 shadow-lg transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-45"
+              className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#D4A351] px-5 py-3 text-sm font-bold text-[#0B1120] transition hover:bg-[#E0B468] disabled:cursor-not-allowed disabled:opacity-45"
             >
-              <Play className="h-4 w-4 fill-slate-950" />
-              {allReady ? 'ÇOK OYUNCULU KAMPANYAYI BAŞLAT' : 'Tüm Oyuncular Ülke Seçip Hazır Olmalı'}
+              <Play className="h-4 w-4 fill-[#0B1120]" />
+              {allReady ? 'Çok Oyunculu Kampanyayı Başlat' : 'Tüm Oyuncular Ülke Seçip Hazır Olmalı'}
             </button>
           ) : (
             <button
               type="button"
               disabled={!me?.nationId}
               onClick={() => client.updateMember({ ready: !me?.ready })}
-              className={`flex w-full items-center justify-center gap-2 rounded-xl px-5 py-3 text-sm font-extrabold transition disabled:opacity-40 ${
+              className={`flex w-full items-center justify-center gap-2 rounded-xl px-5 py-3 text-sm font-bold transition disabled:opacity-40 ${
                 me?.ready
-                  ? 'border border-emerald-400 bg-emerald-500/20 text-emerald-200'
-                  : 'bg-emerald-400 text-slate-950 hover:bg-emerald-300'
+                  ? 'border border-[#10B981]/50 bg-[#10B981]/15 text-[#10B981]'
+                  : 'bg-[#10B981] text-[#0B1120] hover:bg-emerald-400'
               }`}
             >
               <CheckCircle2 className="h-4 w-4" />
-              {me?.ready ? 'HAZIRIM ✓ (Host Bekleniyor)' : 'HAZIRIM'}
+              {me?.ready ? 'Hazırım ✓ (Host Bekleniyor)' : 'Hazırım'}
             </button>
           )}
         </div>
       </div>
 
       {/* Right Interactive Map Picker */}
-      <div className="relative min-h-[340px] flex-1 overflow-hidden bg-[#060b18]">
+      <div className="relative min-h-[340px] flex-1 overflow-hidden bg-[#0B1220]">
         <canvas
           ref={canvasRef}
           onMouseDown={handleCanvasMouseDown}
@@ -1007,13 +1011,13 @@ export const MultiplayerLobby: React.FC<MultiplayerLobbyProps> = ({
           onWheel={handleCanvasWheel}
           className="h-full w-full cursor-grab active:cursor-grabbing"
         />
-        <div className="pointer-events-none absolute left-4 top-4 rounded-lg border border-amber-400/25 bg-[#070d1c]/92 px-3 py-1.5 text-xs text-slate-200">
+        <div className="pointer-events-none absolute left-4 top-4 rounded-lg border border-white/[0.08] bg-[#131B2E]/92 px-3 py-1.5 text-xs text-slate-300 backdrop-blur-md">
           Haritadan oynamak istediğin ülkeye tıkla • Her oyuncu farklı bir devlet yönetir
         </div>
         <div
           ref={hoverLabelRef}
           style={{ display: 'none' }}
-          className="pointer-events-none absolute bottom-4 left-4 rounded-lg border border-amber-300/40 bg-[#070d1c]/95 px-3 py-1.5 text-xs font-semibold text-amber-100 shadow-lg"
+          className="pointer-events-none absolute bottom-4 left-4 rounded-lg border border-white/[0.1] bg-[#131B2E]/95 px-3 py-1.5 text-xs font-semibold text-white shadow-lg backdrop-blur-md"
         />
       </div>
     </div>

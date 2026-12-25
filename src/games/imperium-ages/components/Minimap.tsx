@@ -96,7 +96,7 @@ export const Minimap: React.FC<MinimapProps> = ({
   return (
     <div
       onClick={handleClick}
-      className="relative cursor-pointer overflow-hidden rounded-xl border border-amber-400/40 bg-[#060e1f] shadow-2xl transition hover:border-amber-300"
+      className="relative cursor-pointer overflow-hidden rounded-xl border border-white/[0.1] bg-[#0F172A] shadow-2xl transition hover:border-[#D4A351]/50"
       style={{ width: MINI_W, height: MINI_H }}
       title="Haritada hızla ışınlanmak için tıkla"
     >
@@ -107,7 +107,7 @@ export const Minimap: React.FC<MinimapProps> = ({
         height={MINI_H}
         className="pointer-events-none absolute inset-0 h-full w-full"
       />
-      <div className="pointer-events-none absolute bottom-1 right-1.5 rounded bg-slate-950/75 px-1 py-0.5 text-[8px] font-bold uppercase tracking-wider text-amber-200/80">
+      <div className="pointer-events-none absolute bottom-1 right-1.5 rounded bg-[#0F172A]/85 px-1.5 py-0.5 text-[8px] font-semibold uppercase tracking-wider text-slate-300">
         Dünya
       </div>
     </div>

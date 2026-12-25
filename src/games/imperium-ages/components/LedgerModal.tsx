@@ -116,17 +116,17 @@ export const LedgerModal: React.FC<LedgerModalProps> = ({ state, onSelectNation,
   const latest = points[points.length - 1];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/82 p-4 backdrop-blur-md">
-      <div className="flex h-[min(86vh,720px)] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-amber-400/40 bg-[#081024] text-slate-100 shadow-2xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#060A14]/82 p-4 backdrop-blur-md">
+      <div className="flex h-[min(86vh,720px)] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-white/[0.1] bg-[#0F172A] text-slate-100 shadow-2xl">
         {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-400/20 bg-[#0b152c] px-5 py-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] bg-[#131B2E] px-5 py-3.5">
           <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-amber-400/40 bg-amber-400/15 text-amber-300">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#D4A351]/35 bg-[#D4A351]/12 text-[#D4A351]">
               <BarChart3 className="h-5 w-5" />
             </div>
             <div>
-              <h2 className="font-serif text-base font-bold text-amber-100">
-                İmparatorluk Devlet Defteri & Canlı Grafikler
+              <h2 className="text-base font-bold text-white">
+                Devlet Defteri & Dünya Ülkeleri
               </h2>
               <p className="text-[11px] text-slate-400">
                 Ekonomi Döngüsü:{' '}
@@ -136,12 +136,12 @@ export const LedgerModal: React.FC<LedgerModalProps> = ({ state, onSelectNation,
           </div>
 
           <div className="flex items-center gap-2">
-            <div className="flex rounded-lg border border-slate-700 bg-slate-950 p-0.5 text-xs">
+            <div className="flex rounded-lg border border-white/[0.08] bg-[#0F172A] p-0.5 text-xs">
               <button
                 type="button"
                 onClick={() => setTab('charts')}
-                className={`rounded-md px-3 py-1 font-bold transition ${
-                  tab === 'charts' ? 'bg-amber-400 text-slate-950' : 'text-slate-300 hover:text-white'
+                className={`rounded-md px-3 py-1 font-semibold transition ${
+                  tab === 'charts' ? 'bg-[#D4A351] text-[#0B1120]' : 'text-slate-300 hover:text-white'
                 }`}
               >
                 Canlı Grafikler
@@ -149,8 +149,8 @@ export const LedgerModal: React.FC<LedgerModalProps> = ({ state, onSelectNation,
               <button
                 type="button"
                 onClick={() => setTab('world')}
-                className={`rounded-md px-3 py-1 font-bold transition ${
-                  tab === 'world' ? 'bg-amber-400 text-slate-950' : 'text-slate-300 hover:text-white'
+                className={`rounded-md px-3 py-1 font-semibold transition ${
+                  tab === 'world' ? 'bg-[#D4A351] text-[#0B1120]' : 'text-slate-300 hover:text-white'
                 }`}
               >
                 Dünya Ülkeleri Tablosu
@@ -160,7 +160,7 @@ export const LedgerModal: React.FC<LedgerModalProps> = ({ state, onSelectNation,
             <button
               type="button"
               onClick={onClose}
-              className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+              className="rounded-lg p-1.5 text-slate-400 transition hover:bg-white/[0.08] hover:text-white"
             >
               <X className="h-5 w-5" />
             </button>
@@ -177,10 +177,10 @@ export const LedgerModal: React.FC<LedgerModalProps> = ({ state, onSelectNation,
                   key={m.id}
                   type="button"
                   onClick={() => setMetric(m.id)}
-                  className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold transition ${
+                  className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
                     metric === m.id
-                      ? 'border-amber-400 bg-amber-400/15 text-white'
-                      : 'border-slate-800 bg-slate-900/75 text-slate-400 hover:text-slate-200'
+                      ? 'border-[#D4A351]/60 bg-[#D4A351]/15 text-white'
+                      : 'border-white/[0.06] bg-[#182235] text-slate-400 hover:text-slate-200'
                   }`}
                 >
                   <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: m.color }} />
@@ -190,13 +190,13 @@ export const LedgerModal: React.FC<LedgerModalProps> = ({ state, onSelectNation,
             </div>
 
             {/* Live SVG Line Chart */}
-            <div className="rounded-2xl border border-slate-800 bg-slate-950/85 p-4">
+            <div className="rounded-xl border border-white/[0.08] bg-[#131B2E] p-4">
               <div className="mb-2 flex items-center justify-between text-xs">
-                <span className="font-serif text-sm font-bold" style={{ color: activeMetric.color }}>
+                <span className="text-sm font-bold" style={{ color: activeMetric.color }}>
                   {activeMetric.label} — Tarihsel Gelişim
                 </span>
                 {latest && (
-                  <span className="font-mono text-sm font-black text-white">
+                  <span className="font-mono text-sm font-bold text-white tabular-nums">
                     Güncel: {latest[metric].toLocaleString('tr-TR')}
                     {activeMetric.suffix ?? ''}
                   </span>
@@ -268,36 +268,36 @@ export const LedgerModal: React.FC<LedgerModalProps> = ({ state, onSelectNation,
             {/* KPI Summary Row */}
             {latest && (
               <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-                <div className="rounded-xl border border-slate-800 bg-slate-900/75 p-3">
+                <div className="rounded-xl border border-white/[0.06] bg-[#182235] p-3">
                   <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
-                    <Coins className="h-3.5 w-3.5 text-amber-400" /> Hazine
+                    <Coins className="h-3.5 w-3.5 text-[#D4A351]" /> Hazine
                   </div>
-                  <div className="mt-1 font-mono text-base font-black text-amber-200">
+                  <div className="mt-1 font-mono text-base font-bold text-[#D4A351] tabular-nums">
                     {latest.treasury.toLocaleString('tr-TR')}g
                   </div>
                 </div>
-                <div className="rounded-xl border border-slate-800 bg-slate-900/75 p-3">
+                <div className="rounded-xl border border-white/[0.06] bg-[#182235] p-3">
                   <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
-                    <TrendingUp className="h-3.5 w-3.5 text-emerald-400" /> Net Gelir
+                    <TrendingUp className="h-3.5 w-3.5 text-[#10B981]" /> Net Gelir
                   </div>
-                  <div className={`mt-1 font-mono text-base font-black ${latest.netIncome >= 0 ? 'text-emerald-300' : 'text-rose-400'}`}>
+                  <div className={`mt-1 font-mono text-base font-bold tabular-nums ${latest.netIncome >= 0 ? 'text-[#10B981]' : 'text-[#EF4444]'}`}>
                     {latest.netIncome >= 0 ? '+' : ''}
                     {latest.netIncome.toLocaleString('tr-TR')}g
                   </div>
                 </div>
-                <div className="rounded-xl border border-slate-800 bg-slate-900/75 p-3">
+                <div className="rounded-xl border border-white/[0.06] bg-[#182235] p-3">
                   <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
                     <Users className="h-3.5 w-3.5 text-sky-400" /> Nüfus
                   </div>
-                  <div className="mt-1 font-mono text-base font-black text-sky-200">
+                  <div className="mt-1 font-mono text-base font-bold text-white tabular-nums">
                     {(latest.population / 1_000_000).toFixed(2)}M
                   </div>
                 </div>
-                <div className="rounded-xl border border-slate-800 bg-slate-900/75 p-3">
+                <div className="rounded-xl border border-white/[0.06] bg-[#182235] p-3">
                   <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
-                    <Swords className="h-3.5 w-3.5 text-rose-400" /> Toplam Ordu
+                    <Swords className="h-3.5 w-3.5 text-[#EF4444]" /> Toplam Ordu
                   </div>
-                  <div className="mt-1 font-mono text-base font-black text-rose-200">
+                  <div className="mt-1 font-mono text-base font-bold text-white tabular-nums">
                     {latest.armies.toLocaleString('tr-TR')}
                   </div>
                 </div>
@@ -312,7 +312,7 @@ export const LedgerModal: React.FC<LedgerModalProps> = ({ state, onSelectNation,
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Ülke ara..."
-                className="w-60 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white"
+                className="w-60 rounded-lg border border-white/[0.08] bg-[#182235] px-3 py-1.5 text-xs text-white focus:border-[#D4A351] focus:outline-none"
               />
               <div className="flex flex-wrap items-center gap-1 text-[11px]">
                 <ArrowUpDown className="h-3.5 w-3.5 text-slate-400" />
@@ -329,8 +329,8 @@ export const LedgerModal: React.FC<LedgerModalProps> = ({ state, onSelectNation,
                     key={s.k}
                     type="button"
                     onClick={() => setSortBy(s.k)}
-                    className={`rounded-md px-2 py-1 font-bold ${
-                      sortBy === s.k ? 'bg-amber-400 text-slate-950' : 'bg-slate-900 text-slate-300'
+                    className={`rounded-md px-2.5 py-1 font-semibold transition ${
+                      sortBy === s.k ? 'bg-[#D4A351] text-[#0B1120]' : 'bg-[#182235] text-slate-300 hover:bg-white/[0.08]'
                     }`}
                   >
                     {s.l}
@@ -339,9 +339,9 @@ export const LedgerModal: React.FC<LedgerModalProps> = ({ state, onSelectNation,
               </div>
             </div>
 
-            <div className="min-h-0 flex-1 overflow-y-auto rounded-xl border border-slate-800">
+            <div className="min-h-0 flex-1 overflow-y-auto rounded-xl border border-white/[0.08] bg-[#131B2E]">
               <table className="w-full border-collapse text-left text-xs">
-                <thead className="sticky top-0 bg-[#0d1833] text-[10px] uppercase tracking-wider text-slate-400">
+                <thead className="sticky top-0 bg-[#182235] text-[10px] uppercase tracking-wider text-slate-400">
                   <tr>
                     <th className="px-3 py-2">#</th>
                     <th className="px-3 py-2">Ülke</th>
@@ -353,7 +353,7 @@ export const LedgerModal: React.FC<LedgerModalProps> = ({ state, onSelectNation,
                     <th className="px-3 py-2 text-right">Net Gelir</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-800/70">
+                <tbody className="divide-y divide-white/[0.05]">
                   {worldRows
                     .filter((r) => !search.trim() || r.name.toLowerCase().includes(search.toLowerCase()))
                     .slice(0, 80)
@@ -366,31 +366,31 @@ export const LedgerModal: React.FC<LedgerModalProps> = ({ state, onSelectNation,
                             onClose();
                           }
                         }}
-                        className={`cursor-pointer transition hover:bg-slate-800/60 ${
-                          r.id === state.playerNationId ? 'bg-amber-400/10' : ''
+                        className={`cursor-pointer transition hover:bg-white/[0.04] ${
+                          r.id === state.playerNationId ? 'bg-[#D4A351]/10' : ''
                         }`}
                       >
-                        <td className="px-3 py-2 font-mono text-slate-400">{idx + 1}</td>
+                        <td className="px-3 py-2 font-mono text-slate-500 tabular-nums">{idx + 1}</td>
                         <td className="px-3 py-2">
-                          <div className="flex items-center gap-2 font-bold text-white">
+                          <div className="flex items-center gap-2 font-semibold text-white">
                             <NationFlag nationId={r.id} color={r.color} name={r.name} size="xs" />
                             <span>{r.name}</span>
                           </div>
                         </td>
-                        <td className="px-3 py-2 text-[11px] font-semibold" style={{ color: r.ideologyColor }}>
+                        <td className="px-3 py-2 text-[11px] font-medium" style={{ color: r.ideologyColor }}>
                           {r.ideologyName}
                         </td>
-                        <td className="px-3 py-2 text-right font-mono font-bold text-amber-200">{r.cities}</td>
-                        <td className="px-3 py-2 text-right font-mono text-slate-200">
+                        <td className="px-3 py-2 text-right font-mono font-semibold text-[#D4A351] tabular-nums">{r.cities}</td>
+                        <td className="px-3 py-2 text-right font-mono text-slate-200 tabular-nums">
                           {r.economy.toLocaleString('tr-TR')}
                         </td>
-                        <td className="px-3 py-2 text-right font-mono text-sky-200">
+                        <td className="px-3 py-2 text-right font-mono text-slate-200 tabular-nums">
                           {(r.population / 1_000_000).toFixed(2)}M
                         </td>
-                        <td className="px-3 py-2 text-right font-mono text-violet-300">Sv.{r.tech}</td>
+                        <td className="px-3 py-2 text-right font-mono text-violet-300 tabular-nums">Sv.{r.tech}</td>
                         <td
-                          className={`px-3 py-2 text-right font-mono font-bold ${
-                            r.income >= 0 ? 'text-emerald-300' : 'text-rose-400'
+                          className={`px-3 py-2 text-right font-mono font-semibold tabular-nums ${
+                            r.income >= 0 ? 'text-[#10B981]' : 'text-[#EF4444]'
                           }`}
                         >
                           {r.income >= 0 ? '+' : ''}

@@ -154,17 +154,17 @@ export const CountryInfoModal: React.FC<CountryInfoModalProps> = ({
   const hasSpy = (player?.spyTargetIds ?? []).includes(nationId);
 
   return (
-    <aside className="pointer-events-auto absolute bottom-3 left-3 top-14 z-30 flex w-[294px] max-w-[calc(100vw-1.5rem)] flex-col overflow-hidden rounded-2xl border border-amber-400/40 bg-[#0a1228]/97 text-slate-100 shadow-2xl backdrop-blur-md">
-      {/* Top Banner (AoH2 Flag/Name Strip) */}
+    <aside className="pointer-events-auto absolute bottom-4 left-4 top-16 z-30 flex w-[296px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-xl border border-white/[0.08] bg-[#131B2E]/96 text-slate-100 shadow-2xl backdrop-blur-md">
+      {/* Top Banner */}
       <div
-        className="flex items-center justify-between gap-2 border-b border-amber-400/20 px-3 py-2.5"
-        style={{ background: `linear-gradient(120deg, ${nation.color}55 0%, #0d1935 80%)` }}
+        className="flex items-center justify-between gap-2 border-b border-white/[0.08] px-3.5 py-2.5"
+        style={{ background: `linear-gradient(120deg, ${nation.color}38 0%, #0F172A 82%)` }}
       >
         <div className="flex min-w-0 items-center gap-2">
           <NationFlag nationId={nation.id} color={nation.color} name={nation.name} size="lg" />
           <div className="min-w-0">
-            <h2 className="truncate font-serif text-sm font-bold text-amber-100">{nation.name}</h2>
-            <div className="truncate text-[10px] text-amber-200/80">
+            <h2 className="truncate text-sm font-bold text-white">{nation.name}</h2>
+            <div className="truncate text-[10px] text-slate-300">
               {provs.length} Şehir • İstikrar %{Math.round(nation.stability)}
               {rel && ` • İlişki ${rel.score >= 0 ? `+${rel.score}` : rel.score}`}
             </div>
@@ -173,7 +173,7 @@ export const CountryInfoModal: React.FC<CountryInfoModalProps> = ({
         <button
           type="button"
           onClick={onClose}
-          className="rounded-lg p-1 text-slate-300 hover:bg-slate-800/80 hover:text-white"
+          className="rounded-lg p-1 text-slate-400 transition hover:bg-white/[0.08] hover:text-white"
           aria-label="Kapat"
         >
           <X className="h-4 w-4" />
@@ -181,11 +181,11 @@ export const CountryInfoModal: React.FC<CountryInfoModalProps> = ({
       </div>
 
       <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto p-3 text-xs">
-        {/* Leader Portrait & Core Card (AoH2 Style) */}
-        <div className="flex items-center gap-2.5 rounded-xl border border-slate-800 bg-slate-950/70 p-2.5">
+        {/* Leader Portrait & Core Card */}
+        <div className="flex items-center gap-2.5 rounded-xl border border-white/[0.06] bg-[#182235] p-2.5">
           <div
-            className="flex h-16 w-14 shrink-0 items-center justify-center overflow-hidden rounded-lg border-2 shadow-md"
-            style={{ borderColor: nation.color, backgroundColor: `${nation.color}25` }}
+            className="flex h-16 w-14 shrink-0 items-center justify-center overflow-hidden rounded-lg border"
+            style={{ borderColor: `${nation.color}88`, backgroundColor: `${nation.color}20` }}
           >
             {photoUrl && !imgFailed ? (
               <img
@@ -195,21 +195,21 @@ export const CountryInfoModal: React.FC<CountryInfoModalProps> = ({
                 onError={() => setImgFailed(true)}
               />
             ) : (
-              <div className="flex flex-col items-center justify-center text-amber-100">
-                <Crown className="h-4 w-4 text-amber-300" />
-                <span className="font-serif text-xs font-bold">{initials || '★'}</span>
+              <div className="flex flex-col items-center justify-center text-slate-200">
+                <Crown className="h-4 w-4 text-[#D4A351]" />
+                <span className="text-xs font-bold">{initials || '★'}</span>
               </div>
             )}
           </div>
           <div className="min-w-0 flex-1 space-y-0.5">
-            <div className="truncate font-serif text-xs font-bold text-white">{leaderName}</div>
-            <div className="truncate text-[10px] text-amber-300/90">{leaderTitle}</div>
+            <div className="truncate text-xs font-bold text-white">{leaderName}</div>
+            <div className="truncate text-[10px] text-[#D4A351]">{leaderTitle}</div>
             <div className="flex items-center gap-1 text-[10px] text-slate-300">
-              <Crown className="h-3 w-3 text-amber-400" />
+              <Crown className="h-3 w-3 text-[#D4A351]" />
               <span className="truncate">{capitalName}</span>
             </div>
             <div className="text-[10px] text-slate-400">
-              {nation.ideology} • Ordu: <strong className="text-slate-200">{isPlayer ? totalArmy.toLocaleString('tr-TR') : getArmyStrengthTier(totalArmy)}</strong>
+              {nation.ideology} • Ordu: <strong className="font-mono text-slate-200 tabular-nums">{isPlayer ? totalArmy.toLocaleString('tr-TR') : getArmyStrengthTier(totalArmy)}</strong>
             </div>
           </div>
         </div>
@@ -278,9 +278,9 @@ export const CountryInfoModal: React.FC<CountryInfoModalProps> = ({
           </div>
         )}
 
-        {/* Clean 3-Tab Switcher for Foreign Countries (eliminates infinite scrolling!) */}
+        {/* Clean 3-Tab Switcher for Foreign Countries */}
         {!isPlayer && (
-          <div className="grid grid-cols-3 gap-1 rounded-xl border border-slate-800 bg-slate-950/80 p-1 text-[10px] font-bold">
+          <div className="grid grid-cols-3 gap-1 rounded-xl border border-white/[0.06] bg-[#0F172A] p-1 text-[10px] font-semibold">
             {(
               [
                 { id: 'overview' as const, label: 'Genel' },
@@ -294,8 +294,8 @@ export const CountryInfoModal: React.FC<CountryInfoModalProps> = ({
                 onClick={() => setSideTab(t.id)}
                 className={`rounded-lg py-1 transition ${
                   sideTab === t.id
-                    ? 'bg-amber-400 text-slate-950'
-                    : 'text-slate-400 hover:bg-slate-800 hover:text-white'
+                    ? 'bg-[#D4A351] text-[#0B1120]'
+                    : 'text-slate-400 hover:bg-white/[0.06] hover:text-white'
                 }`}
               >
                 {t.label}
@@ -307,39 +307,41 @@ export const CountryInfoModal: React.FC<CountryInfoModalProps> = ({
         {/* Compact Metrics Strip */}
         {(isPlayer || sideTab === 'overview') && (
         <div className="grid grid-cols-2 gap-1.5">
-          <div className="rounded-lg border border-slate-800 bg-slate-900/70 px-2 py-1.5">
+          <div className="rounded-lg border border-white/[0.06] bg-[#182235] px-2.5 py-1.5">
             <div className="flex items-center gap-1 text-[9px] uppercase text-slate-400">
               <Users className="h-3 w-3 text-sky-400" /> Nüfus
             </div>
-            <div className="font-mono text-xs font-bold text-sky-200">
-              {(fin.totalPopulation / 1000).toFixed(0)}K
+            <div className="font-mono text-xs font-bold text-white tabular-nums">
+              {fin.totalPopulation >= 1_000_000
+                ? `${(fin.totalPopulation / 1_000_000).toFixed(1)}M`
+                : `${Math.round(fin.totalPopulation / 1000)}K`}
             </div>
           </div>
-          <div className="rounded-lg border border-slate-800 bg-slate-900/70 px-2 py-1.5">
+          <div className="rounded-lg border border-white/[0.06] bg-[#182235] px-2.5 py-1.5">
             <div className="flex items-center gap-1 text-[9px] uppercase text-slate-400">
-              <Coins className="h-3 w-3 text-amber-400" /> Hazine / Tur
+              <Coins className="h-3 w-3 text-[#D4A351]" /> Hazine / Tur
             </div>
-            <div className="font-mono text-[11px] font-bold text-amber-200">
+            <div className="font-mono text-[11px] font-bold text-[#D4A351] tabular-nums">
               {Math.round(nation.treasury).toLocaleString('tr-TR')}g ({fin.netIncome >= 0 ? `+${Math.round(fin.netIncome)}` : Math.round(fin.netIncome)})
             </div>
           </div>
-          <div className="rounded-lg border border-slate-800 bg-slate-900/70 px-2 py-1.5">
+          <div className="rounded-lg border border-white/[0.06] bg-[#182235] px-2.5 py-1.5">
             <div className="flex items-center gap-1 text-[9px] uppercase text-slate-400">
-              <AlertTriangle className="h-3 w-3 text-orange-400" /> İsyan
+              <AlertTriangle className="h-3 w-3 text-[#D4A351]" /> Huzursuzluk
             </div>
             <div
-              className={`font-mono text-xs font-bold ${
-                avgUnrest >= 45 ? 'text-rose-400' : avgUnrest >= 20 ? 'text-amber-300' : 'text-emerald-300'
+              className={`font-mono text-xs font-bold tabular-nums ${
+                avgUnrest >= 45 ? 'text-[#EF4444]' : avgUnrest >= 20 ? 'text-[#D4A351]' : 'text-[#10B981]'
               }`}
             >
               %{avgUnrest}
             </div>
           </div>
-          <div className="rounded-lg border border-slate-800 bg-slate-900/70 px-2 py-1.5">
+          <div className="rounded-lg border border-white/[0.06] bg-[#182235] px-2.5 py-1.5">
             <div className="flex items-center gap-1 text-[9px] uppercase text-slate-400">
               <FlaskConical className="h-3 w-3 text-violet-400" /> Teknoloji
             </div>
-            <div className="font-mono text-xs font-bold text-violet-200">Sv. {nation.techLevel}</div>
+            <div className="font-mono text-xs font-bold text-white tabular-nums">Sv. {nation.techLevel}</div>
           </div>
         </div>
         )}
@@ -397,49 +399,49 @@ export const CountryInfoModal: React.FC<CountryInfoModalProps> = ({
               <button
                 type="button"
                 onClick={() => { onClose(); onOpenEmpire('economy'); }}
-                className="flex w-full items-center gap-2 rounded-lg border border-amber-400/35 bg-amber-400/15 px-2.5 py-1.5 text-left text-[11px] font-semibold text-amber-100 hover:bg-amber-400/25"
+                className="flex w-full items-center gap-2 rounded-lg border border-[#D4A351]/35 bg-[#D4A351]/12 px-2.5 py-1.5 text-left text-[11px] font-semibold text-[#D4A351] transition hover:bg-[#D4A351]/20"
               >
-                <Landmark className="h-3.5 w-3.5 text-amber-300" />
-                Ekonomi, Dev Projeler & Yönetim
+                <Landmark className="h-3.5 w-3.5" />
+                Ekonomi, Yatırım & Yönetim
               </button>
               <button
                 type="button"
-                onClick={() => { onClose(); onOpenEmpire('tech'); }}
-                className="flex w-full items-center gap-2 rounded-lg border border-slate-700/80 bg-slate-900/70 px-2.5 py-1.5 text-left text-[11px] font-semibold text-slate-100 hover:bg-slate-800"
+                onClick={() => { onClose(); onOpenEmpire('military'); }}
+                className="flex w-full items-center gap-2 rounded-lg border border-white/[0.06] bg-[#182235] px-2.5 py-1.5 text-left text-[11px] font-semibold text-slate-100 transition hover:bg-white/[0.08]"
               >
-                <FlaskConical className="h-3.5 w-3.5 text-violet-300" />
-                Teknoloji & Yasalar
+                <FlaskConical className="h-3.5 w-3.5 text-violet-400" />
+                Ordu & Teknoloji
               </button>
               <button
                 type="button"
-                onClick={() => { onClose(); onOpenEmpire('formables'); }}
-                className="flex w-full items-center gap-2 rounded-lg border border-slate-700/80 bg-slate-900/70 px-2.5 py-1.5 text-left text-[11px] font-semibold text-slate-100 hover:bg-slate-800"
+                onClick={() => { onClose(); onOpenEmpire('politics'); }}
+                className="flex w-full items-center gap-2 rounded-lg border border-white/[0.06] bg-[#182235] px-2.5 py-1.5 text-left text-[11px] font-semibold text-slate-100 transition hover:bg-white/[0.08]"
               >
-                <ScrollText className="h-3.5 w-3.5 text-sky-300" />
-                Devlet Kurma (Formables)
+                <ScrollText className="h-3.5 w-3.5 text-[#D4A351]" />
+                Politika, Rejim & Devlet Kurma
               </button>
               <button
                 type="button"
                 onClick={onUpgradeModernization}
-                className="flex w-full items-center justify-between gap-2 rounded-lg border border-rose-400/35 bg-rose-500/15 px-2.5 py-1.5 text-left text-[11px] font-semibold text-rose-100 hover:bg-rose-500/25"
+                className="flex w-full items-center justify-between gap-2 rounded-lg border border-white/[0.06] bg-[#182235] px-2.5 py-1.5 text-left text-[11px] font-semibold text-slate-100 transition hover:bg-white/[0.08]"
               >
-                <span>⚔ Ordu Modernizasyonu</span>
-                <span className="font-mono text-[10px]">Sv.{nation.armyModernization ?? 0}/5</span>
+                <span>Ordu Modernizasyonu</span>
+                <span className="font-mono text-[10px] text-[#D4A351]">Sv.{nation.armyModernization ?? 0}/5</span>
               </button>
               <button
                 type="button"
                 onClick={onNationalDevelopment}
-                className="flex w-full items-center gap-2 rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-1.5 text-left text-[11px] font-semibold text-emerald-100 hover:bg-emerald-500/25"
+                className="flex w-full items-center gap-2 rounded-lg border border-white/[0.06] bg-[#182235] px-2.5 py-1.5 text-left text-[11px] font-semibold text-[#10B981] transition hover:bg-white/[0.08]"
               >
-                📈 Ulusal Kalkınma Kampanyası
+                Ulusal Kalkınma Kampanyası
               </button>
               <button
                 type="button"
                 onClick={onBuildNuke}
-                className="flex w-full items-center justify-between gap-2 rounded-lg border border-amber-400/45 bg-amber-500/15 px-2.5 py-1.5 text-left text-[11px] font-bold text-amber-100 hover:bg-amber-500/25"
+                className="flex w-full items-center justify-between gap-2 rounded-lg border border-white/[0.06] bg-[#182235] px-2.5 py-1.5 text-left text-[11px] font-semibold text-slate-100 transition hover:bg-white/[0.08]"
               >
-                <span>☢ Nükleer Bomba Üret</span>
-                <span className="font-mono text-[10px] text-amber-300">Stok: {nation.nukes ?? 0}</span>
+                <span>Nükleer Bomba Üret</span>
+                <span className="font-mono text-[10px] text-[#D4A351]">Stok: {nation.nukes ?? 0}</span>
               </button>
             </div>
           ) : (
@@ -452,17 +454,17 @@ export const CountryInfoModal: React.FC<CountryInfoModalProps> = ({
                     onClose();
                     onOpenPeace(warWithMe.id);
                   }}
-                  className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-amber-400 to-yellow-400 py-2 text-xs font-extrabold text-slate-950 shadow hover:brightness-110"
+                  className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#D4A351] py-2 text-xs font-bold text-[#0B1120] transition hover:bg-[#E0B468]"
                 >
-                  🕊 Harita Üzerinde Barış Konferansı
+                  Harita Üzerinde Barış Konferansı
                 </button>
               ) : (
                 <button
                   type="button"
                   onClick={() => onDeclareWar(nationId)}
-                  className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-rose-500/60 bg-rose-600/30 py-2 text-xs font-extrabold text-rose-100 hover:bg-rose-600/45"
+                  className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-[#EF4444]/45 bg-[#EF4444]/15 py-2 text-xs font-bold text-[#EF4444] transition hover:bg-[#EF4444]/25"
                 >
-                  <Swords className="h-3.5 w-3.5" /> SAVAŞ İLAN ET
+                  <Swords className="h-3.5 w-3.5" /> Savaş İlan Et
                 </button>
               )}
 

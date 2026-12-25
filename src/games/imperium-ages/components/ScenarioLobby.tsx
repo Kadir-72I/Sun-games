@@ -319,34 +319,34 @@ export const ScenarioLobby: React.FC<ScenarioLobbyProps> = ({
   const totalWorldCities = getWorldMap().provinces.length;
 
   return (
-    <div className="relative flex h-full w-full flex-col overflow-hidden bg-[#060b18] text-slate-100">
+    <div className="relative flex h-full w-full flex-col overflow-hidden bg-[#0F172A] text-slate-100">
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-amber-400/20 bg-[#080f22]/95 px-5 py-3 backdrop-blur-md">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] bg-[#131B2E] px-5 py-3">
         <div className="flex items-center gap-3">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-amber-400/40 bg-amber-500/15 text-amber-300 shadow-[0_0_20px_rgba(251,191,36,0.2)]">
+          <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#D4A351]/35 bg-[#D4A351]/12 text-[#D4A351]">
             <Crown className="h-5 w-5" />
           </div>
           <div>
-            <h1 className="font-serif text-lg font-bold tracking-wide text-amber-100">
-              IMPERIUM: ÇAĞLARIN TARİHİ <span className="text-xs font-sans text-amber-400">v4.1</span>
+            <h1 className="text-base font-bold tracking-wide text-white">
+              İMPERIUM: ÇAĞLARIN TARİHİ
             </h1>
             <p className="text-[11px] text-slate-400">
-              {totalWorldCities} Şehir • AI v4.1 • Gerçekçi Diplomasi & Barış • LAN Açık Odalar (2–8)
+              {totalWorldCities} Şehir • 6 Tarihsel Senaryo • Tek & Çok Oyunculu (2–8)
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5 rounded-xl border border-slate-700/70 bg-slate-900/70 p-1">
+        <div className="flex items-center gap-1 rounded-xl border border-white/[0.08] bg-[#0F172A] p-1">
           <button
             type="button"
             onClick={() => setTab('new')}
             className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
               tab === 'new'
-                ? 'bg-amber-400 text-slate-950 shadow'
-                : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                ? 'bg-[#D4A351] text-[#0B1120]'
+                : 'text-slate-300 hover:bg-white/[0.06] hover:text-white'
             }`}
           >
-            <Globe2 className="h-4 w-4" />
+            <Globe2 className="h-3.5 w-3.5" />
             Tek Oyunculu
           </button>
           <button
@@ -357,11 +357,11 @@ export const ScenarioLobby: React.FC<ScenarioLobbyProps> = ({
             }}
             className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
               tab === 'mp'
-                ? 'bg-amber-400 text-slate-950 shadow'
-                : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                ? 'bg-[#D4A351] text-[#0B1120]'
+                : 'text-slate-300 hover:bg-white/[0.06] hover:text-white'
             }`}
           >
-            <Users className="h-4 w-4" />
+            <Users className="h-3.5 w-3.5" />
             Çok Oyunculu (2–8)
           </button>
           <button
@@ -369,11 +369,11 @@ export const ScenarioLobby: React.FC<ScenarioLobbyProps> = ({
             onClick={() => setTab('saves')}
             className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
               tab === 'saves'
-                ? 'bg-amber-400 text-slate-950 shadow'
-                : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                ? 'bg-[#D4A351] text-[#0B1120]'
+                : 'text-slate-300 hover:bg-white/[0.06] hover:text-white'
             }`}
           >
-            <FolderOpen className="h-4 w-4" />
+            <FolderOpen className="h-3.5 w-3.5" />
             Kayıtlar ({savedSlotsCount}/3)
           </button>
           <button
@@ -382,17 +382,17 @@ export const ScenarioLobby: React.FC<ScenarioLobbyProps> = ({
               setEditingDef(null);
               setEditorOpen(true);
             }}
-            className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500/20"
+            className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-slate-300 transition hover:bg-white/[0.06] hover:text-white"
           >
-            <Paintbrush className="h-4 w-4" />
+            <Paintbrush className="h-3.5 w-3.5 text-[#10B981]" />
             Editör
           </button>
           <button
             type="button"
             onClick={() => setAchievementsOpen(true)}
-            className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-amber-300 transition hover:bg-amber-400/20"
+            className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-[#D4A351] transition hover:bg-white/[0.06]"
           >
-            <Trophy className="h-4 w-4" />
+            <Trophy className="h-3.5 w-3.5" />
             {saveData.unlockedAchievements.length}/{IMPERIUM_ACHIEVEMENTS.length}
           </button>
         </div>
@@ -415,12 +415,12 @@ export const ScenarioLobby: React.FC<ScenarioLobbyProps> = ({
       ) : tab === 'new' ? (
         <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[360px_1fr]">
           {/* Left Column */}
-          <div className="flex min-h-0 flex-col border-r border-amber-400/15 bg-[#091124]/95">
+          <div className="flex min-h-0 flex-col border-r border-white/[0.08] bg-[#131B2E]">
             <div className="min-h-0 flex-1 space-y-3.5 overflow-y-auto p-4">
               {/* 1. Scenario */}
               <div>
-                <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-amber-300/90">
-                  <Calendar className="h-3.5 w-3.5" />
+                <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  <Calendar className="h-3.5 w-3.5 text-[#D4A351]" />
                   1. Tarihsel Senaryo
                 </div>
                 <div className="grid grid-cols-2 gap-1.5">
@@ -436,23 +436,23 @@ export const ScenarioLobby: React.FC<ScenarioLobbyProps> = ({
                         }}
                         className={`rounded-xl border p-2 text-left transition ${
                           active
-                            ? 'border-amber-400 bg-amber-400/15 shadow-[0_0_14px_rgba(251,191,36,0.16)]'
-                            : 'border-slate-700/70 bg-slate-900/60 hover:border-slate-500'
+                            ? 'border-[#D4A351]/60 bg-[#D4A351]/12'
+                            : 'border-white/[0.06] bg-[#182235] hover:border-white/[0.14]'
                         }`}
                       >
                         <div className="flex items-center justify-between">
-                          <span className="font-serif text-sm font-bold text-amber-200">
+                          <span className={`text-sm font-bold ${active ? 'text-[#D4A351]' : 'text-white'}`}>
                             {s.id === '2026_alt'
                               ? '2026 ALT'
                               : s.id === 'shattered'
                                 ? 'PARÇALANMIŞ'
                                 : s.id}
                           </span>
-                          <span className="rounded bg-slate-800/80 px-1.5 py-0.5 text-[9px] text-slate-300">
+                          <span className="rounded bg-[#0F172A] px-1.5 py-0.5 text-[9px] text-slate-400">
                             {s.monthsPerTurn} Ay/Tur
                           </span>
                         </div>
-                        <div className="mt-0.5 text-[10px] font-medium text-slate-200 line-clamp-1">
+                        <div className="mt-0.5 line-clamp-1 text-[10px] font-medium text-slate-300">
                           {s.eraLabel}
                         </div>
                       </button>
@@ -463,8 +463,8 @@ export const ScenarioLobby: React.FC<ScenarioLobbyProps> = ({
                 {/* Custom Scenarios Created by User */}
                 {customScenarios.length > 0 && (
                   <div className="mt-2 space-y-1">
-                    <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-300">
-                      🗺️ Özel Senaryolarım ({customScenarios.length})
+                    <div className="text-[10px] font-semibold uppercase tracking-wider text-[#10B981]">
+                      Özel Senaryolarım ({customScenarios.length})
                     </div>
                     {customScenarios.map((cs) => {
                       const active = selectedCustomDef?.id === cs.id;
@@ -473,8 +473,8 @@ export const ScenarioLobby: React.FC<ScenarioLobbyProps> = ({
                           key={cs.id}
                           className={`flex items-center justify-between gap-1 rounded-lg border px-2.5 py-1.5 text-xs ${
                             active
-                              ? 'border-emerald-400 bg-emerald-500/15 text-emerald-100'
-                              : 'border-slate-800 bg-slate-900/70 text-slate-200'
+                              ? 'border-[#10B981]/50 bg-[#10B981]/12 text-emerald-100'
+                              : 'border-white/[0.06] bg-[#182235] text-slate-200'
                           }`}
                         >
                           <button
@@ -490,7 +490,7 @@ export const ScenarioLobby: React.FC<ScenarioLobbyProps> = ({
                               setEditingDef(cs);
                               setEditorOpen(true);
                             }}
-                            className="rounded px-1.5 py-0.5 text-[10px] text-sky-300 hover:bg-slate-800"
+                            className="rounded px-1.5 py-0.5 text-[10px] text-sky-300 hover:bg-white/[0.06]"
                           >
                             Düzenle
                           </button>
@@ -501,7 +501,7 @@ export const ScenarioLobby: React.FC<ScenarioLobbyProps> = ({
                               setCustomScenarios(next);
                               if (selectedCustomDef?.id === cs.id) setSelectedCustomDef(null);
                             }}
-                            className="rounded p-1 text-rose-400 hover:bg-slate-800"
+                            className="rounded p-1 text-[#EF4444] hover:bg-white/[0.06]"
                           >
                             <Trash2 className="h-3 w-3" />
                           </button>
@@ -511,7 +511,7 @@ export const ScenarioLobby: React.FC<ScenarioLobbyProps> = ({
                   </div>
                 )}
 
-                <p className="mt-1.5 rounded-lg border border-slate-800 bg-slate-950/60 p-2 text-[11px] leading-relaxed text-slate-300">
+                <p className="mt-1.5 rounded-lg border border-white/[0.06] bg-[#0F172A]/80 p-2 text-[11px] leading-relaxed text-slate-300">
                   {selectedCustomDef ? selectedCustomDef.description : scenario.description}
                 </p>
               </div>
@@ -519,20 +519,20 @@ export const ScenarioLobby: React.FC<ScenarioLobbyProps> = ({
               {/* 2. Difficulty & AI Aggression */}
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <div className="mb-1 flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                    <Shield className="h-3 w-3 text-amber-400" /> Zorluk
+                  <div className="mb-1 flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                    <Shield className="h-3 w-3 text-[#D4A351]" /> Zorluk
                   </div>
-                  <div className="grid grid-cols-3 gap-1 rounded-lg border border-slate-800 bg-slate-950/70 p-0.5">
+                  <div className="grid grid-cols-3 gap-1 rounded-lg border border-white/[0.06] bg-[#0F172A] p-0.5">
                     {(['normal', 'hard', 'legendary'] as const).map((d) => (
                       <button
                         key={d}
                         type="button"
                         onClick={() => setDifficulty(d)}
                         title={DIFFICULTY_META[d].desc}
-                        className={`rounded-md py-1 text-[10px] font-bold transition ${
+                        className={`rounded-md py-1 text-[10px] font-semibold transition ${
                           difficulty === d
-                            ? 'bg-amber-400 text-slate-950'
-                            : 'text-slate-300 hover:bg-slate-800'
+                            ? 'bg-[#D4A351] text-[#0B1120]'
+                            : 'text-slate-300 hover:bg-white/[0.06]'
                         }`}
                       >
                         {DIFFICULTY_META[d].name}
@@ -542,20 +542,20 @@ export const ScenarioLobby: React.FC<ScenarioLobbyProps> = ({
                 </div>
 
                 <div>
-                  <div className="mb-1 flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                    <Flame className="h-3 w-3 text-rose-400" /> AI Saldırganlık
+                  <div className="mb-1 flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                    <Flame className="h-3 w-3 text-[#EF4444]" /> AI Saldırganlık
                   </div>
-                  <div className="grid grid-cols-3 gap-1 rounded-lg border border-slate-800 bg-slate-950/70 p-0.5">
+                  <div className="grid grid-cols-3 gap-1 rounded-lg border border-white/[0.06] bg-[#0F172A] p-0.5">
                     {(['normal', 'high', 'chaos'] as const).map((a) => (
                       <button
                         key={a}
                         type="button"
                         onClick={() => setAiAggression(a)}
                         title={AI_AGGRESSION_META[a].desc}
-                        className={`rounded-md py-1 text-[10px] font-bold transition ${
+                        className={`rounded-md py-1 text-[10px] font-semibold transition ${
                           aiAggression === a
-                            ? 'bg-rose-500 text-white'
-                            : 'text-slate-300 hover:bg-slate-800'
+                            ? 'bg-[#EF4444] text-white'
+                            : 'text-slate-300 hover:bg-white/[0.06]'
                         }`}
                       >
                         {AI_AGGRESSION_META[a].name}
@@ -567,12 +567,12 @@ export const ScenarioLobby: React.FC<ScenarioLobbyProps> = ({
 
               {/* 3. Featured Nations */}
               <div>
-                <div className="mb-1.5 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-amber-300/90">
+                <div className="mb-1.5 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-slate-400">
                   <span className="flex items-center gap-1">
-                    <Sparkles className="h-3.5 w-3.5" />
+                    <Sparkles className="h-3.5 w-3.5 text-[#D4A351]" />
                     2. Öne Çıkan Devletler
                   </span>
-                  <span className="text-[10px] font-normal normal-case text-slate-400">
+                  <span className="text-[10px] font-normal normal-case text-slate-500">
                     veya haritadan seç
                   </span>
                 </div>
@@ -588,8 +588,8 @@ export const ScenarioLobby: React.FC<ScenarioLobbyProps> = ({
                         onClick={() => focusNation(nid)}
                         className={`flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] font-medium transition ${
                           active
-                            ? 'border-amber-300 bg-amber-400/20 text-amber-100'
-                            : 'border-slate-700/70 bg-slate-900/70 text-slate-300 hover:border-slate-500 hover:text-white'
+                            ? 'border-[#D4A351]/60 bg-[#D4A351]/15 text-[#D4A351]'
+                            : 'border-white/[0.06] bg-[#182235] text-slate-300 hover:border-white/[0.15] hover:text-white'
                         }`}
                       >
                         <NationFlag nationId={nat.id} color={nat.color} name={nat.name} size="xs" />
@@ -602,46 +602,46 @@ export const ScenarioLobby: React.FC<ScenarioLobbyProps> = ({
 
               {/* Selected Nation Dossier */}
               {selectedNation && (
-                <div className="rounded-xl border border-amber-400/30 bg-slate-950/80 p-3">
+                <div className="rounded-xl border border-white/[0.08] bg-[#182235] p-3">
                   <div className="flex items-center gap-2.5">
                     <span
-                      className="h-5 w-5 shrink-0 rounded-md border border-amber-200/50 shadow"
+                      className="h-5 w-5 shrink-0 rounded-md border border-white/25"
                       style={{ backgroundColor: selectedNation.color }}
                     />
                     <div className="min-w-0">
-                      <div className="truncate font-serif text-sm font-bold text-white">
+                      <div className="truncate text-sm font-bold text-white">
                         {selectedNation.name}
                       </div>
-                      <div className="text-[10px] text-amber-300/80">
+                      <div className="text-[10px] text-slate-400">
                         {selectedNation.ideology} • Teknoloji Sv.{selectedNation.techLevel}
                       </div>
                     </div>
                   </div>
 
                   <div className="mt-2.5 grid grid-cols-2 gap-1.5 text-[11px]">
-                    <div className="rounded-lg bg-slate-900/80 px-2.5 py-1.5">
+                    <div className="rounded-lg bg-[#0F172A]/80 px-2.5 py-1.5">
                       <div className="text-[10px] text-slate-400">Şehir Sayısı</div>
-                      <div className="font-semibold tabular-nums text-white">{selectedProvs.length} Şehir</div>
+                      <div className="font-mono font-semibold tabular-nums text-white">{selectedProvs.length} Şehir</div>
                     </div>
-                    <div className="rounded-lg bg-slate-900/80 px-2.5 py-1.5">
+                    <div className="rounded-lg bg-[#0F172A]/80 px-2.5 py-1.5">
                       <div className="flex items-center gap-1 text-[10px] text-slate-400">
-                        <Swords className="h-3 w-3 text-rose-400" /> Ordu
+                        <Swords className="h-3 w-3 text-[#EF4444]" /> Ordu
                       </div>
-                      <div className="font-semibold tabular-nums text-rose-200">
+                      <div className="font-mono font-semibold tabular-nums text-slate-100">
                         {selectedArmy.toLocaleString('tr-TR')}
                       </div>
                     </div>
-                    <div className="rounded-lg bg-slate-900/80 px-2.5 py-1.5">
+                    <div className="rounded-lg bg-[#0F172A]/80 px-2.5 py-1.5">
                       <div className="flex items-center gap-1 text-[10px] text-slate-400">
-                        <Coins className="h-3 w-3 text-amber-400" /> Hazine
+                        <Coins className="h-3 w-3 text-[#D4A351]" /> Hazine
                       </div>
-                      <div className="font-semibold tabular-nums text-amber-200">
-                        {selectedNation.treasury.toLocaleString('tr-TR')} Altın
+                      <div className="font-mono font-semibold tabular-nums text-[#D4A351]">
+                        {selectedNation.treasury.toLocaleString('tr-TR')}g
                       </div>
                     </div>
-                    <div className="rounded-lg bg-slate-900/80 px-2.5 py-1.5">
+                    <div className="rounded-lg bg-[#0F172A]/80 px-2.5 py-1.5">
                       <div className="text-[10px] text-slate-400">İnsan Gücü</div>
-                      <div className="font-semibold tabular-nums text-sky-200">
+                      <div className="font-mono font-semibold tabular-nums text-slate-100">
                         {(selectedNation.manpower / 1000).toFixed(1)}K
                       </div>
                     </div>
@@ -651,7 +651,7 @@ export const ScenarioLobby: React.FC<ScenarioLobbyProps> = ({
             </div>
 
             {/* Pinned Start Button */}
-            <div className="shrink-0 border-t border-amber-400/15 bg-[#080f22] p-3.5">
+            <div className="shrink-0 border-t border-white/[0.08] bg-[#0F172A] p-3.5">
               <button
                 type="button"
                 onClick={() => {
@@ -662,16 +662,16 @@ export const ScenarioLobby: React.FC<ScenarioLobbyProps> = ({
                     onStartCampaign(scenarioId, selectedNation.id, difficulty, aiAggression);
                   }
                 }}
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-amber-400 via-yellow-400 to-amber-500 px-5 py-3 text-sm font-extrabold tracking-wide text-slate-950 shadow-[0_0_24px_rgba(251,191,36,0.35)] transition hover:brightness-110 active:scale-[0.99]"
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#D4A351] px-5 py-3 text-sm font-bold text-[#0B1120] transition hover:bg-[#E0B468] active:scale-[0.99]"
               >
-                <Play className="h-4 w-4 fill-slate-950" />
-                KAMPANYAYA BAŞLA
+                <Play className="h-4 w-4 fill-[#0B1120]" />
+                Kampanyaya Başla
               </button>
             </div>
           </div>
 
           {/* Right Column: Live World Preview */}
-          <div className="relative min-h-[340px] flex-1 overflow-hidden bg-[#060b18]">
+          <div className="relative min-h-[340px] flex-1 overflow-hidden bg-[#0B1220]">
             <canvas
               ref={canvasRef}
               onMouseDown={handleCanvasMouseDown}
@@ -688,13 +688,13 @@ export const ScenarioLobby: React.FC<ScenarioLobbyProps> = ({
               onWheel={handleCanvasWheel}
               className="h-full w-full cursor-grab active:cursor-grabbing"
             />
-            <div className="pointer-events-none absolute left-4 top-4 rounded-lg border border-amber-400/25 bg-[#070d1c]/92 px-3 py-1.5 text-xs text-slate-200">
+            <div className="pointer-events-none absolute left-4 top-4 rounded-lg border border-white/[0.08] bg-[#131B2E]/92 px-3 py-1.5 text-xs text-slate-300 backdrop-blur-md">
               Yakınlaşınca şehir sınırlarını gör • Herhangi bir devlete tıklayıp oyna
             </div>
             <div
               ref={hoverLabelRef}
               style={{ display: 'none' }}
-              className="pointer-events-none absolute bottom-4 left-4 rounded-lg border border-amber-300/40 bg-[#070d1c]/95 px-3 py-1.5 text-xs font-semibold text-amber-100 shadow-lg"
+              className="pointer-events-none absolute bottom-4 left-4 rounded-lg border border-white/[0.1] bg-[#131B2E]/95 px-3 py-1.5 text-xs font-semibold text-white shadow-lg backdrop-blur-md"
             />
           </div>
         </div>
@@ -702,10 +702,10 @@ export const ScenarioLobby: React.FC<ScenarioLobbyProps> = ({
         <div className="flex flex-1 items-center justify-center p-6">
           <div className="w-full max-w-4xl space-y-4">
             <div className="text-center">
-              <h2 className="font-serif text-2xl font-bold text-amber-100">
+              <h2 className="text-xl font-bold text-white">
                 Kayıtlı Kampanyalar (3 Yuva)
               </h2>
-              <p className="mt-1 text-sm text-slate-400">
+              <p className="mt-1 text-xs text-slate-400">
                 Kayıtların Sun Games Yedekleme sistemiyle tam uyumludur.
               </p>
             </div>
@@ -716,19 +716,19 @@ export const ScenarioLobby: React.FC<ScenarioLobbyProps> = ({
                 return (
                   <div
                     key={slotId}
-                    className="flex flex-col justify-between rounded-2xl border border-amber-400/20 bg-[#0a1328]/90 p-5 shadow-xl"
+                    className="flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#131B2E] p-5 shadow-xl"
                   >
                     <div>
                       <div className="flex items-center justify-between">
-                        <span className="rounded-md bg-amber-400/15 px-2.5 py-0.5 text-xs font-bold text-amber-300">
-                          YUVA {slotId}
+                        <span className="rounded-md bg-[#D4A351]/15 px-2.5 py-0.5 text-xs font-semibold text-[#D4A351]">
+                          Yuva {slotId}
                         </span>
                         {slot && (
                           <button
                             type="button"
                             onClick={() => setSaveData(deleteSaveSlot(slotId))}
                             title="Kaydı Sil"
-                            className="rounded-lg p-1.5 text-slate-400 transition hover:bg-rose-500/20 hover:text-rose-300"
+                            className="rounded-lg p-1.5 text-slate-400 transition hover:bg-[#EF4444]/15 hover:text-[#EF4444]"
                           >
                             <Trash2 className="h-4 w-4" />
                           </button>
@@ -739,24 +739,24 @@ export const ScenarioLobby: React.FC<ScenarioLobbyProps> = ({
                         <div className="mt-4 space-y-2.5">
                           <div className="flex items-center gap-2.5">
                             <span
-                              className="h-4 w-4 rounded-sm border border-white/40"
+                              className="h-4 w-4 rounded-sm border border-white/30"
                               style={{ backgroundColor: slot.nationColor }}
                             />
-                            <span className="font-serif text-lg font-bold text-white">
+                            <span className="text-base font-bold text-white">
                               {slot.nationName}
                             </span>
                           </div>
-                          <div className="text-xs text-amber-300/90">{slot.scenarioName}</div>
+                          <div className="text-xs text-[#D4A351]">{slot.scenarioName}</div>
                           <div className="grid grid-cols-2 gap-2 pt-1 text-xs">
-                            <div className="rounded-lg bg-slate-900/80 p-2">
+                            <div className="rounded-lg bg-[#182235] p-2">
                               <div className="text-[10px] text-slate-400">Yıl / Tur</div>
-                              <div className="font-semibold tabular-nums text-white">
+                              <div className="font-mono font-semibold tabular-nums text-white">
                                 {slot.year} • T{slot.turn}
                               </div>
                             </div>
-                            <div className="rounded-lg bg-slate-900/80 p-2">
+                            <div className="rounded-lg bg-[#182235] p-2">
                               <div className="text-[10px] text-slate-400">Şehir</div>
-                              <div className="font-semibold tabular-nums text-white">
+                              <div className="font-mono font-semibold tabular-nums text-white">
                                 {slot.provincesOwned}
                               </div>
                             </div>
@@ -776,9 +776,9 @@ export const ScenarioLobby: React.FC<ScenarioLobbyProps> = ({
                       <button
                         type="button"
                         onClick={() => onLoadSave(structuredClone(slot.state))}
-                        className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-amber-400 px-4 py-2.5 text-sm font-bold text-slate-950 transition hover:bg-amber-300"
+                        className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-[#D4A351] px-4 py-2.5 text-sm font-bold text-[#0B1120] transition hover:bg-[#E0B468]"
                       >
-                        <Play className="h-4 w-4 fill-slate-950" />
+                        <Play className="h-4 w-4 fill-[#0B1120]" />
                         Devam Et
                       </button>
                     )}

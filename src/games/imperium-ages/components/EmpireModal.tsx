@@ -1,39 +1,44 @@
 import React, { useState } from 'react';
 import {
-  AlertTriangle,
   Award,
   Banknote,
+  BarChart3,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Coins,
   Crown,
   FlaskConical,
   Gavel,
-  GitBranch,
-  Landmark,
+  Globe2,
+  Handshake,
   Package,
   Plus,
+  Radiation,
   Shield,
   Sparkles,
+  Swords,
   TrendingUp,
-  UserCheck,
+  Users,
   X,
 } from 'lucide-react';
 import {
   calculateNationFinances,
   getInflationMultiplier,
   getNationProvinces,
+  getWarScoreFor,
   ownsRequiredCountry,
 } from '../engine';
 import {
   getDynamicResourcePrice,
+  getNationIdeology,
   getNationIdeologyId,
   getNationResourceSummary,
 } from '../expansionEngine';
 import {
-  BUILDINGS,
+  ARMY_DOCTRINES,
   ECONOMIC_CYCLE_META,
   FORMABLE_NATIONS,
-  formatNationNameForIdeology,
   IDEOLOGIES,
   LAWS,
   LEGACY_PERKS,
@@ -43,6 +48,7 @@ import {
 } from '../scenarios';
 import type {
   AdvisorRole,
+  ArmyDoctrine,
   BuildingId,
   FocusBranch,
   FocusId,
@@ -54,10 +60,13 @@ import type {
   ResourceType,
   TechAllocation,
 } from '../types';
-import { TURKISH_COUNTRY_NAMES } from '../worldMap';
+import { NationFlag } from './NationFlag';
 
 export type EmpireModalTab =
   | 'economy'
+  | 'military'
+  | 'politics'
+  | 'diplomacy'
   | 'bulk'
   | 'focus'
   | 'resources'
@@ -65,6 +74,15 @@ export type EmpireModalTab =
   | 'tech'
   | 'laws'
   | 'formables';
+
+type CoreTab = 'economy' | 'military' | 'politics' | 'diplomacy';
+
+function normalizeTab(t: EmpireModalTab): CoreTab {
+  if (t === 'military' || t === 'tech') return 'military';
+  if (t === 'politics' || t === 'focus' || t === 'laws' || t === 'formables' || t === 'legacy') return 'politics';
+  if (t === 'diplomacy') return 'diplomacy';
+  return 'economy';
+}
 
 interface EmpireModalProps {
   state: ImperiumGameState;
@@ -102,28 +120,35 @@ interface EmpireModalProps {
   onTradeMarket?: (resource: ResourceType, side: 'buy' | 'sell') => void;
   onIssueWarBond?: () => void;
   onToggleAutoInvest?: () => void;
+  // Optional hooks wired for the consolidated 4-tab view
+  onChangeDoctrine?: (doc: ArmyDoctrine) => void;
+  onModernizeArmy?: () => void;
+  onBuildNuke?: () => void;
+  onRespondOffer?: (offerId: string, accept: boolean) => void;
+  onOpenPeace?: (warId: string) => void;
+  onOpenCouncil?: () => void;
+  onOpenLedger?: () => void;
+  onOpenCountryInfo?: (nationId: string) => void;
   onClose: () => void;
 }
 
 const TECH_BRANCHES: { key: keyof TechAllocation; label: string; desc: string }[] = [
-  { key: 'military', label: 'Askeri Doktrin', desc: '+%8 Ordu Saldırı & Savunma Gücü' },
-  { key: 'economy', label: 'Ekonomi & Sanayi', desc: '+%7 Şehir Ekonomi Büyümesi & Yatırım' },
-  { key: 'taxation', label: 'Maliye & Vergi', desc: '+%5.5 Vergi Toplama Verimliliği' },
-  { key: 'population', label: 'Tarım & İnsan Gücü', desc: '+%8 Nüfus & İnsan Gücü Yenilenmesi' },
-  { key: 'administration', label: 'Devlet Yönetimi', desc: '-%4 Ordu Bakımı, -%0.1 Enflasyon & +4 Asimilasyon' },
+  { key: 'military', label: 'Askerî Doktrin', desc: '+%8 Ordu Saldırı & Savunma Gücü' },
+  { key: 'economy', label: 'Ekonomi & Sanayi', desc: '+%7 Şehir Ekonomi Büyümesi' },
+  { key: 'taxation', label: 'Maliye & Vergi', desc: '+%4 Vergi Toplama Verimliliği' },
+  { key: 'population', label: 'Tarım & İnsan Gücü', desc: '+%8 İnsan Gücü Yenilenmesi' },
+  { key: 'administration', label: 'Devlet Yönetimi', desc: '-%3.5 Ordu Bakımı & -%5 Bürokrasi' },
 ];
 
-const ADVISOR_META: { role: AdvisorRole; name: string; effect: string }[] = [
-  { role: 'economy', name: 'Baş Defterdar (Ekonomi)', effect: 'Sv. başına +%8 Vergi & -%0.18 Enflasyon' },
-  { role: 'military', name: 'Serasker (Askeri)', effect: 'Sv. başına +%6 Ordu Savaş Gücü' },
-  { role: 'diplomacy', name: 'Baş Diplomat', effect: 'Sv. başına +5 İlişki Geliştirme Bonusu' },
-];
+const DOCTRINE_ORDER: ArmyDoctrine[] = ['balanced', 'cavalry', 'artillery', 'infantry'];
 
 const LAW_GROUPS: { group: 'economy' | 'military' | 'governance'; label: string }[] = [
-  { group: 'economy', label: 'Ekonomi Yasaları' },
-  { group: 'military', label: 'Askerlik Yasaları' },
-  { group: 'governance', label: 'Yönetim Yasaları' },
+  { group: 'economy', label: 'Ekonomi Yasası' },
+  { group: 'military', label: 'Askerlik Yasası' },
+  { group: 'governance', label: 'Yönetim Yasası' },
 ];
+
+const RESOURCE_ORDER: ResourceType[] = ['iron', 'oil', 'gold', 'grain', 'timber', 'silk', 'uranium'];
 
 export const EmpireModal: React.FC<EmpireModalProps> = ({
   state,
@@ -151,28 +176,36 @@ export const EmpireModal: React.FC<EmpireModalProps> = ({
   onTradeMarket,
   onIssueWarBond,
   onToggleAutoInvest,
+  onChangeDoctrine,
+  onModernizeArmy,
+  onBuildNuke,
+  onRespondOffer,
+  onOpenPeace,
+  onOpenCouncil,
+  onOpenLedger,
+  onOpenCountryInfo,
   onClose,
 }) => {
-  const [tab, setTab] = useState<EmpireModalTab>(initialTab);
-  const [massBuildingId, setMassBuildingId] = useState<BuildingId>('farm');
-  const [massScope, setMassScope] = useState<MassBuildScope>('all');
-  const [massTargetNationId, setMassTargetNationId] = useState<string>('');
-  const player = state.nations[state.playerNationId];
-  const fin = calculateNationFinances(state, state.playerNationId);
+  const [tab, setTab] = useState<CoreTab>(() => normalizeTab(initialTab));
+  const [showAdvancedEco, setShowAdvancedEco] = useState(false);
+  const [showFocusAndFormables, setShowFocusAndFormables] = useState(true);
 
+  const player = state.nations[state.playerNationId];
   if (!player) return null;
 
+  const fin = calculateNationFinances(state, state.playerNationId);
   const currentIdeologyId = getNationIdeologyId(player);
+  const currentIdeo = getNationIdeology(player);
   const resSummary = getNationResourceSummary(state, state.playerNationId);
   const unlockedFocuses = player.unlockedFocuses ?? [];
-  const damagedCount = getNationProvinces(state, state.playerNationId).filter(
+  const ownedProvs = getNationProvinces(state, state.playerNationId);
+  const damagedCount = ownedProvs.filter(
     (p) => p.controllerId === state.playerNationId && (p.devastation ?? 0) >= 2,
   ).length;
-  const cycleMeta = ECONOMIC_CYCLE_META[state.economicCycle ?? 'stable'];
-
+  const unassimilatedCount = ownedProvs.filter(
+    (p) => p.controllerId === state.playerNationId && p.assimilation < 100,
+  ).length;
   const infMult = getInflationMultiplier(player);
-  const ownedProvs = getNationProvinces(state, state.playerNationId);
-  const unassimilatedCount = ownedProvs.filter((p) => p.controllerId === state.playerNationId && p.assimilation < 100).length;
   const legacyPts = player.legacyPoints ?? 0;
   const unlockedLegacies = player.unlockedLegacies ?? [];
   const inGoldenAge = (player.goldenAgeUntilTurn ?? 0) >= state.turn;
@@ -180,1296 +213,1274 @@ export const EmpireModal: React.FC<EmpireModalProps> = ({
   const festivalCost = Math.round((240 + ownedProvs.length * 18) * infMult);
   const techNeed = 110 + player.techLevel * 32;
   const techPct = Math.min(100, Math.round((player.techProgress / techNeed) * 100));
+  const cycleMeta = ECONOMIC_CYCLE_META[state.economicCycle ?? 'stable'];
+  const activeDoc = player.doctrine ?? 'balanced';
+  const hasReactor = ownedProvs.some((p) => (p.buildings.reactor ?? 0) >= 1);
+
+  const activeWars = state.wars.filter(
+    (w) => w.attackerId === player.id || w.defenderId === player.id,
+  );
+  const myOffers = state.incomingOffers.filter(
+    (o) => !o.toNationId || o.toNationId === player.id,
+  );
+  const alliedNations = Object.entries(state.relations)
+    .filter(([rk, rel]) => {
+      if (!rel.allied) return false;
+      const [a, b] = rk.split('|');
+      return a === player.id || b === player.id;
+    })
+    .map(([rk]) => {
+      const [a, b] = rk.split('|');
+      return state.nations[a === player.id ? b : a];
+    })
+    .filter((n): n is NonNullable<typeof n> => Boolean(n && !n.eliminated));
+
+  const tabs: { id: CoreTab; label: string; badge?: string }[] = [
+    { id: 'economy', label: 'Ekonomi & Yatırım' },
+    {
+      id: 'military',
+      label: 'Ordu & Teknoloji',
+      badge: player.techPoints > 0 ? `+${player.techPoints}` : undefined,
+    },
+    { id: 'politics', label: 'Politika & Rejim' },
+    {
+      id: 'diplomacy',
+      label: 'Diplomasi & Konsey',
+      badge: activeWars.length + myOffers.length > 0 ? String(activeWars.length + myOffers.length) : undefined,
+    },
+  ];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-sm">
-      <div className="flex h-[min(86vh,720px)] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-amber-400/35 bg-[#081022] text-slate-100 shadow-2xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#060B17]/80 p-4 backdrop-blur-sm">
+      <div className="flex h-[min(88vh,740px)] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-white/[0.08] bg-[#0F172A] text-slate-100 shadow-2xl">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-amber-400/20 bg-[#0b152c] px-5 py-3.5">
+        <div className="flex items-center justify-between border-b border-white/[0.08] bg-[#131B2E] px-5 py-3.5">
           <div className="flex items-center gap-3">
-            <span
-              className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/40 shadow"
-              style={{ backgroundColor: player.color }}
-            >
-              <Landmark className="h-4 w-4 text-white drop-shadow" />
-            </span>
+            <NationFlag nationId={player.id} color={player.color} name={player.name} size="md" />
             <div>
-              <h2 className="font-serif text-lg font-bold text-amber-100">
-                {player.name} — Devlet & Maliye Yönetimi
+              <h2 className="font-serif text-base font-bold tracking-wide text-slate-100">
+                {player.name} — Devlet Yönetimi
               </h2>
-              <p className="text-xs text-slate-400">
-                Hazine: <strong className="text-amber-300">{Math.round(player.treasury).toLocaleString('tr-TR')} Altın</strong> •
-                Enflasyon: <strong className={player.inflation >= 15 ? 'text-rose-400' : 'text-emerald-300'}>%{player.inflation.toFixed(1)}</strong> •
-                İnsan Gücü: <strong className="text-sky-300">{Math.round(player.manpower).toLocaleString('tr-TR')}/{player.maxManpower.toLocaleString('tr-TR')}</strong>
+              <p className="text-[11px] text-slate-400">
+                <span className="font-medium text-slate-300">{currentIdeo.name}</span> • Tur {state.turn} •{' '}
+                {ownedProvs.length} Şehir •{' '}
+                <span style={{ color: cycleMeta.color }}>{cycleMeta.name}</span>
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-white"
+            className="rounded-lg p-1.5 text-slate-400 transition hover:bg-white/[0.07] hover:text-white"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
-        {/* Navigation Tabs */}
-        <div className="flex flex-wrap gap-1 border-b border-slate-800 bg-slate-950/60 px-4 py-2">
-          {[
-            { id: 'economy' as const, label: 'Ekonomi & Maliye', icon: Coins },
-            {
-              id: 'focus' as const,
-              label: `Rejim & Odak (${unlockedFocuses.length}/12)`,
-              icon: GitBranch,
-            },
-            {
-              id: 'resources' as const,
-              label: 'Kaynak & İstihbarat',
-              icon: Package,
-            },
-            {
-              id: 'bulk' as const,
-              label: `Toplu Yönetim${unassimilatedCount > 0 ? ` (${unassimilatedCount})` : ''}`,
-              icon: TrendingUp,
-            },
-            {
-              id: 'legacy' as const,
-              label: `Miras & Altın Çağ (${legacyPts})`,
-              icon: Sparkles,
-            },
-            {
-              id: 'tech' as const,
-              label: `Teknoloji${player.techPoints > 0 ? ` (+${player.techPoints})` : ''}`,
-              icon: FlaskConical,
-            },
-            { id: 'laws' as const, label: 'Yasalar & Konsey', icon: Gavel },
-            { id: 'formables' as const, label: 'Kurulabilir', icon: Crown },
-          ].map((item) => {
-            const Icon = item.icon;
+        {/* 4 Clean Underlined Tabs */}
+        <div className="flex items-center gap-1 border-b border-white/[0.08] bg-[#131B2E]/60 px-5">
+          {tabs.map((item) => {
             const active = tab === item.id;
             return (
               <button
                 key={item.id}
                 type="button"
                 onClick={() => setTab(item.id)}
-                className={`flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold transition ${
-                  active
-                    ? 'bg-amber-400 text-slate-950 shadow'
-                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                className={`relative flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-semibold transition ${
+                  active ? 'text-[#D4A351]' : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
-                <Icon className="h-3.5 w-3.5" />
-                {item.label}
+                <span>{item.label}</span>
+                {item.badge && (
+                  <span
+                    className={`rounded-full px-1.5 py-0.5 font-mono text-[9.5px] font-bold ${
+                      active
+                        ? 'bg-[#D4A351] text-[#0B1120]'
+                        : 'bg-white/[0.09] text-slate-200'
+                    }`}
+                  >
+                    {item.badge}
+                  </span>
+                )}
+                {active && (
+                  <span className="absolute bottom-0 left-2 right-2 h-0.5 rounded-full bg-[#D4A351]" />
+                )}
               </button>
             );
           })}
         </div>
 
-        {/* Content */}
-        <div className="flex-1 overflow-y-auto p-5">
+        {/* Tab Body */}
+        <div className="min-h-0 flex-1 overflow-y-auto p-5">
+          {/* ===================== TAB 1: EKONOMİ & YATIRIM ===================== */}
           {tab === 'economy' && (
             <div className="space-y-4">
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                {/* Income / Expense Breakdown */}
-                <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4 space-y-2 text-xs">
-                  <h3 className="font-serif text-sm font-bold text-amber-200">
-                    Tur Başına Hazine Dengesi
-                  </h3>
-                  <div className="flex justify-between">
-                    <span className="text-slate-400">Vergi Geliri</span>
-                    <span className="font-semibold tabular-nums text-emerald-400">+{fin.taxIncome}</span>
+              {/* Top 4 Flat KPI Cards */}
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <div className="rounded-xl border border-white/[0.08] bg-[#182235] p-3">
+                  <div className="flex items-center justify-between text-[10.5px] text-slate-400">
+                    <span>Hazine</span>
+                    <Coins className="h-3.5 w-3.5 text-[#D4A351]" />
                   </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-400">Stratejik Kaynak Geliri</span>
-                    <span className="font-semibold tabular-nums text-emerald-400">+{fin.resourceIncome}</span>
+                  <div className="mt-1 font-mono text-lg font-bold tabular-nums text-slate-100">
+                    {Math.round(player.treasury).toLocaleString('tr-TR')}
                   </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-400">Ticaret Anlaşması Geliri</span>
-                    <span className="font-semibold tabular-nums text-sky-300">+{fin.tradeIncome}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-400">Vasal &amp; Savaş Tazminatı</span>
-                    <span className="font-semibold tabular-nums text-emerald-400">
-                      {fin.vassalIncome >= 0 ? `+${fin.vassalIncome}` : fin.vassalIncome}
-                    </span>
-                  </div>
-                  <div className="my-1 border-t border-slate-800" />
-                  <div className="flex justify-between">
-                    <span className="text-slate-400">Ordu Bakımı &amp; Savaş İkmali</span>
-                    <span className="font-semibold tabular-nums text-rose-400">-{fin.armyUpkeep}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-400">Bina Bakım Gideri</span>
-                    <span className="font-semibold tabular-nums text-rose-400">-{fin.buildingUpkeep}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-400">İmparatorluk Bürokrasi Gideri</span>
-                    <span className="font-semibold tabular-nums text-orange-300">-{fin.bureaucracyCost}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-400">Devlet Kredisi Faizi ({player.loans} kredi)</span>
-                    <span className="font-semibold tabular-nums text-rose-400">-{fin.loanInterest}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-400">Araştırma Bütçesi</span>
-                    <span className="font-semibold tabular-nums text-purple-300">-{fin.researchCost}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-400">Ekonomi Yatırımı</span>
-                    <span className="font-semibold tabular-nums text-sky-300">-{fin.investCost}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-400">Enflasyonla Mücadele</span>
-                    <span className="font-semibold tabular-nums text-teal-300">-{fin.antiInflationCost}</span>
-                  </div>
-                  <div className="my-1 border-t border-amber-400/25 pt-2 flex justify-between text-sm">
-                    <span className="font-bold text-white">Net Bakiye / Tur</span>
-                    <span
-                      className={`font-extrabold tabular-nums ${
-                        fin.netIncome >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                  <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-[#0F172A]">
+                    <div
+                      className={`h-full ${
+                        player.treasury >= fin.treasuryCap ? 'bg-[#EF4444]' : 'bg-[#D4A351]'
                       }`}
-                    >
-                      {fin.netIncome >= 0 ? `+${fin.netIncome}` : fin.netIncome} Altın
-                    </span>
+                      style={{
+                        width: `${Math.min(100, Math.round((player.treasury / Math.max(1, fin.treasuryCap)) * 100))}%`,
+                      }}
+                    />
                   </div>
-                  <div className="flex justify-between pt-1 text-[11px] text-sky-300">
-                    <span>İnsan Gücü Yenilenmesi</span>
-                    <span className="font-bold tabular-nums">+{fin.manpowerGain.toLocaleString('tr-TR')} / tur</span>
+                  <div className="mt-1 text-[9.5px] text-slate-400">
+                    Tavan: {fin.treasuryCap.toLocaleString('tr-TR')}g
                   </div>
                 </div>
 
-                {/* Budget Sliders */}
-                <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4 space-y-3.5">
-                  <h3 className="font-serif text-sm font-bold text-amber-200">
-                    Maliye & Para Politikası
-                  </h3>
-
-                  <div>
-                    <div className="flex justify-between text-xs">
-                      <span className="font-semibold text-slate-200">Vergi Oranı</span>
-                      <span className="font-bold tabular-nums text-amber-300">
-                        %{Math.round(player.taxRate * 100)}
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={10}
-                      max={45}
-                      value={Math.round(player.taxRate * 100)}
-                      onChange={(e) =>
-                        onUpdateSliders(
-                          Number(e.target.value) / 100,
-                          player.researchRate,
-                          player.investRate,
-                          player.antiInflationRate,
-                        )
-                      }
-                      className="mt-1 w-full accent-amber-400"
-                    />
-                    <div className="text-[10px] text-slate-400">
-                      %30 üzeri vergi hem İstikrarı düşürür hem Enflasyonu körükler.
-                    </div>
+                <div className="rounded-xl border border-white/[0.08] bg-[#182235] p-3">
+                  <div className="flex items-center justify-between text-[10.5px] text-slate-400">
+                    <span>Net Gelir / Tur</span>
+                    <TrendingUp className="h-3.5 w-3.5 text-[#10B981]" />
                   </div>
-
-                  <div>
-                    <div className="flex justify-between text-xs">
-                      <span className="font-semibold text-slate-200">Enflasyonla Mücadele (Merkez Bankası)</span>
-                      <span className="font-bold tabular-nums text-teal-300">
-                        %{Math.round(player.antiInflationRate * 100)} (
-                        {fin.inflationDelta > 0 ? `+${fin.inflationDelta}` : fin.inflationDelta}%/tur)
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={25}
-                      value={Math.round(player.antiInflationRate * 100)}
-                      onChange={(e) =>
-                        onUpdateSliders(
-                          player.taxRate,
-                          player.researchRate,
-                          player.investRate,
-                          Number(e.target.value) / 100,
-                        )
-                      }
-                      className="mt-1 w-full accent-teal-400"
-                    />
+                  <div
+                    className={`mt-1 font-mono text-lg font-bold tabular-nums ${
+                      fin.netIncome >= 0 ? 'text-[#10B981]' : 'text-[#EF4444]'
+                    }`}
+                  >
+                    {fin.netIncome >= 0 ? `+${fin.netIncome.toLocaleString('tr-TR')}` : fin.netIncome.toLocaleString('tr-TR')}
                   </div>
-
-                  <div>
-                    <div className="flex justify-between text-xs">
-                      <span className="font-semibold text-slate-200">Teknoloji Araştırması</span>
-                      <span className="font-bold tabular-nums text-purple-300">
-                        %{Math.round(player.researchRate * 100)}
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={35}
-                      value={Math.round(player.researchRate * 100)}
-                      onChange={(e) =>
-                        onUpdateSliders(
-                          player.taxRate,
-                          Number(e.target.value) / 100,
-                          player.investRate,
-                          player.antiInflationRate,
-                        )
-                      }
-                      className="mt-1 w-full accent-purple-400"
-                    />
+                  <div className="mt-1 text-[10px] text-slate-400">
+                    Vergi +{fin.taxIncome} • Bakım -{fin.armyUpkeep + fin.buildingUpkeep}
                   </div>
+                </div>
 
-                  <div>
-                    <div className="flex justify-between text-xs">
-                      <span className="font-semibold text-slate-200">Şehir Kalkınma Yatırımı</span>
-                      <span className="font-bold tabular-nums text-sky-300">
-                        %{Math.round(player.investRate * 100)}
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={35}
-                      value={Math.round(player.investRate * 100)}
-                      onChange={(e) =>
-                        onUpdateSliders(
-                          player.taxRate,
-                          player.researchRate,
-                          Number(e.target.value) / 100,
-                          player.antiInflationRate,
-                        )
-                      }
-                      className="mt-1 w-full accent-sky-400"
-                    />
+                <div className="rounded-xl border border-white/[0.08] bg-[#182235] p-3">
+                  <div className="flex items-center justify-between text-[10.5px] text-slate-400">
+                    <span>İnsan Gücü</span>
+                    <Users className="h-3.5 w-3.5 text-sky-400" />
+                  </div>
+                  <div className="mt-1 font-mono text-lg font-bold tabular-nums text-slate-100">
+                    {Math.round(player.manpower).toLocaleString('tr-TR')}
+                  </div>
+                  <div className="mt-1 text-[10px] text-sky-300">
+                    +{fin.manpowerGain.toLocaleString('tr-TR')}/tur (Maks {player.maxManpower.toLocaleString('tr-TR')})
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-white/[0.08] bg-[#182235] p-3">
+                  <div className="flex items-center justify-between text-[10.5px] text-slate-400">
+                    <span>Enflasyon</span>
+                    <Banknote className="h-3.5 w-3.5 text-slate-400" />
+                  </div>
+                  <div
+                    className={`mt-1 font-mono text-lg font-bold tabular-nums ${
+                      player.inflation >= 12 ? 'text-[#EF4444]' : 'text-slate-100'
+                    }`}
+                  >
+                    %{player.inflation.toFixed(1)}
+                  </div>
+                  <div className="mt-1 text-[10px] text-slate-400">
+                    Değişim: {fin.inflationDelta > 0 ? `+${fin.inflationDelta}` : fin.inflationDelta}%/tur
                   </div>
                 </div>
               </div>
 
-              {/* Central Bank Loans & War Exhaustion / Coalition Risk */}
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                <div className="rounded-2xl border border-amber-400/25 bg-slate-900/70 p-4 space-y-3">
+              {/* Main 2-Column Economy Workspace */}
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                {/* Left: Budget Sliders + Concise Balance Sheet */}
+                <div className="space-y-4 rounded-xl border border-white/[0.08] bg-[#131B2E] p-4">
                   <div className="flex items-center justify-between">
-                    <span className="flex items-center gap-2 font-serif text-sm font-bold text-amber-200">
-                      <Banknote className="h-4 w-4 text-amber-400" />
-                      Devlet Kredisi ({player.loans}/5)
-                    </span>
-                    <span className="flex items-center gap-1 text-xs font-bold text-amber-300">
-                      <TrendingUp className="h-3.5 w-3.5" />
-                      Enflasyon: %{player.inflation.toFixed(1)}
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-slate-400">
-                    Enflasyon tüm asker, bina ve bakım giderlerini <strong>+%{player.inflation.toFixed(1)}</strong> artırır.
-                    Acil savaş finansmanı için kredi çekebilirsin (32 Altın/tur faiz).
-                  </p>
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      disabled={player.loans >= 5}
-                      onClick={onTakeLoan}
-                      className="rounded-xl border border-amber-400/40 bg-amber-400/15 px-3 py-2 text-xs font-bold text-amber-100 transition hover:bg-amber-400/25 disabled:opacity-40"
-                    >
-                      Kredi Çek (+600g / +%3.5 Enf.)
-                    </button>
-                    <button
-                      type="button"
-                      disabled={player.loans <= 0}
-                      onClick={onRepayLoan}
-                      className="rounded-xl border border-emerald-400/40 bg-emerald-500/15 px-3 py-2 text-xs font-bold text-emerald-100 transition hover:bg-emerald-500/25 disabled:opacity-40"
-                    >
-                      Kredi Öde (-640g / -%1 Enf.)
-                    </button>
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300">
+                      Bütçe & Vergi Dengesi
+                    </h3>
+                    {onToggleAutoInvest && (
+                      <button
+                        type="button"
+                        onClick={onToggleAutoInvest}
+                        className={`rounded-md border px-2 py-0.5 text-[10px] font-semibold transition ${
+                          player.autoInvestSurplus
+                            ? 'border-[#10B981]/50 bg-[#10B981]/15 text-emerald-300'
+                            : 'border-white/[0.08] bg-[#182235] text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        Oto-Yatırım: {player.autoInvestSurplus ? 'Açık' : 'Kapalı'}
+                      </button>
+                    )}
                   </div>
 
-                  {/* War Bonds + Auto-Invest Surplus Fund + Economic Cycle */}
-                  <div className="mt-2 space-y-2 border-t border-slate-800 pt-2.5">
-                    <div className="flex items-center justify-between text-[11px]">
-                      <span className="text-slate-400">Küresel Ekonomi Döngüsü:</span>
-                      <span className="font-bold" style={{ color: cycleMeta.color }}>
-                        {cycleMeta.name}
+                  <div className="space-y-3">
+                    <div>
+                      <div className="flex justify-between text-xs">
+                        <span className="text-slate-300">Vergi Oranı</span>
+                        <span className="font-mono font-semibold text-[#D4A351]">
+                          %{Math.round(player.taxRate * 100)}
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={10}
+                        max={45}
+                        value={Math.round(player.taxRate * 100)}
+                        onChange={(e) =>
+                          onUpdateSliders(
+                            Number(e.target.value) / 100,
+                            player.researchRate,
+                            player.investRate,
+                            player.antiInflationRate,
+                          )
+                        }
+                        className="mt-1 h-1.5 w-full cursor-pointer accent-[#D4A351]"
+                      />
+                    </div>
+
+                    <div>
+                      <div className="flex justify-between text-xs">
+                        <span className="text-slate-300">Teknoloji Araştırması</span>
+                        <span className="font-mono font-semibold text-sky-300">
+                          %{Math.round(player.researchRate * 100)} (-{fin.researchCost}g)
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={35}
+                        value={Math.round(player.researchRate * 100)}
+                        onChange={(e) =>
+                          onUpdateSliders(
+                            player.taxRate,
+                            Number(e.target.value) / 100,
+                            player.investRate,
+                            player.antiInflationRate,
+                          )
+                        }
+                        className="mt-1 h-1.5 w-full cursor-pointer accent-sky-400"
+                      />
+                    </div>
+
+                    <div>
+                      <div className="flex justify-between text-xs">
+                        <span className="text-slate-300">Şehir Kalkınma Yatırımı</span>
+                        <span className="font-mono font-semibold text-[#10B981]">
+                          %{Math.round(player.investRate * 100)} (-{fin.investCost}g)
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={35}
+                        value={Math.round(player.investRate * 100)}
+                        onChange={(e) =>
+                          onUpdateSliders(
+                            player.taxRate,
+                            player.researchRate,
+                            Number(e.target.value) / 100,
+                            player.antiInflationRate,
+                          )
+                        }
+                        className="mt-1 h-1.5 w-full cursor-pointer accent-[#10B981]"
+                      />
+                    </div>
+
+                    <div>
+                      <div className="flex justify-between text-xs">
+                        <span className="text-slate-300">Enflasyonla Mücadele</span>
+                        <span className="font-mono font-semibold text-slate-200">
+                          %{Math.round(player.antiInflationRate * 100)} (-{fin.antiInflationCost}g)
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={25}
+                        value={Math.round(player.antiInflationRate * 100)}
+                        onChange={(e) =>
+                          onUpdateSliders(
+                            player.taxRate,
+                            player.researchRate,
+                            player.investRate,
+                            Number(e.target.value) / 100,
+                          )
+                        }
+                        className="mt-1 h-1.5 w-full cursor-pointer accent-slate-300"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Concise 5-Line Income/Expense Breakdown */}
+                  <div className="space-y-1.5 border-t border-white/[0.07] pt-3 text-[11.5px]">
+                    <div className="flex justify-between">
+                      <span className="text-slate-400">Vergi & Kaynak Geliri</span>
+                      <span className="font-mono text-[#10B981]">
+                        +{(fin.taxIncome + fin.resourceIncome).toLocaleString('tr-TR')}
                       </span>
                     </div>
-                    <div className="grid grid-cols-2 gap-1.5">
+                    <div className="flex justify-between">
+                      <span className="text-slate-400">Ticaret, Vasal & Tazminat</span>
+                      <span className="font-mono text-[#10B981]">
+                        {fin.tradeIncome + fin.vassalIncome >= 0 ? '+' : ''}
+                        {(fin.tradeIncome + fin.vassalIncome).toLocaleString('tr-TR')}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-400">Ordu & Bina Bakımı</span>
+                      <span className="font-mono text-[#EF4444]">
+                        -{(fin.armyUpkeep + fin.buildingUpkeep).toLocaleString('tr-TR')}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-400">Bürokrasi & Kredi Faizi</span>
+                      <span className="font-mono text-slate-300">
+                        -{(fin.bureaucracyCost + fin.loanInterest + fin.hoardingInflationDrain).toLocaleString('tr-TR')}
+                      </span>
+                    </div>
+                    <div className="flex justify-between border-t border-white/[0.07] pt-1.5 font-semibold">
+                      <span className="text-slate-100">Net Denge</span>
+                      <span
+                        className={`font-mono ${
+                          fin.netIncome >= 0 ? 'text-[#10B981]' : 'text-[#EF4444]'
+                        }`}
+                      >
+                        {fin.netIncome >= 0 ? '+' : ''}
+                        {fin.netIncome.toLocaleString('tr-TR')} Altın
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Right: Quick State Decisions */}
+                <div className="flex flex-col justify-between space-y-3 rounded-xl border border-white/[0.08] bg-[#131B2E] p-4">
+                  <div className="space-y-2.5">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300">
+                      Hızlı Devlet Kararları
+                    </h3>
+
+                    <button
+                      type="button"
+                      onClick={() => onBulkInvest(0.35)}
+                      className="flex w-full items-center justify-between rounded-lg border border-white/[0.08] bg-[#182235] px-3.5 py-2.5 text-left transition hover:border-[#D4A351]/50 hover:bg-white/[0.06]"
+                    >
+                      <div>
+                        <div className="text-xs font-semibold text-slate-100">
+                          Toplu Ekonomi Yatırımı
+                        </div>
+                        <div className="text-[10.5px] text-slate-400">
+                          Hazinenin %35’ini en verimli şehirlere yatır
+                        </div>
+                      </div>
+                      <span className="rounded-md bg-[#D4A351]/15 px-2 py-1 font-mono text-[10.5px] font-bold text-[#D4A351]">
+                        Uygula
+                      </span>
+                    </button>
+
+                    {onBulkBuild && (
+                      <button
+                        type="button"
+                        onClick={() => onBulkBuild('fort', 'border', 0.35)}
+                        className="flex w-full items-center justify-between rounded-lg border border-white/[0.08] bg-[#182235] px-3.5 py-2.5 text-left transition hover:border-[#D4A351]/50 hover:bg-white/[0.06]"
+                      >
+                        <div>
+                          <div className="text-xs font-semibold text-slate-100">
+                            Sınır Kalelerini Güçlendir
+                          </div>
+                          <div className="text-[10.5px] text-slate-400">
+                            Sınır şehirlerine otomatik kale & savunma hattı kur
+                          </div>
+                        </div>
+                        <span className="rounded-md bg-[#182235] px-2 py-1 font-mono text-[10.5px] font-semibold text-slate-200 ring-1 ring-white/10">
+                          İnşa Et
+                        </span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      disabled={unassimilatedCount === 0}
+                      onClick={onBulkAssimilate}
+                      className="flex w-full items-center justify-between rounded-lg border border-white/[0.08] bg-[#182235] px-3.5 py-2.5 text-left transition hover:border-[#D4A351]/50 hover:bg-white/[0.06] disabled:cursor-not-allowed disabled:opacity-45"
+                    >
+                      <div>
+                        <div className="text-xs font-semibold text-slate-100">
+                          Toplu Asimilasyon & İstikrar
+                        </div>
+                        <div className="text-[10.5px] text-slate-400">
+                          {unassimilatedCount > 0
+                            ? `${unassimilatedCount} şehirde asimilasyon başlat`
+                            : 'Tüm şehirler tamamen asimile edildi'}
+                        </div>
+                      </div>
+                      <span className="rounded-md bg-white/[0.06] px-2 py-1 text-[10.5px] font-semibold text-slate-200">
+                        {unassimilatedCount > 0 ? `${unassimilatedCount} Şehir` : 'Tamam'}
+                      </span>
+                    </button>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        disabled={player.loans >= 5}
+                        onClick={onTakeLoan}
+                        className="rounded-lg border border-white/[0.08] bg-[#182235] px-3 py-2 text-left transition hover:border-[#D4A351]/50 disabled:opacity-40"
+                      >
+                        <div className="text-[11px] font-semibold text-slate-100">
+                          Kredi Çek ({player.loans}/5)
+                        </div>
+                        <div className="text-[10px] text-[#10B981]">+1.200 Altın</div>
+                      </button>
+
+                      {player.loans > 0 ? (
+                        <button
+                          type="button"
+                          onClick={onRepayLoan}
+                          className="rounded-lg border border-[#10B981]/35 bg-[#10B981]/10 px-3 py-2 text-left transition hover:bg-[#10B981]/20"
+                        >
+                          <div className="text-[11px] font-semibold text-emerald-200">Kredi Öde</div>
+                          <div className="text-[10px] text-slate-300">-1.350 Altın</div>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={inFestival || player.treasury < festivalCost}
+                          onClick={onHostFestival}
+                          className="rounded-lg border border-white/[0.08] bg-[#182235] px-3 py-2 text-left transition hover:border-[#D4A351]/50 disabled:opacity-40"
+                        >
+                          <div className="text-[11px] font-semibold text-slate-100">
+                            {inFestival ? 'Festival Aktif' : 'Ulusal Festival'}
+                          </div>
+                          <div className="text-[10px] text-slate-400">
+                            +İstikrar ({festivalCost}g)
+                          </div>
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap gap-2 pt-0.5">
                       {onIssueWarBond && (
                         <button
                           type="button"
-                          disabled={(player.warBondUntilTurn ?? 0) > state.turn}
                           onClick={onIssueWarBond}
-                          className="rounded-lg border border-amber-400/40 bg-amber-400/15 px-2 py-1.5 text-[11px] font-bold text-amber-200 hover:bg-amber-400/25 disabled:opacity-40"
+                          className="flex-1 rounded-lg border border-white/[0.08] bg-[#182235] px-2.5 py-1.5 text-[10.5px] font-semibold text-slate-200 hover:border-[#D4A351]/45"
                         >
-                          {(player.warBondUntilTurn ?? 0) > state.turn
-                            ? `Tahvil Aktif (${(player.warBondUntilTurn ?? 0) - state.turn}T)`
-                            : '📜 Savaş Tahvili Çıkar'}
+                          Savaş Tahvili Çıkar
                         </button>
                       )}
-                      {onToggleAutoInvest && (
+                      {onBulkRebuild && damagedCount > 0 && (
                         <button
                           type="button"
-                          onClick={onToggleAutoInvest}
-                          className={`rounded-lg border px-2 py-1.5 text-[11px] font-bold transition ${
-                            player.autoInvestSurplus
-                              ? 'border-emerald-400 bg-emerald-500/25 text-emerald-100'
-                              : 'border-slate-700 bg-slate-950 text-slate-300 hover:bg-slate-800'
-                          }`}
-                          title="Hazine enflasyon tavanına yaklaşınca fazla altını otomatik şehirlere yatırır!"
+                          onClick={onBulkRebuild}
+                          className="flex-1 rounded-lg border border-orange-400/35 bg-orange-500/10 px-2.5 py-1.5 text-[10.5px] font-semibold text-orange-200 hover:bg-orange-500/20"
                         >
-                          🤖 Oto-Yatırım: {player.autoInvestSurplus ? 'AÇIK' : 'KAPALI'}
+                          Tahribatı Onar ({damagedCount})
                         </button>
                       )}
                     </div>
                   </div>
                 </div>
-
-                <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 space-y-3 text-xs">
-                  <h3 className="flex items-center gap-2 font-serif text-sm font-bold text-amber-200">
-                    <AlertTriangle className="h-4 w-4 text-orange-400" />
-                    Savaş Yorgunluğu & Koalisyon Riski
-                  </h3>
-                  <div>
-                    <div className="flex justify-between text-[11px]">
-                      <span className="text-slate-300">Savaş Yorgunluğu</span>
-                      <span className="font-bold text-orange-300">%{Math.round(player.warExhaustion)} / 100</span>
-                    </div>
-                    <div className="mt-1 h-2 overflow-hidden rounded-full bg-slate-800">
-                      <div
-                        className="h-full rounded-full bg-gradient-to-r from-amber-400 to-rose-500"
-                        style={{ width: `${Math.min(100, player.warExhaustion)}%` }}
-                      />
-                    </div>
-                  </div>
-                  <div>
-                    <div className="flex justify-between text-[11px]">
-                      <span className="text-slate-300">Saldırgan Genişleme (AE)</span>
-                      <span
-                        className={`font-bold ${
-                          player.aggressiveExpansion >= 38 ? 'text-rose-400' : 'text-emerald-300'
-                        }`}
-                      >
-                        {Math.round(player.aggressiveExpansion)} / 100{' '}
-                        {player.aggressiveExpansion >= 38 && '(KOALİSYON RİSKİ!)'}
-                      </span>
-                    </div>
-                    <div className="mt-1 h-2 overflow-hidden rounded-full bg-slate-800">
-                      <div
-                        className="h-full rounded-full bg-gradient-to-r from-sky-400 via-amber-400 to-rose-600"
-                        style={{ width: `${Math.min(100, player.aggressiveExpansion)}%` }}
-                      />
-                    </div>
-                    <div className="mt-1 text-[10px] text-slate-400">
-                      Çok hızlı şehir ilhak etmek AE’yi 38 üzerine çıkarır ve komşuları sana karşı Koalisyon kurmaya iter!
-                    </div>
-                  </div>
-                </div>
               </div>
 
-              {/* Dev Projeler & Harikalar (Gold Sinks!) */}
-              {onBuildMegaProject && (
-                <div className="rounded-2xl border border-amber-400/30 bg-slate-900/70 p-4">
-                  <h3 className="mb-2 font-serif text-sm font-bold text-amber-200">
-                    Dev Projeler & Harikalar (Yüksek Hazine Yatırımı)
-                  </h3>
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                    {MEGA_PROJECTS.map((mp) => {
-                      const built = (player.megaProjects ?? []).includes(mp.id);
-                      const cost = Math.round(mp.cost * infMult);
-                      return (
-                        <button
-                          key={mp.id}
-                          type="button"
-                          disabled={built}
-                          onClick={() => onBuildMegaProject(mp.id)}
-                          className={`rounded-xl border p-3 text-left transition ${
-                            built
-                              ? 'border-emerald-400/50 bg-emerald-500/15'
-                              : 'border-slate-700 bg-slate-950/75 hover:border-amber-400/60 hover:bg-slate-900'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-1 text-xs font-bold">
-                            <span style={{ color: mp.color }}>{mp.name}</span>
-                            <span className="font-mono text-[10px] text-amber-200">
-                              {built ? 'TAMAMLANDI ✓' : `${cost.toLocaleString('tr-TR')}g`}
-                            </span>
-                          </div>
-                          <div className="mt-1 text-[10px] leading-snug text-slate-400">{mp.effect}</div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
-          {tab === 'bulk' && (
-            <div className="space-y-4">
-              {/* NEW: 7-BUILDING MASS CONSTRUCTION SYSTEM */}
-              {onBulkBuild && (
-                <div className="rounded-2xl border border-emerald-400/35 bg-gradient-to-br from-emerald-950/30 to-slate-900/80 p-4 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <h3 className="font-serif text-sm font-bold text-emerald-200">
-                        🏗️ Toplu Bina İnşa Sistemi (Tüm 7 Bina Türü!)
-                      </h3>
-                      <p className="text-[11px] text-slate-300">
-                        İstediğin binayı ve kapsamı (tüm şehirler, sınırlar veya seçtiğin bir ülkeye komşu şehirler) seçip tek tıkla topluca inşa et!
-                      </p>
-                    </div>
-                    {damagedCount > 0 && onBulkRebuild && (
-                      <button
-                        type="button"
-                        onClick={onBulkRebuild}
-                        className="rounded-xl border border-orange-400/50 bg-orange-500/20 px-3 py-1.5 text-xs font-extrabold text-orange-100 hover:bg-orange-500/35"
-                      >
-                        🔧 Toplu Yeniden İmar ({damagedCount} Tahrip Şehir)
-                      </button>
-                    )}
-                  </div>
-
-                  {/* Building Type Selector */}
-                  <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4 lg:grid-cols-7">
-                    {(Object.keys(BUILDINGS) as BuildingId[]).map((bid) => {
-                      const b = BUILDINGS[bid];
-                      const active = massBuildingId === bid;
-                      return (
-                        <button
-                          key={bid}
-                          type="button"
-                          onClick={() => setMassBuildingId(bid)}
-                          className={`rounded-xl border px-2 py-2 text-center text-[11px] font-bold transition ${
-                            active
-                              ? 'border-emerald-400 bg-emerald-500/25 text-white'
-                              : 'border-slate-700 bg-slate-950/75 text-slate-300 hover:bg-slate-800'
-                          }`}
-                        >
-                          <div>{b.name}</div>
-                          <div className="mt-0.5 font-mono text-[9px] text-amber-300">
-                            {Math.round(b.baseCost * infMult).toLocaleString('tr-TR')}g+
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  {/* Scope Selector + Country Picker */}
-                  <div className="flex flex-wrap items-center gap-2">
-                    {(
-                      [
-                        { id: 'all' as MassBuildScope, label: 'Tüm Şehirler' },
-                        { id: 'border' as MassBuildScope, label: 'Tüm Sınırlar' },
-                        { id: 'coastal' as MassBuildScope, label: 'Kıyı Şehirleri' },
-                        { id: 'vs_nation' as MassBuildScope, label: 'Seçili Ülke Sınırı' },
-                      ]
-                    ).map((sc) => (
-                      <button
-                        key={sc.id}
-                        type="button"
-                        onClick={() => setMassScope(sc.id)}
-                        className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition ${
-                          massScope === sc.id
-                            ? 'bg-amber-400 text-slate-950'
-                            : 'border border-slate-700 bg-slate-950 text-slate-300 hover:bg-slate-800'
-                        }`}
-                      >
-                        {sc.label}
-                      </button>
-                    ))}
-
-                    {massScope === 'vs_nation' && (
-                      <select
-                        value={massTargetNationId}
-                        onChange={(e) => setMassTargetNationId(e.target.value)}
-                        className="rounded-lg border border-amber-400/50 bg-slate-950 px-2.5 py-1 text-xs text-amber-100"
-                      >
-                        <option value="">-- Komşu Ülke Seç --</option>
-                        {Object.values(state.nations)
-                          .filter((n) => !n.eliminated && n.id !== player.id)
-                          .sort((a, b) => a.name.localeCompare(b.name, 'tr'))
-                          .map((n) => (
-                            <option key={n.id} value={n.id}>
-                              {n.name}
-                            </option>
-                          ))}
-                      </select>
-                    )}
-                  </div>
-
-                  {/* Execute Mass Build by Budget Fraction */}
-                  <div className="grid grid-cols-4 gap-2">
-                    {[
-                      { f: 0.25, label: 'Hazine %25' },
-                      { f: 0.5, label: 'Hazine %50' },
-                      { f: 0.75, label: 'Hazine %75' },
-                      { f: 1.0, label: 'Tüm Hazine' },
-                    ].map((opt) => (
-                      <button
-                        key={opt.f}
-                        type="button"
-                        disabled={massScope === 'vs_nation' && !massTargetNationId}
-                        onClick={() =>
-                          onBulkBuild(
-                            massBuildingId,
-                            massScope,
-                            opt.f,
-                            massScope === 'vs_nation' ? massTargetNationId : undefined,
-                          )
-                        }
-                        className="rounded-xl bg-emerald-500/25 py-2 text-xs font-extrabold text-emerald-100 transition hover:bg-emerald-500 hover:text-slate-950 disabled:opacity-40"
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                {/* AoH2 Bulk Economic Investment */}
-                <div className="rounded-2xl border border-amber-400/30 bg-slate-900/70 p-4 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <h3 className="flex items-center gap-2 font-serif text-sm font-bold text-amber-200">
-                      <Coins className="h-4 w-4 text-amber-400" />
-                      Tüm Şehirlere Toplu Yatırım
-                    </h3>
-                    <span className="rounded bg-amber-400/15 px-2 py-0.5 text-[10px] font-bold text-amber-300">
-                      {Math.round(210 * infMult)}g / şehir
-                    </span>
-                  </div>
-                  <p className="text-xs text-slate-300">
-                    Tek tek şehir seçmek yerine en az gelişmiş ve en kalabalık şehirlerinden
-                    başlayarak bütçenin seçtiğin oranıyla aynı anda ekonomi ve kalkınma yatırımı yap!
-                  </p>
-                  <div className="grid grid-cols-3 gap-2">
-                    {[
-                      { frac: 0.25, label: 'Hazine %25' },
-                      { frac: 0.5, label: 'Hazine %50' },
-                      { frac: 0.75, label: 'Hazine %75' },
-                    ].map((opt) => (
-                      <button
-                        key={opt.frac}
-                        type="button"
-                        onClick={() => onBulkInvest(opt.frac)}
-                        className="rounded-xl border border-amber-400/45 bg-amber-400/15 px-3 py-2.5 text-xs font-extrabold text-amber-100 transition hover:bg-amber-400/30"
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* AoH2 Bulk Assimilation */}
-                <div className="rounded-2xl border border-emerald-400/30 bg-slate-900/70 p-4 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <h3 className="flex items-center gap-2 font-serif text-sm font-bold text-emerald-200">
-                      <CheckCircle2 className="h-4 w-4 text-emerald-400" />
-                      Toplu Asimilasyon Kampanyası
-                    </h3>
-                    <span className="rounded bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
-                      {unassimilatedCount} Şehir Bekliyor
-                    </span>
-                  </div>
-                  <p className="text-xs text-slate-300">
-                    Yeni fethettiğin ve asimilasyonu %100 olmayan tüm şehirlerde tek tıkla kültürel
-                    bütünleşme ve isyan azaltma başlat! (Şehir başı {Math.round(135 * infMult)} Altın)
-                  </p>
-                  <button
-                    type="button"
-                    disabled={unassimilatedCount === 0}
-                    onClick={onBulkAssimilate}
-                    className="w-full rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 py-2.5 text-xs font-extrabold text-slate-950 transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-45"
-                  >
-                    {unassimilatedCount === 0
-                      ? 'Tüm Şehirler %100 Asimile ✓'
-                      : `Tüm ${unassimilatedCount} Şehirde Asimilasyon Başlat!`}
-                  </button>
-                </div>
-              </div>
-
-              {/* AoH2 National Festival */}
-              <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-sky-400/35 bg-gradient-to-r from-sky-950/60 via-slate-900/80 to-indigo-950/60 p-4">
-                <div className="max-w-xl">
-                  <div className="flex items-center gap-2 font-serif text-base font-bold text-sky-200">
-                    <Sparkles className="h-4 w-4 text-amber-300" />
-                    AoH2 Ulusal Festival Düzenle
-                  </div>
-                  <p className="mt-1 text-xs text-slate-300">
-                    Tüm ülkede 6 turluk şenlik ilan et: anında <strong className="text-emerald-300">+12 İstikrar</strong>, tüm
-                    şehirlerde <strong className="text-sky-300">-18 İsyan</strong>, +%{35} Nüfus büyümesi ve +%15 İnsan Gücü!
-                  </p>
-                </div>
+              {/* Compact Collapsible: Strategic Resources, Market & Mega Projects */}
+              <div className="rounded-xl border border-white/[0.08] bg-[#131B2E]">
                 <button
                   type="button"
-                  disabled={inFestival}
-                  onClick={onHostFestival}
-                  className="rounded-xl border border-amber-400/60 bg-amber-400 px-5 py-2.5 text-xs font-extrabold text-slate-950 shadow transition hover:bg-amber-300 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-400"
+                  onClick={() => setShowAdvancedEco((v) => !v)}
+                  className="flex w-full items-center justify-between px-4 py-2.5 text-xs font-semibold text-slate-300 transition hover:text-white"
                 >
-                  {inFestival
-                    ? `Devam Ediyor (${(player.festivalUntilTurn ?? 0) - state.turn + 1} tur)`
-                    : `Festival Başlat (${festivalCost.toLocaleString('tr-TR')} Altın)`}
-                </button>
-              </div>
-            </div>
-          )}
-
-          {tab === 'legacy' && (
-            <div className="space-y-4">
-              {/* AoH3 Golden Age Banner */}
-              <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border-2 border-amber-400/60 bg-gradient-to-r from-amber-500/20 via-yellow-500/10 to-orange-500/20 p-4">
-                <div>
-                  <div className="flex items-center gap-2 font-serif text-base font-bold text-amber-200">
-                    <Crown className="h-5 w-5 text-amber-300" />
-                    AoH3 Uygarlık Altın Çağı (12 Tur)
-                  </div>
-                  <p className="mt-1 text-xs text-slate-200">
-                    Tüm imparatorlukta Altın Çağ başlat: <strong className="text-amber-300">+%22 Vergi Geliri</strong>,{' '}
-                    <strong className="text-emerald-300">+%20 İnsan Gücü</strong>,{' '}
-                    <strong className="text-purple-300">+%25 Araştırma</strong> ve ordulara <strong className="text-rose-300">+%8 Moral Savaş Gücü</strong>!
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  disabled={inGoldenAge}
-                  onClick={onStartGoldenAge}
-                  className="rounded-xl border border-amber-300 bg-gradient-to-r from-yellow-400 to-amber-500 px-5 py-2.5 text-xs font-extrabold text-slate-950 shadow-lg transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  {inGoldenAge
-                    ? `★ ALTIN ÇAĞ AKTİF (${(player.goldenAgeUntilTurn ?? 0) - state.turn + 1} tur)`
-                    : `ALTIN ÇAĞ İLAN ET (85 Miras • ${Math.round(380 * infMult)}g)`}
-                </button>
-              </div>
-
-              {/* Legacy Points Header */}
-              <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-900/70 px-4 py-2.5 text-xs">
-                <span className="text-slate-300">
-                  Miras Puanı her tur şehir sayına göre otomatik birikir ve kalıcı uygarlık bonusları açar.
-                </span>
-                <span className="font-mono text-sm font-extrabold text-amber-300">
-                  {legacyPts} Miras Puanı
-                </span>
-              </div>
-
-              {/* 6 AoH3 Civilization Legacy Perks */}
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                {(Object.keys(LEGACY_PERKS) as LegacyPerkId[]).map((pid) => {
-                  const perk = LEGACY_PERKS[pid];
-                  const unlocked = unlockedLegacies.includes(pid);
-                  return (
-                    <div
-                      key={pid}
-                      className={`flex flex-col justify-between rounded-2xl border p-4 ${
-                        unlocked
-                          ? 'border-emerald-400/50 bg-emerald-500/10'
-                          : 'border-slate-800 bg-slate-900/65'
-                      }`}
-                    >
-                      <div>
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="rounded bg-amber-400/15 px-2 py-0.5 text-[10px] font-bold text-amber-300">
-                            {perk.category}
-                          </span>
-                          <span className="text-[11px] font-bold text-slate-300">
-                            {unlocked ? 'AÇILDI ✓' : `${perk.cost} Puan`}
-                          </span>
-                        </div>
-                        <div className="mt-2 font-serif text-sm font-bold text-white">
-                          {perk.name}
-                        </div>
-                        <p className="mt-1 text-[11px] leading-snug text-slate-300">{perk.desc}</p>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={unlocked || legacyPts < perk.cost}
-                        onClick={() => onUnlockLegacy(pid)}
-                        className="mt-3 w-full rounded-xl border border-amber-400/40 bg-amber-400/20 py-2 text-xs font-extrabold text-amber-100 transition hover:bg-amber-400/35 disabled:cursor-not-allowed disabled:opacity-45"
-                      >
-                        {unlocked ? 'Aktif Miras ✓' : `Mirası Aç (${perk.cost} Puan)`}
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {tab === 'tech' && (
-            <div className="space-y-4">
-              <div className="rounded-2xl border border-purple-400/30 bg-slate-900/70 p-4">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-bold text-purple-200">
-                    Teknoloji Seviyesi {player.techLevel} → {player.techLevel + 1}
+                  <span className="flex items-center gap-2">
+                    <Package className="h-3.5 w-3.5 text-[#D4A351]" />
+                    Stratejik Kaynaklar, Küresel Piyasa & Mega Projeler
                   </span>
-                  <div className="flex items-center gap-2">
-                    <span className="font-bold text-amber-300">
-                      Kullanılabilir Puan: {player.techPoints}
-                    </span>
-                    {onAllocateTechBulk && player.techPoints >= 5 && (
-                      <button
-                        type="button"
-                        onClick={() => onAllocateTechBulk('balanced')}
-                        className="rounded-lg border border-purple-400/50 bg-purple-500/25 px-2.5 py-1 text-[10px] font-bold text-purple-100 hover:bg-purple-500/40"
-                      >
-                        Tümünü Dengeli Dağıt ({player.techPoints})
-                      </button>
-                    )}
-                  </div>
-                </div>
-                <div className="mt-2 h-2.5 overflow-hidden rounded-full bg-slate-800">
-                  <div
-                    className="h-full rounded-full bg-gradient-to-r from-purple-500 to-fuchsia-400"
-                    style={{ width: `${techPct}%` }}
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                {TECH_BRANCHES.map((b) => (
-                  <div
-                    key={b.key}
-                    className="flex items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-900/70 p-3.5"
-                  >
-                    <div>
-                      <div className="text-xs font-bold text-white">
-                        {b.label}{' '}
-                        <span className="ml-1 rounded bg-purple-500/20 px-1.5 py-0.5 text-[10px] text-purple-300">
-                          Sv.{player.tech[b.key]}
-                        </span>
-                      </div>
-                      <div className="mt-0.5 text-[11px] text-slate-400">{b.desc}</div>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-1">
-                      {onAllocateTechBulk && player.techPoints >= 10 && (
-                        <button
-                          type="button"
-                          onClick={() => onAllocateTechBulk(b.key, 10)}
-                          className="h-8 rounded-lg border border-purple-400/50 bg-purple-500/25 px-2 font-mono text-[11px] font-bold text-purple-100 transition hover:bg-purple-500/40"
-                          title="Bu dala +10 puan ekle"
-                        >
-                          +10
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        disabled={player.techPoints <= 0}
-                        onClick={() => onAllocateTech(b.key)}
-                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-purple-500 font-bold text-white transition hover:bg-purple-400 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-600"
-                      >
-                        <Plus className="h-4 w-4" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-400/30 bg-amber-500/10 p-4">
-                <div className="flex items-center gap-3">
-                  <Award className="h-8 w-8 text-amber-400" />
-                  <div>
-                    <div className="font-serif text-sm font-bold text-amber-100">
-                      Başkomutan Rütbesi: {player.generalRank} / 5
-                    </div>
-                    <div className="text-xs text-slate-300">
-                      Her rütbe tüm ordularına <strong>+%7 Savaş Gücü</strong> kazandırır (Şu an: +
-                      %{player.generalRank * 7}).
-                    </div>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  disabled={player.generalRank >= 5}
-                  onClick={onPromoteGeneral}
-                  className="rounded-xl bg-amber-400 px-4 py-2 text-xs font-extrabold text-slate-950 transition hover:bg-amber-300 disabled:opacity-40"
-                >
-                  {player.generalRank >= 5
-                    ? 'MAKSİMUM RÜTBE'
-                    : `Terfi Ettir (${Math.round(280 * (player.generalRank + 1) * infMult)} Altın)`}
+                  {showAdvancedEco ? (
+                    <ChevronUp className="h-4 w-4 text-slate-400" />
+                  ) : (
+                    <ChevronDown className="h-4 w-4 text-slate-400" />
+                  )}
                 </button>
-              </div>
-            </div>
-          )}
 
-          {tab === 'laws' && (
-            <div className="space-y-5">
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-                {LAW_GROUPS.map((g) => (
-                  <div
-                    key={g.group}
-                    className="rounded-2xl border border-slate-800 bg-slate-900/60 p-3.5 space-y-2"
-                  >
-                    <h3 className="text-xs font-bold uppercase tracking-wider text-amber-300">
-                      {g.label}
-                    </h3>
-                    {(Object.keys(LAWS) as LawId[])
-                      .filter((lid) => LAWS[lid].group === g.group)
-                      .map((lid) => {
-                        const law = LAWS[lid];
-                        const active = player.activeLaws[g.group] === lid;
-                        const cost = Math.round(law.cost * infMult);
+                {showAdvancedEco && (
+                  <div className="space-y-4 border-t border-white/[0.07] p-4">
+                    {/* Resources + Market */}
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
+                      {RESOURCE_ORDER.map((res) => {
+                        const meta = RESOURCE_META[res];
+                        const count = resSummary.effective[res];
+                        const price = getDynamicResourcePrice(state, res);
                         return (
-                          <button
-                            key={lid}
-                            type="button"
-                            disabled={active}
-                            onClick={() => onEnactLaw(lid)}
-                            className={`w-full rounded-xl border p-2.5 text-left transition ${
-                              active
-                                ? 'border-emerald-400/60 bg-emerald-500/15'
-                                : 'border-slate-700/80 bg-slate-950/70 hover:border-amber-400/50'
-                            }`}
+                          <div
+                            key={res}
+                            className="rounded-lg border border-white/[0.07] bg-[#182235] p-2 text-center"
                           >
-                            <div className="flex items-center justify-between text-xs font-bold">
-                              <span className={active ? 'text-emerald-200' : 'text-white'}>
-                                {law.name}
-                              </span>
-                              <span className="text-[10px] text-amber-300">
-                                {active ? 'Yürürlükte' : `${cost}g`}
-                              </span>
+                            <div className="text-[10.5px] font-semibold" style={{ color: meta.color }}>
+                              {meta.name}
                             </div>
-                            <div className="mt-1 text-[11px] text-slate-400">{law.effect}</div>
-                          </button>
-                        );
-                      })}
-                  </div>
-                ))}
-              </div>
-
-              <div>
-                <h3 className="mb-2 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-amber-300">
-                  <UserCheck className="h-4 w-4" />
-                  Devlet Konseyi Danışmanları (Sv.0–3)
-                </h3>
-                <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-                  {ADVISOR_META.map((adv) => {
-                    const lv = player.advisors[adv.role];
-                    const nextCost = Math.round(260 * (lv + 1) * infMult);
-                    return (
-                      <div
-                        key={adv.role}
-                        className="flex flex-col justify-between rounded-xl border border-slate-800 bg-slate-900/70 p-3.5"
-                      >
-                        <div>
-                          <div className="flex items-center justify-between">
-                            <span className="text-xs font-bold text-white">{adv.name}</span>
-                            <span className="rounded bg-amber-400/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-300">
-                              Sv.{lv}/3
-                            </span>
-                          </div>
-                          <p className="mt-1 text-[11px] text-slate-400">{adv.effect}</p>
-                        </div>
-                        <button
-                          type="button"
-                          disabled={lv >= 3}
-                          onClick={() => onUpgradeAdvisor(adv.role)}
-                          className="mt-3 w-full rounded-lg border border-amber-400/35 bg-amber-400/15 py-1.5 text-xs font-bold text-amber-200 transition hover:bg-amber-400/25 disabled:opacity-40"
-                        >
-                          {lv >= 3 ? 'Maksimum Seviye' : `Geliştir (${nextCost} Altın)`}
-                        </button>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-          )}
-
-          {tab === 'formables' && (
-            <div className="space-y-3">
-              <p className="text-xs text-slate-400">
-                Gerekli tüm ülkelerin bütün şehirlerini fethettiğinde yeni bir büyük imparatorluk
-                ilan edebilirsin!
-              </p>
-              {FORMABLE_NATIONS.map((f) => {
-                const alreadyFormed = state.formedNations.includes(f.id);
-                const ownedReqs = f.requiredProvinces.filter((cid) =>
-                  ownsRequiredCountry(state, state.playerNationId, cid),
-                );
-                const canForm = !alreadyFormed && ownedReqs.length === f.requiredProvinces.length;
-
-                return (
-                  <div
-                    key={f.id}
-                    className={`rounded-2xl border p-4 ${
-                      canForm
-                        ? 'border-amber-400 bg-amber-400/10'
-                        : 'border-slate-800 bg-slate-900/60'
-                    }`}
-                  >
-                    <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div className="flex items-center gap-2.5">
-                        <span
-                          className="h-6 w-6 rounded-md border border-white/40"
-                          style={{ backgroundColor: f.color }}
-                        />
-                        <div>
-                          <div className="font-serif text-base font-bold text-white">{f.name}</div>
-                          <div className="text-xs text-slate-400">{f.description}</div>
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={!canForm}
-                        onClick={() => onFormNation(f.id)}
-                        className="flex items-center gap-1.5 rounded-xl bg-amber-400 px-4 py-2 text-xs font-extrabold text-slate-950 transition hover:bg-amber-300 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500"
-                      >
-                        <Sparkles className="h-3.5 w-3.5" />
-                        {alreadyFormed
-                          ? 'Kuruldu'
-                          : canForm
-                            ? 'Devleti İlan Et!'
-                            : `${ownedReqs.length}/${f.requiredProvinces.length} Ülke`}
-                      </button>
-                    </div>
-
-                    <div className="mt-3 flex flex-wrap gap-1.5">
-                      {f.requiredProvinces.map((cid) => {
-                        const has = ownsRequiredCountry(state, state.playerNationId, cid);
-                        return (
-                          <span
-                            key={cid}
-                            className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium ${
-                              has
-                                ? 'bg-emerald-500/20 text-emerald-300'
-                                : 'bg-slate-800 text-slate-400'
-                            }`}
-                          >
-                            {has ? (
-                              <CheckCircle2 className="h-3 w-3" />
-                            ) : (
-                              <Shield className="h-3 w-3 opacity-50" />
-                            )}
-                            {TURKISH_COUNTRY_NAMES[cid] ?? cid}
-                          </span>
-                        );
-                      })}
-                    </div>
-                    <div className="mt-2 text-[11px] text-amber-300/90">
-                      Ödül: +{f.bonusTreasury.toLocaleString('tr-TR')} Altın, +{f.bonusTechPoints}{' '}
-                      Teknoloji Puanı, %100 İstikrar, -%4 Enflasyon
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-
-          {/* NEW TAB: IDEOLOGY & 3-BRANCH NATIONAL FOCUS TREE */}
-          {tab === 'focus' && (
-            <div className="space-y-5">
-              {/* 6 Playable Ideologies */}
-              <div className="rounded-2xl border border-amber-400/25 bg-slate-900/70 p-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h3 className="font-serif text-base font-bold text-amber-200">
-                      Devlet Rejimi & İdeoloji Değişimi
-                    </h3>
-                    <p className="text-xs text-slate-400">
-                      Rejim değiştirince ülke adın, lider unvanın ve tüm savaş/ekonomi çarpanların anında dönüşür.
-                    </p>
-                  </div>
-                  <span
-                    className="rounded-lg border border-white/20 px-3 py-1 text-xs font-extrabold text-white"
-                    style={{ backgroundColor: `${IDEOLOGIES[currentIdeologyId].color}33` }}
-                  >
-                    Aktif: {IDEOLOGIES[currentIdeologyId].name} ({player.leaderTitle ?? IDEOLOGIES[currentIdeologyId].leaderTitle})
-                  </span>
-                </div>
-
-                <div className="mt-3 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-                  {(Object.keys(IDEOLOGIES) as IdeologyId[]).map((idKey) => {
-                    const def = IDEOLOGIES[idKey];
-                    const isActive = currentIdeologyId === idKey;
-                    const cost = Math.round(def.changeCost * infMult);
-                    const previewName = formatNationNameForIdeology(player.baseName ?? player.name, idKey);
-                    return (
-                      <div
-                        key={idKey}
-                        className={`flex flex-col justify-between rounded-xl border p-3 ${
-                          isActive
-                            ? 'border-amber-400 bg-amber-400/10'
-                            : 'border-slate-800 bg-slate-950/70'
-                        }`}
-                      >
-                        <div>
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="font-bold text-white" style={{ color: def.color }}>
-                              {def.name}
-                            </span>
-                            <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
-                              {def.badge}
-                            </span>
-                          </div>
-                          <div className="mt-1 text-[11px] font-semibold text-amber-200/90">
-                            → {previewName}
-                          </div>
-                          <p className="mt-1 text-[11px] leading-snug text-slate-400">{def.summary}</p>
-                        </div>
-                        <button
-                          type="button"
-                          disabled={isActive || !onChangeIdeology}
-                          onClick={() => onChangeIdeology?.(idKey)}
-                          className={`mt-2.5 w-full rounded-lg py-1.5 text-[11px] font-bold transition ${
-                            isActive
-                              ? 'bg-emerald-500/20 text-emerald-300'
-                              : 'bg-slate-800 text-amber-200 hover:bg-amber-400 hover:text-slate-950'
-                          }`}
-                        >
-                          {isActive ? 'Aktif Rejim' : `Devrim Başlat (${cost.toLocaleString('tr-TR')} Altın)`}
-                        </button>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* 3-Branch National Focus Tree */}
-              <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
-                <div className="mb-3 flex items-center justify-between">
-                  <div>
-                    <h3 className="font-serif text-base font-bold text-amber-200">
-                      Ulusal Odak Ağacı (3 Dal • 12 Stratejik Aşama)
-                    </h3>
-                    <p className="text-xs text-slate-400">
-                      Miras Puanı ({legacyPts}) ve Hazine harcayarak imparatorluğuna kalıcı yön ver.
-                    </p>
-                  </div>
-                </div>
-
-                <div className="grid gap-3 md:grid-cols-3">
-                  {(
-                    [
-                      { branch: 'conquest' as FocusBranch, title: '⚔️ Fetih & Ordu', accent: 'border-rose-500/35' },
-                      { branch: 'economy' as FocusBranch, title: '🏭 Sanayi & Ekonomi', accent: 'border-amber-400/35' },
-                      { branch: 'diplomacy' as FocusBranch, title: '🌐 Diplomasi & Bilim', accent: 'border-sky-400/35' },
-                    ]
-                  ).map((col) => {
-                    const nodes = NATIONAL_FOCUSES.filter((f) => f.branch === col.branch);
-                    return (
-                      <div key={col.branch} className={`space-y-2.5 rounded-xl border ${col.accent} bg-slate-950/60 p-3`}>
-                        <div className="text-center font-serif text-xs font-extrabold text-slate-100">
-                          {col.title}
-                        </div>
-                        {nodes.map((node) => {
-                          const done = unlockedFocuses.includes(node.id);
-                          const reqMet = !node.requires || unlockedFocuses.includes(node.requires);
-                          const gCost = Math.round(node.costGold * infMult);
-                          const canBuy = !done && reqMet && player.treasury >= gCost && legacyPts >= node.costLegacy;
-                          return (
-                            <div
-                              key={node.id}
-                              className={`rounded-lg border p-2.5 text-xs ${
-                                done
-                                  ? 'border-emerald-500/50 bg-emerald-500/10'
-                                  : reqMet
-                                    ? 'border-slate-700 bg-slate-900/90'
-                                    : 'border-slate-800/70 bg-slate-950/60 opacity-55'
-                              }`}
-                            >
-                              <div className="flex items-center justify-between gap-1 font-bold text-white">
-                                <span>{node.tier}. {node.name}</span>
-                                {done && <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />}
-                              </div>
-                              <p className="mt-1 text-[11px] leading-snug text-slate-400">{node.desc}</p>
-                              {!done && (
+                            <div className="mt-0.5 font-mono text-sm font-bold text-white">{count}</div>
+                            <div className="font-mono text-[9.5px] text-slate-400">{price}g</div>
+                            {onTradeMarket && (
+                              <div className="mt-1.5 flex gap-1">
                                 <button
                                   type="button"
-                                  disabled={!canBuy || !onUnlockFocus}
-                                  onClick={() => onUnlockFocus?.(node.id)}
-                                  className="mt-2 w-full rounded-md bg-amber-400/20 py-1 text-[11px] font-bold text-amber-200 transition hover:bg-amber-400 hover:text-slate-950 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500"
+                                  onClick={() => onTradeMarket(res, 'buy')}
+                                  className="flex-1 rounded bg-[#10B981]/15 py-0.5 text-[9.5px] font-bold text-emerald-300 hover:bg-[#10B981]/25"
                                 >
-                                  {reqMet
-                                    ? `Aç (${gCost.toLocaleString('tr-TR')} Altın • ${node.costLegacy} Miras)`
-                                    : 'Önceki Odak Gerekli'}
+                                  Al
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={count <= 0}
+                                  onClick={() => onTradeMarket(res, 'sell')}
+                                  className="flex-1 rounded bg-[#D4A351]/15 py-0.5 text-[9.5px] font-bold text-[#D4A351] hover:bg-[#D4A351]/25 disabled:opacity-35"
+                                >
+                                  Sat
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {/* Mega Projects */}
+                    {onBuildMegaProject && (
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        {MEGA_PROJECTS.map((mp) => {
+                          const built = (player.megaProjects ?? []).includes(mp.id);
+                          const cost = Math.round(mp.cost * infMult);
+                          return (
+                            <div
+                              key={mp.id}
+                              className="flex items-center justify-between gap-2 rounded-lg border border-white/[0.07] bg-[#182235] px-3 py-2"
+                            >
+                              <div className="min-w-0">
+                                <div className="truncate text-xs font-semibold text-slate-100">
+                                  {mp.name}
+                                </div>
+                                <div className="truncate text-[10px] text-slate-400">{mp.effect}</div>
+                              </div>
+                              {built ? (
+                                <span className="shrink-0 text-[10.5px] font-bold text-[#10B981]">
+                                  Tamam ✓
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={player.treasury < cost}
+                                  onClick={() => onBuildMegaProject(mp.id)}
+                                  className="shrink-0 rounded-md bg-[#D4A351] px-2.5 py-1 font-mono text-[10.5px] font-bold text-[#0B1120] hover:bg-[#E0B468] disabled:opacity-40"
+                                >
+                                  {cost.toLocaleString('tr-TR')}g
                                 </button>
                               )}
                             </div>
                           );
                         })}
                       </div>
-                    );
-                  })}
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* ===================== TAB 2: ORDU & TEKNOLOJİ ===================== */}
+          {tab === 'military' && (
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                {/* Left: Technology Tree Allocation */}
+                <div className="space-y-3 rounded-xl border border-white/[0.08] bg-[#131B2E] p-4">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-300">
+                        <FlaskConical className="h-3.5 w-3.5 text-[#D4A351]" />
+                        Teknoloji (Sv. {player.techLevel})
+                      </h3>
+                      <div className="mt-1 h-1.5 w-40 overflow-hidden rounded-full bg-[#0F172A]">
+                        <div className="h-full bg-[#D4A351]" style={{ width: `${techPct}%` }} />
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="rounded-md bg-[#D4A351]/15 px-2 py-1 font-mono text-xs font-bold text-[#D4A351]">
+                        {player.techPoints} Puan
+                      </span>
+                      {onAllocateTechBulk && player.techPoints >= 2 && (
+                        <button
+                          type="button"
+                          onClick={() => onAllocateTechBulk('balanced')}
+                          className="rounded-md border border-white/[0.08] bg-[#182235] px-2 py-1 text-[10.5px] font-semibold text-slate-200 hover:bg-white/[0.08]"
+                        >
+                          Dengeli Dağıt
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    {TECH_BRANCHES.map((b) => (
+                      <div
+                        key={b.key}
+                        className="flex items-center justify-between gap-2 rounded-lg border border-white/[0.07] bg-[#182235] px-3 py-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs font-semibold text-slate-100">{b.label}</span>
+                            <span className="font-mono text-[10.5px] font-bold text-[#D4A351]">
+                              Sv.{player.tech[b.key]}
+                            </span>
+                          </div>
+                          <div className="text-[10px] text-slate-400">{b.desc}</div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={player.techPoints <= 0}
+                          onClick={() => onAllocateTech(b.key)}
+                          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-[#D4A351] text-[#0B1120] transition hover:bg-[#E0B468] disabled:cursor-not-allowed disabled:opacity-35"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Right: Army Doctrine + Command & Nuclear */}
+                <div className="space-y-4">
+                  {/* Doctrine */}
+                  <div className="space-y-2.5 rounded-xl border border-white/[0.08] bg-[#131B2E] p-4">
+                    <div className="flex items-center justify-between">
+                      <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-300">
+                        <Shield className="h-3.5 w-3.5 text-[#D4A351]" />
+                        Ordu Doktrini
+                      </h3>
+                      <span className="text-[10px] text-slate-400">Süvari &gt; Topçu &gt; Piyade</span>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      {DOCTRINE_ORDER.map((docId) => {
+                        const def = ARMY_DOCTRINES[docId];
+                        const isActive = activeDoc === docId;
+                        const cost = Math.round(def.cost * infMult);
+                        return (
+                          <button
+                            key={docId}
+                            type="button"
+                            disabled={isActive || !onChangeDoctrine}
+                            onClick={() => onChangeDoctrine?.(docId)}
+                            className={`rounded-lg border p-2.5 text-left transition ${
+                              isActive
+                                ? 'border-[#D4A351] bg-[#D4A351]/12'
+                                : 'border-white/[0.07] bg-[#182235] hover:border-white/[0.18]'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between text-xs font-semibold">
+                              <span className={isActive ? 'text-[#D4A351]' : 'text-slate-100'}>
+                                {def.name}
+                              </span>
+                              <span className="font-mono text-[10px] text-slate-400">
+                                {isActive ? 'Aktif' : cost > 0 ? `${cost}g` : 'Ücretsiz'}
+                              </span>
+                            </div>
+                            <div className="mt-1 text-[10px] leading-snug text-slate-400">
+                              {def.effect}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* General, Military Advisor, Modernization & Nuclear */}
+                  <div className="space-y-2 rounded-xl border border-white/[0.08] bg-[#131B2E] p-4">
+                    <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-300">
+                      <Swords className="h-3.5 w-3.5 text-[#D4A351]" />
+                      Komuta Kademesi & Nükleer
+                    </h3>
+
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <button
+                        type="button"
+                        disabled={player.generalRank >= 5}
+                        onClick={onPromoteGeneral}
+                        className="flex items-center justify-between rounded-lg border border-white/[0.07] bg-[#182235] px-3 py-2 text-left hover:border-[#D4A351]/50 disabled:opacity-45"
+                      >
+                        <div>
+                          <div className="text-xs font-semibold text-slate-100">
+                            Başkomutan (Sv.{player.generalRank}/5)
+                          </div>
+                          <div className="text-[10px] text-slate-400">+%7 Savaş Gücü / sv</div>
+                        </div>
+                        <span className="font-mono text-[10.5px] font-bold text-[#D4A351]">
+                          {player.generalRank >= 5 ? 'MAX' : `${Math.round((260 + player.generalRank * 210) * infMult)}g`}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={player.advisors.military >= 3}
+                        onClick={() => onUpgradeAdvisor('military')}
+                        className="flex items-center justify-between rounded-lg border border-white/[0.07] bg-[#182235] px-3 py-2 text-left hover:border-[#D4A351]/50 disabled:opacity-45"
+                      >
+                        <div>
+                          <div className="text-xs font-semibold text-slate-100">
+                            Serasker (Sv.{player.advisors.military}/3)
+                          </div>
+                          <div className="text-[10px] text-slate-400">+%6 Savaş Gücü / sv</div>
+                        </div>
+                        <span className="font-mono text-[10.5px] font-bold text-[#D4A351]">
+                          {player.advisors.military >= 3 ? 'MAX' : `${Math.round((240 + player.advisors.military * 240) * infMult)}g`}
+                        </span>
+                      </button>
+
+                      {onModernizeArmy && (
+                        <button
+                          type="button"
+                          disabled={(player.armyModernization ?? 0) >= 5}
+                          onClick={onModernizeArmy}
+                          className="flex items-center justify-between rounded-lg border border-white/[0.07] bg-[#182235] px-3 py-2 text-left hover:border-[#D4A351]/50 disabled:opacity-45"
+                        >
+                          <div>
+                            <div className="text-xs font-semibold text-slate-100">
+                              Modernizasyon ({player.armyModernization ?? 0}/5)
+                            </div>
+                            <div className="text-[10px] text-slate-400">+1 Askerî Teknoloji</div>
+                          </div>
+                          <span className="font-mono text-[10.5px] font-bold text-[#D4A351]">
+                            {(player.armyModernization ?? 0) >= 5
+                              ? 'MAX'
+                              : `${Math.round((4500 + (player.armyModernization ?? 0) * 3500) * infMult).toLocaleString('tr-TR')}g`}
+                          </span>
+                        </button>
+                      )}
+
+                      {onBuildNuke && (
+                        <button
+                          type="button"
+                          disabled={player.techLevel < 8 || !hasReactor}
+                          onClick={onBuildNuke}
+                          className="flex items-center justify-between rounded-lg border border-white/[0.07] bg-[#182235] px-3 py-2 text-left hover:border-[#EF4444]/50 disabled:opacity-45"
+                        >
+                          <div>
+                            <div className="flex items-center gap-1 text-xs font-semibold text-slate-100">
+                              <Radiation className="h-3.5 w-3.5 text-[#D4A351]" />
+                              Nükleer ({player.nukes ?? 0})
+                            </div>
+                            <div className="text-[10px] text-slate-400">
+                              {player.techLevel < 8
+                                ? 'Teknoloji Sv.8 gerekli'
+                                : !hasReactor
+                                  ? 'Şehirde Reaktör inşa et'
+                                  : 'Üretime hazır'}
+                            </div>
+                          </div>
+                          <span className="font-mono text-[10.5px] font-bold text-rose-300">Üret</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
           )}
 
-          {/* NEW TAB: STRATEGIC RESOURCES, TRADE & COUNTER-INTELLIGENCE */}
-          {tab === 'resources' && (
+          {/* ===================== TAB 3: POLİTİKA & REJİM ===================== */}
+          {tab === 'politics' && (
             <div className="space-y-4">
-              <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-                {(Object.keys(RESOURCE_META) as ResourceType[]).map((rk) => {
-                  const meta = RESOURCE_META[rk];
-                  const ownedC = resSummary.owned[rk];
-                  const impC = resSummary.imported[rk];
-                  const effC = resSummary.effective[rk];
-                  return (
-                    <div
-                      key={rk}
-                      className={`rounded-xl border p-3 ${
-                        effC > 0 ? 'border-slate-700 bg-slate-900/80' : 'border-rose-500/35 bg-rose-950/20'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-extrabold" style={{ color: meta.color }}>
-                          ● {meta.name}
-                        </span>
-                        <span className="font-mono text-sm font-black text-white">{effC}</span>
-                      </div>
-                      <div className="mt-1 text-[10px] text-slate-400">
-                        Yerli: {ownedC} {impC > 0 ? `• İthal: +${impC}` : ''}
-                      </div>
-                      <div className="mt-1 text-[10px] text-slate-300">{meta.bonus}</div>
-                    </div>
-                  );
-                })}
+              {/* Regime / Ideology Selection */}
+              <div className="space-y-2.5 rounded-xl border border-white/[0.08] bg-[#131B2E] p-4">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300">
+                    Devlet Rejimi / İdeoloji
+                  </h3>
+                  <span className="text-[11px] text-slate-400">
+                    Mevcut: <strong className="text-[#D4A351]">{currentIdeo.name}</strong>
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                  {(Object.keys(IDEOLOGIES) as IdeologyId[]).map((iid) => {
+                    const def = IDEOLOGIES[iid];
+                    const active = currentIdeologyId === iid;
+                    const cost = Math.round(def.changeCost * infMult);
+                    return (
+                      <button
+                        key={iid}
+                        type="button"
+                        disabled={active || !onChangeIdeology}
+                        onClick={() => onChangeIdeology?.(iid)}
+                        className={`rounded-lg border p-2.5 text-left transition ${
+                          active
+                            ? 'border-[#D4A351] bg-[#D4A351]/12'
+                            : 'border-white/[0.07] bg-[#182235] hover:border-white/[0.18]'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between text-xs font-semibold">
+                          <span style={{ color: active ? '#D4A351' : def.color }}>{def.name}</span>
+                          <span className="font-mono text-[10px] text-slate-400">
+                            {active ? 'Aktif' : `${cost}g`}
+                          </span>
+                        </div>
+                        <div className="mt-1 text-[10px] leading-snug text-slate-400">{def.summary}</div>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
-              {/* Active Strategic Resource Balance Impact */}
-              <div className="rounded-xl border border-amber-400/25 bg-slate-900/75 p-4 text-xs">
-                <div className="font-serif text-sm font-bold text-amber-200">
-                  Stratejik Kaynak & Lojistik Etkileri
-                </div>
-                <div className="mt-2 grid gap-2 sm:grid-cols-3">
-                  <div className="rounded-lg bg-slate-950/70 p-2.5">
-                    <div className="text-[10px] uppercase text-slate-400">Asker Basım Maliyeti</div>
-                    <div className={`font-mono text-sm font-bold ${resSummary.recruitCostMult > 1 ? 'text-rose-300' : 'text-emerald-300'}`}>
-                      x{resSummary.recruitCostMult.toFixed(2)} {resSummary.recruitCostMult > 1 ? '(Demir/Petrol Eksik)' : '(Tam İkmal)'}
-                    </div>
-                  </div>
-                  <div className="rounded-lg bg-slate-950/70 p-2.5">
-                    <div className="text-[10px] uppercase text-slate-400">Kaynak Savaş Gücü</div>
-                    <div className={`font-mono text-sm font-bold ${resSummary.combatMult < 1 ? 'text-rose-300' : 'text-emerald-300'}`}>
-                      {resSummary.combatMult >= 1 ? `+${Math.round((resSummary.combatMult - 1) * 100)}%` : `${Math.round((resSummary.combatMult - 1) * 100)}%`}
-                    </div>
-                  </div>
-                  <div className="rounded-lg bg-slate-950/70 p-2.5">
-                    <div className="text-[10px] uppercase text-slate-400">Nükleer Üretim Maliyeti</div>
-                    <div className={`font-mono text-sm font-bold ${resSummary.nukeCostMult > 1 ? 'text-amber-300' : 'text-cyan-300'}`}>
-                      x{resSummary.nukeCostMult.toFixed(2)} {resSummary.effective.uranium > 0 ? '(Uranyum İndirimi!)' : '(Uranyum Yok)'}
-                    </div>
-                  </div>
-                </div>
-                {resSummary.isBlockaded && (
-                  <div className="mt-2.5 rounded-lg border border-rose-500/50 bg-rose-500/15 px-3 py-2 font-bold text-rose-200">
-                    ⚓ DİKKAT: Limanların düşman Deniz Ablukası altında! (-%22 gelir ve ithal kaynak akışı kesildi!)
-                  </div>
-                )}
-              </div>
-
-              {/* Dynamic Global Commodity Market */}
-              {onTradeMarket && (
-                <div className="rounded-xl border border-amber-400/30 bg-slate-900/75 p-4 text-xs">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <div className="font-serif text-sm font-bold text-amber-200">
-                        📊 Dinamik Küresel Kaynak Borsası (12 Turluk Sözleşme)
-                      </div>
-                      <p className="text-[11px] text-slate-400">
-                        Fiyatlar dünyadaki savaş sayısına göre canlı dalgalanır — eksik kaynağı anında al, fazlanı sat!
-                      </p>
-                    </div>
-                  </div>
-                  <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-                    {(Object.keys(RESOURCE_META) as ResourceType[]).map((rk) => {
-                      const meta = RESOURCE_META[rk];
-                      const dynPrice = getDynamicResourcePrice(state, rk);
-                      const mult = state.marketMultipliers?.[rk] ?? 1.0;
-                      const buyP = Math.round(dynPrice * 1.12);
-                      const sellP = Math.round(dynPrice * 0.88);
+              {/* Laws & Advisors */}
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+                <div className="space-y-2.5 rounded-xl border border-white/[0.08] bg-[#131B2E] p-4 lg:col-span-2">
+                  <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-300">
+                    <Gavel className="h-3.5 w-3.5 text-[#D4A351]" />
+                    Devlet Yasaları
+                  </h3>
+                  <div className="space-y-2.5">
+                    {LAW_GROUPS.map((grp) => {
+                      const items = (Object.entries(LAWS) as [LawId, (typeof LAWS)[LawId]][]).filter(
+                        ([, v]) => v.group === grp.group,
+                      );
+                      const activeLaw = player.activeLaws[grp.group];
                       return (
-                        <div key={rk} className="rounded-lg border border-slate-800 bg-slate-950/80 p-2.5">
-                          <div className="flex items-center justify-between">
-                            <span className="font-bold" style={{ color: meta.color }}>
-                              {meta.name}
-                            </span>
-                            <span
-                              className={`font-mono text-[10px] font-bold ${
-                                mult > 1.05 ? 'text-rose-300' : mult < 0.95 ? 'text-emerald-300' : 'text-slate-400'
-                              }`}
-                            >
-                              {mult > 1.05 ? '▲' : mult < 0.95 ? '▼' : '•'} x{mult.toFixed(2)}
-                            </span>
+                        <div key={grp.group}>
+                          <div className="mb-1 text-[10.5px] font-medium text-slate-400">
+                            {grp.label}
                           </div>
-                          <div className="mt-2 grid grid-cols-2 gap-1">
-                            <button
-                              type="button"
-                              onClick={() => onTradeMarket(rk, 'buy')}
-                              className="rounded bg-sky-500/20 py-1 text-[10px] font-bold text-sky-200 hover:bg-sky-500/35"
-                            >
-                              Al (-{buyP}g/T)
-                            </button>
-                            <button
-                              type="button"
-                              disabled={resSummary.effective[rk] < 1}
-                              onClick={() => onTradeMarket(rk, 'sell')}
-                              className="rounded bg-emerald-500/20 py-1 text-[10px] font-bold text-emerald-200 hover:bg-emerald-500/35 disabled:opacity-35"
-                            >
-                              Sat (+{sellP}g/T)
-                            </button>
+                          <div className="grid grid-cols-3 gap-1.5">
+                            {items.map(([lawId, def]) => {
+                              const active = activeLaw === lawId;
+                              return (
+                                <button
+                                  key={lawId}
+                                  type="button"
+                                  disabled={active}
+                                  onClick={() => onEnactLaw(lawId)}
+                                  className={`rounded-lg border p-2 text-left transition ${
+                                    active
+                                      ? 'border-[#D4A351] bg-[#D4A351]/12'
+                                      : 'border-white/[0.07] bg-[#182235] hover:border-white/[0.18]'
+                                  }`}
+                                >
+                                  <div className="text-[11px] font-semibold text-slate-100">
+                                    {def.name}
+                                  </div>
+                                  <div className="mt-0.5 text-[9.5px] text-slate-400">{def.effect}</div>
+                                </button>
+                              );
+                            })}
                           </div>
                         </div>
                       );
                     })}
                   </div>
                 </div>
-              )}
 
-              {/* Active Resource Trade Contracts */}
-              <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 text-xs">
-                <div className="font-serif text-sm font-bold text-sky-200">
-                  Aktif Stratejik Kaynak Ticaret Hatları
+                {/* Economy & Diplomacy Advisors + Simple Golden Age / Legacy */}
+                <div className="space-y-2.5 rounded-xl border border-white/[0.08] bg-[#131B2E] p-4">
+                  <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-300">
+                    <Award className="h-3.5 w-3.5 text-[#D4A351]" />
+                    Danışmanlar & Altın Çağ
+                  </h3>
+                  {(['economy', 'diplomacy'] as AdvisorRole[]).map((role) => {
+                    const lv = player.advisors[role];
+                    const cost = Math.round((240 + lv * 240) * infMult);
+                    return (
+                      <button
+                        key={role}
+                        type="button"
+                        disabled={lv >= 3}
+                        onClick={() => onUpgradeAdvisor(role)}
+                        className="flex w-full items-center justify-between rounded-lg border border-white/[0.07] bg-[#182235] px-3 py-2 text-left hover:border-[#D4A351]/50 disabled:opacity-45"
+                      >
+                        <div>
+                          <div className="text-xs font-semibold text-slate-100">
+                            {role === 'economy' ? 'Defterdar' : 'Baş Diplomat'} (Sv.{lv}/3)
+                          </div>
+                          <div className="text-[10px] text-slate-400">
+                            {role === 'economy' ? '+%6 Vergi & -Enflasyon' : '+5 İlişki Bonusu'}
+                          </div>
+                        </div>
+                        <span className="font-mono text-[10.5px] font-bold text-[#D4A351]">
+                          {lv >= 3 ? 'MAX' : `${cost}g`}
+                        </span>
+                      </button>
+                    );
+                  })}
+
+                  <div className="border-t border-white/[0.07] pt-2.5">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="flex items-center gap-1 text-slate-300">
+                        <Sparkles className="h-3.5 w-3.5 text-[#D4A351]" />
+                        Miras Puanı
+                      </span>
+                      <span className="font-mono font-bold text-[#D4A351]">{legacyPts}</span>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={inGoldenAge || legacyPts < 40}
+                      onClick={onStartGoldenAge}
+                      className="mt-2 w-full rounded-lg bg-[#D4A351] py-1.5 text-[11px] font-bold text-[#0B1120] transition hover:bg-[#E0B468] disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      {inGoldenAge ? 'Altın Çağ Aktif ✓' : 'Altın Çağ Başlat (40 Miras)'}
+                    </button>
+                  </div>
                 </div>
-                <p className="mt-0.5 text-[11px] text-slate-400">
-                  Başka ülkelerin menüsünden (haritada şehirlerine tıkla) Petrol, Demir, Uranyum vb. ithal edebilirsin.
-                </p>
-                {(state.resourceTrades ?? []).filter(
-                  (t) => t.untilTurn > state.turn && (t.buyerId === player.id || t.sellerId === player.id),
-                ).length === 0 ? (
-                  <div className="mt-2 text-slate-500">Şu an aktif kaynak ithalat/ihracat sözleşmen yok.</div>
-                ) : (
-                  <div className="mt-2 space-y-1.5">
-                    {(state.resourceTrades ?? [])
-                      .filter((t) => t.untilTurn > state.turn && (t.buyerId === player.id || t.sellerId === player.id))
-                      .map((deal) => {
-                        const isBuyer = deal.buyerId === player.id;
-                        const partner = state.nations[isBuyer ? deal.sellerId : deal.buyerId];
+              </div>
+
+              {/* Focus Tree, Legacy Perks & Formable Nations */}
+              <div className="rounded-xl border border-white/[0.08] bg-[#131B2E]">
+                <button
+                  type="button"
+                  onClick={() => setShowFocusAndFormables((v) => !v)}
+                  className="flex w-full items-center justify-between px-4 py-2.5 text-xs font-semibold text-slate-300 hover:text-white"
+                >
+                  <span className="flex items-center gap-2">
+                    <Crown className="h-3.5 w-3.5 text-[#D4A351]" />
+                    Ulusal Odak Ağacı ({unlockedFocuses.length}/12), Miras & Kurulabilir Devletler
+                  </span>
+                  {showFocusAndFormables ? (
+                    <ChevronUp className="h-4 w-4 text-slate-400" />
+                  ) : (
+                    <ChevronDown className="h-4 w-4 text-slate-400" />
+                  )}
+                </button>
+
+                {showFocusAndFormables && (
+                  <div className="space-y-4 border-t border-white/[0.07] p-4">
+                    {/* 3-Branch Focus Tree */}
+                    {onUnlockFocus && (
+                      <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                        {(['conquest', 'economy', 'diplomacy'] as FocusBranch[]).map((branch) => {
+                          const title =
+                            branch === 'conquest'
+                              ? 'Fetih & Ordu'
+                              : branch === 'economy'
+                                ? 'Sanayi & Ekonomi'
+                                : 'Diplomasi & Bilim';
+                          const nodes = NATIONAL_FOCUSES.filter((f) => f.branch === branch);
+                          return (
+                            <div key={branch} className="space-y-1.5">
+                              <div className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400">
+                                {title}
+                              </div>
+                              {nodes.map((f) => {
+                                const done = unlockedFocuses.includes(f.id);
+                                const reqOk = !f.requires || unlockedFocuses.includes(f.requires);
+                                const costG = Math.round(f.costGold * infMult);
+                                const canBuy = !done && reqOk && player.treasury >= costG && legacyPts >= f.costLegacy;
+                                return (
+                                  <button
+                                    key={f.id}
+                                    type="button"
+                                    disabled={!canBuy}
+                                    onClick={() => onUnlockFocus(f.id)}
+                                    className={`w-full rounded-lg border p-2 text-left transition ${
+                                      done
+                                        ? 'border-[#10B981]/40 bg-[#10B981]/10'
+                                        : canBuy
+                                          ? 'border-[#D4A351]/50 bg-[#182235] hover:bg-white/[0.07]'
+                                          : 'border-white/[0.06] bg-[#182235]/60 opacity-60'
+                                    }`}
+                                  >
+                                    <div className="flex items-center justify-between text-[11px] font-semibold">
+                                      <span className={done ? 'text-emerald-300' : 'text-slate-100'}>
+                                        {f.name}
+                                      </span>
+                                      <span className="font-mono text-[9.5px] text-slate-400">
+                                        {done ? '✓' : `${f.costLegacy}M`}
+                                      </span>
+                                    </div>
+                                    <div className="mt-0.5 text-[9.5px] text-slate-400">{f.desc}</div>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {/* Compact Legacy Perks */}
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                      {(Object.entries(LEGACY_PERKS) as [LegacyPerkId, (typeof LEGACY_PERKS)[LegacyPerkId]][]).map(
+                        ([pid, perk]) => {
+                          const owned = unlockedLegacies.includes(pid);
+                          return (
+                            <button
+                              key={pid}
+                              type="button"
+                              disabled={owned || legacyPts < perk.cost}
+                              onClick={() => onUnlockLegacy(pid)}
+                              className={`rounded-lg border p-2 text-left transition ${
+                                owned
+                                  ? 'border-[#10B981]/40 bg-[#10B981]/10'
+                                  : 'border-white/[0.07] bg-[#182235] hover:border-[#D4A351]/50 disabled:opacity-45'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between text-[11px] font-semibold">
+                                <span className={owned ? 'text-emerald-300' : 'text-slate-100'}>
+                                  {perk.name}
+                                </span>
+                                <span className="font-mono text-[9.5px] text-[#D4A351]">
+                                  {owned ? '✓' : `${perk.cost}M`}
+                                </span>
+                              </div>
+                              <div className="mt-0.5 text-[9.5px] text-slate-400">{perk.desc}</div>
+                            </button>
+                          );
+                        },
+                      )}
+                    </div>
+
+                    {/* Formable Nations */}
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      {FORMABLE_NATIONS.map((fn) => {
+                        const already = state.formedNations.includes(fn.id);
+                        const ready =
+                          !already && fn.requiredProvinces.every((cid) => ownsRequiredCountry(state, player.id, cid));
+                        const ownedReq = fn.requiredProvinces.filter((cid) =>
+                          ownsRequiredCountry(state, player.id, cid),
+                        ).length;
                         return (
-                          <div key={deal.id} className="flex items-center justify-between rounded-lg bg-slate-950/75 px-3 py-2">
-                            <span>
-                              <strong style={{ color: RESOURCE_META[deal.resource].color }}>
-                                {RESOURCE_META[deal.resource].name}
-                              </strong>{' '}
-                              {isBuyer ? `← ${partner?.name ?? deal.sellerId}` : `→ ${partner?.name ?? deal.buyerId}`}
-                            </span>
-                            <span className="font-mono text-[11px] text-slate-300">
-                              {isBuyer ? `-${deal.goldPerTurn}` : `+${deal.goldPerTurn}`} Altın/tur • {deal.untilTurn - state.turn} tur kaldı
-                            </span>
+                          <div
+                            key={fn.id}
+                            className="flex items-center justify-between gap-2 rounded-lg border border-white/[0.07] bg-[#182235] px-3 py-2"
+                          >
+                            <div className="min-w-0">
+                              <div className="truncate text-xs font-semibold text-slate-100">
+                                {fn.name}
+                              </div>
+                              <div className="text-[10px] text-slate-400">
+                                Gereksinim: {ownedReq}/{fn.requiredProvinces.length} ülke
+                              </div>
+                            </div>
+                            {already ? (
+                              <CheckCircle2 className="h-4 w-4 shrink-0 text-[#10B981]" />
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={!ready}
+                                onClick={() => onFormNation(fn.id)}
+                                className="shrink-0 rounded-md bg-[#D4A351] px-2.5 py-1 text-[10.5px] font-bold text-[#0B1120] hover:bg-[#E0B468] disabled:opacity-35"
+                              >
+                                İlan Et
+                              </button>
+                            )}
                           </div>
                         );
                       })}
+                    </div>
                   </div>
                 )}
               </div>
+            </div>
+          )}
 
-              {/* Counter-Intelligence Defense */}
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-violet-500/35 bg-violet-950/20 p-4">
-                <div>
-                  <div className="font-serif text-sm font-bold text-violet-200">
-                    🛡️ Karşı-İstihbarat Savunması (Sv. {player.counterIntelLevel ?? 0}/3)
+          {/* ===================== TAB 4: DİPLOMASİ & KONSEY ===================== */}
+          {tab === 'diplomacy' && (
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                {/* Active Wars */}
+                <div className="space-y-2.5 rounded-xl border border-white/[0.08] bg-[#131B2E] p-4">
+                  <div className="flex items-center justify-between">
+                    <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-300">
+                      <Swords className="h-3.5 w-3.5 text-[#EF4444]" />
+                      Aktif Savaşlar ({activeWars.length})
+                    </h3>
+                    <span className="font-mono text-[10.5px] text-slate-400">
+                      Diplomasi Puanı: <strong className="text-slate-100">{Math.floor(player.diplomacyPoints)}</strong>
+                    </span>
                   </div>
-                  <p className="mt-0.5 text-xs text-slate-300">
-                    Düşman devletlerin teknoloji çalma, sabotaj ve darbe kışkırtma girişimlerini engeller (-%
-                    {(player.counterIntelLevel ?? 0) * 18} düşman başarısı).
-                  </p>
+                  {activeWars.length === 0 ? (
+                    <div className="rounded-lg border border-white/[0.06] bg-[#182235]/70 py-5 text-center text-xs text-slate-400">
+                      Aktif savaş bulunmuyor.
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      {activeWars.map((w) => {
+                        const enemyId = w.attackerId === player.id ? w.defenderId : w.attackerId;
+                        const enemy = state.nations[enemyId];
+                        const score = Math.round(getWarScoreFor(w, player.id));
+                        return (
+                          <div
+                            key={w.id}
+                            className="flex items-center justify-between rounded-lg border border-white/[0.07] bg-[#182235] px-3 py-2"
+                          >
+                            <div className="flex items-center gap-2">
+                              <NationFlag
+                                nationId={enemyId}
+                                color={enemy?.color ?? '#ef4444'}
+                                name={enemy?.name}
+                                size="xs"
+                              />
+                              <div>
+                                <div className="text-xs font-semibold text-white">
+                                  {enemy?.name ?? enemyId}
+                                </div>
+                                <div
+                                  className={`font-mono text-[10px] ${
+                                    score >= 0 ? 'text-[#10B981]' : 'text-[#EF4444]'
+                                  }`}
+                                >
+                                  Skor: {score >= 0 ? `+${score}` : score}
+                                </div>
+                              </div>
+                            </div>
+                            {onOpenPeace && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onClose();
+                                  onOpenPeace(w.id);
+                                }}
+                                className="rounded-md bg-[#D4A351] px-2.5 py-1 text-[10.5px] font-bold text-[#0B1120] hover:bg-[#E0B468]"
+                              >
+                                Barış Masası
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
-                <button
-                  type="button"
-                  disabled={(player.counterIntelLevel ?? 0) >= 3 || !onUpgradeCounterIntel}
-                  onClick={() => onUpgradeCounterIntel?.()}
-                  className="rounded-xl bg-violet-500 px-4 py-2 text-xs font-extrabold text-white transition hover:bg-violet-400 disabled:bg-slate-800 disabled:text-slate-500"
-                >
-                  {(player.counterIntelLevel ?? 0) >= 3
-                    ? 'Maksimum Seviye'
-                    : `Yükselt (${Math.round(950 * ((player.counterIntelLevel ?? 0) + 1) * infMult).toLocaleString('tr-TR')} Altın)`}
-                </button>
+
+                {/* Allies & Incoming Offers */}
+                <div className="space-y-2.5 rounded-xl border border-white/[0.08] bg-[#131B2E] p-4">
+                  <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-300">
+                    <Handshake className="h-3.5 w-3.5 text-[#10B981]" />
+                    Müttefikler ({alliedNations.length}) & Teklifler ({myOffers.length})
+                  </h3>
+
+                  {alliedNations.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {alliedNations.map((ally) => (
+                        <button
+                          key={ally.id}
+                          type="button"
+                          onClick={() => {
+                            if (onOpenCountryInfo) {
+                              onClose();
+                              onOpenCountryInfo(ally.id);
+                            }
+                          }}
+                          className="flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#182235] px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:border-[#D4A351]/50"
+                        >
+                          <NationFlag nationId={ally.id} color={ally.color} name={ally.name} size="xs" />
+                          {ally.name}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {myOffers.length > 0 ? (
+                    <div className="space-y-2">
+                      {myOffers.map((offer) => {
+                        const sender = state.nations[offer.fromNationId];
+                        return (
+                          <div
+                            key={offer.id}
+                            className="space-y-1.5 rounded-lg border border-white/[0.07] bg-[#182235] p-2.5"
+                          >
+                            <div className="text-[11px] font-semibold text-white">
+                              {sender?.name ?? offer.fromNationId}
+                            </div>
+                            <p className="text-[10.5px] text-slate-300">{offer.summary}</p>
+                            {onRespondOffer && (
+                              <div className="flex gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => onRespondOffer(offer.id, true)}
+                                  className="flex-1 rounded bg-[#10B981] py-1 text-[10.5px] font-bold text-slate-950"
+                                >
+                                  Kabul Et
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => onRespondOffer(offer.id, false)}
+                                  className="rounded border border-white/[0.08] bg-[#0F172A] px-2.5 py-1 text-[10.5px] text-slate-300"
+                                >
+                                  Reddet
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    alliedNations.length === 0 && (
+                      <div className="rounded-lg border border-white/[0.06] bg-[#182235]/70 py-5 text-center text-xs text-slate-400">
+                        Henüz müttefikin veya bekleyen teklifin yok.
+                      </div>
+                    )
+                  )}
+                </div>
+              </div>
+
+              {/* Global Council, Counter-Intel & World Ledger Quick Row */}
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                {onUpgradeCounterIntel && (
+                  <button
+                    type="button"
+                    disabled={(player.counterIntelLevel ?? 0) >= 3}
+                    onClick={onUpgradeCounterIntel}
+                    className="flex items-center justify-between rounded-xl border border-white/[0.08] bg-[#182235] p-3.5 text-left transition hover:border-[#D4A351]/50 disabled:opacity-50"
+                  >
+                    <div>
+                      <div className="text-xs font-semibold text-slate-100">
+                        Karşı-İstihbarat (Sv.{player.counterIntelLevel ?? 0}/3)
+                      </div>
+                      <div className="mt-0.5 text-[10px] text-slate-400">
+                        Aktif casus ağı: {(player.spyTargetIds ?? []).length} ülke
+                      </div>
+                    </div>
+                    <span className="font-mono text-[11px] font-bold text-[#D4A351]">
+                      {(player.counterIntelLevel ?? 0) >= 3 ? 'MAX' : 'Yükselt'}
+                    </span>
+                  </button>
+                )}
+
+                {onOpenCouncil && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenCouncil();
+                    }}
+                    className="flex items-center justify-between rounded-xl border border-white/[0.08] bg-[#182235] p-3.5 text-left transition hover:border-sky-400/50"
+                  >
+                    <div>
+                      <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-100">
+                        <Globe2 className="h-3.5 w-3.5 text-sky-400" />
+                        Küresel Konsey (BM)
+                      </div>
+                      <div className="mt-0.5 text-[10px] text-slate-400">
+                        {state.councilSession && !state.councilSession.resolved
+                          ? 'Aktif oylama bekliyor!'
+                          : 'Aktif kararlar ve oylamalar'}
+                      </div>
+                    </div>
+                    <span className="text-[11px] font-semibold text-sky-300">Aç →</span>
+                  </button>
+                )}
+
+                {onOpenLedger && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenLedger();
+                    }}
+                    className="flex items-center justify-between rounded-xl border border-white/[0.08] bg-[#182235] p-3.5 text-left transition hover:border-[#10B981]/50"
+                  >
+                    <div>
+                      <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-100">
+                        <BarChart3 className="h-3.5 w-3.5 text-[#10B981]" />
+                        Dünya Devletleri Tablosu
+                      </div>
+                      <div className="mt-0.5 text-[10px] text-slate-400">
+                        Tüm ülkelerin nüfus, rejim ve ekonomi sırası
+                      </div>
+                    </div>
+                    <span className="text-[11px] font-semibold text-[#10B981]">Aç →</span>
+                  </button>
+                )}
               </div>
             </div>
           )}

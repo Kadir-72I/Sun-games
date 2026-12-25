@@ -1,60 +1,50 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
+  ArrowRight,
   BarChart3,
+  Bell,
   CheckCircle2,
   ChevronDown,
   Clock,
   Coins,
-  Crown,
-  FastForward,
-  Flame,
+  Compass,
   FlaskConical,
   Globe2,
-  Handshake,
   HelpCircle,
   History,
-  Landmark,
   LogOut,
-  Mail,
   MessageSquare,
   Pause,
   Play,
   Save,
-  ShieldCheck,
+  Scale,
+  ScrollText,
   Swords,
-  TrendingUp,
   Trophy,
   Users,
   Wifi,
 } from 'lucide-react';
-import { calculateNationFinances, getNationProvinces } from '../engine';
+import { calculateNationFinances, getNationProvinces, getWarScoreFor } from '../engine';
+import { getNationIdeology } from '../expansionEngine';
 import type { ImperiumRoomInfo } from '../multiplayer/protocol';
 import type { ImperiumGameState, ImperiumGlobalSave, MapMode } from '../types';
+import type { EmpireModalTab } from './EmpireModal';
 import { NationFlag } from './NationFlag';
 
 const MONTHS_TR = [
-  'Ocak',
-  'Şubat',
-  'Mart',
-  'Nisan',
-  'Mayıs',
-  'Haziran',
-  'Temmuz',
-  'Ağustos',
-  'Eylül',
-  'Ekim',
-  'Kasım',
-  'Aralık',
-];
-
-const MAP_MODES: { id: MapMode; label: string }[] = [
-  { id: 'political', label: 'Siyasi' },
-  { id: 'diplomacy', label: 'Diplomasi' },
-  { id: 'economy', label: 'Ekonomi' },
-  { id: 'population', label: 'Nüfus' },
-  { id: 'resources', label: 'Kaynak' },
-  { id: 'devastation', label: 'Tahribat' },
-  { id: 'unrest', label: 'İsyan' },
+  'Oca',
+  'Şub',
+  'Mar',
+  'Nis',
+  'May',
+  'Haz',
+  'Tem',
+  'Ağu',
+  'Eyl',
+  'Eki',
+  'Kas',
+  'Ara',
 ];
 
 function formatCompactNum(n: number): string {
@@ -66,6 +56,8 @@ function formatCompactNum(n: number): string {
   return `${Math.round(n).toLocaleString('tr-TR')}`;
 }
 
+type PopoverKind = 'offers' | 'wars' | 'decisions' | 'world' | 'nations' | 'save' | null;
+
 interface TopBarProps {
   state: ImperiumGameState;
   stateVersion?: number;
@@ -75,7 +67,7 @@ interface TopBarProps {
   onChangeMapMode: (m: MapMode) => void;
   onNextTurn: () => void;
   onToggleAutoTurn: () => void;
-  onOpenEmpire: () => void;
+  onOpenEmpire: (tab?: EmpireModalTab) => void;
   onOpenCountryMenu?: () => void;
   onOpenHotkeys?: () => void;
   onOpenGreatPowers?: () => void;
@@ -84,6 +76,7 @@ interface TopBarProps {
   onOpenTimelapse?: () => void;
   onOpenArmies: () => void;
   onOpenDiplomacy: () => void;
+  onOpenPeace?: (warId: string) => void;
   onSelectNationSearch?: (nationId: string) => void;
   onRespondOffer: (offerId: string, accept: boolean) => void;
   onSaveToSlot: (slotId: 1 | 2 | 3) => void;
@@ -102,10 +95,8 @@ interface TopBarProps {
 export const TopBar: React.FC<TopBarProps> = ({
   state,
   stateVersion = 0,
-  mapMode,
   autoTurn,
   saveData,
-  onChangeMapMode,
   onNextTurn,
   onToggleAutoTurn,
   onOpenEmpire,
@@ -117,6 +108,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onOpenTimelapse,
   onOpenArmies,
   onOpenDiplomacy,
+  onOpenPeace,
   onSelectNationSearch,
   onRespondOffer,
   onSaveToSlot,
@@ -130,30 +122,44 @@ export const TopBar: React.FC<TopBarProps> = ({
   onToggleTurnReady,
   onForceNextTurn,
 }) => {
-  const [saveMenuOpen, setSaveMenuOpen] = useState(false);
-  const [offersMenuOpen, setOffersMenuOpen] = useState(false);
-  const [nationSearchOpen, setNationSearchOpen] = useState(false);
-  const [worldMenuOpen, setWorldMenuOpen] = useState(false);
+  const [openMenu, setOpenMenu] = useState<PopoverKind>(null);
   const [nationQuery, setNationQuery] = useState('');
-  const councilActive = Boolean(state.councilSession && !state.councilSession.resolved);
+
+  const toggleMenu = (kind: Exclude<PopoverKind, null>) => {
+    setOpenMenu((prev) => (prev === kind ? null : kind));
+  };
 
   const player = state.nations[state.playerNationId];
-  const { fin, ownedCount } = useMemo(
-    () => ({
+  const { fin, ownedCount, rebelHotspot } = useMemo(() => {
+    const owned = getNationProvinces(state, state.playerNationId);
+    return {
       fin: calculateNationFinances(state, state.playerNationId),
-      ownedCount: getNationProvinces(state, state.playerNationId).length,
-    }),
+      ownedCount: owned.length,
+      rebelHotspot: owned.find((p) => p.unrest >= 65) ?? null,
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [state, state.playerNationId, stateVersion],
-  );
+  }, [state, state.playerNationId, stateVersion]);
+
+  if (!player) return null;
+
+  const ideo = getNationIdeology(player);
   const activeWars = state.wars.filter(
     (w) => w.attackerId === state.playerNationId || w.defenderId === state.playerNationId,
   );
   const myOffers = state.incomingOffers.filter(
     (o) => !o.toNationId || o.toNationId === state.playerNationId,
   );
-  const monthLabel = MONTHS_TR[(state.month - 1) % 12] ?? 'Ocak';
+  const councilActive = Boolean(state.councilSession && !state.councilSession.resolved);
+  const lowStability = player.stability < 48;
+  const highInflation = player.inflation >= 12;
+  const decisionAlertCount =
+    (player.techPoints > 0 ? 1 : 0) +
+    (councilActive ? 1 : 0) +
+    (lowStability ? 1 : 0) +
+    (highInflation ? 1 : 0) +
+    (rebelHotspot ? 1 : 0);
 
+  const monthLabel = MONTHS_TR[(state.month - 1) % 12] ?? 'Oca';
   const isMp = Boolean(mpRoom);
   const isMpHost = Boolean(mpRoom && mpPlayerId && mpRoom.hostId === mpPlayerId);
   const connectedPlayers = mpRoom ? mpRoom.players.filter((p) => p.connected) : [];
@@ -161,299 +167,228 @@ export const TopBar: React.FC<TopBarProps> = ({
   const myMpMember = mpRoom?.players.find((p) => p.id === mpPlayerId);
   const myTurnReady = Boolean(myMpMember?.turnReady);
 
-  if (!player) return null;
-
   return (
-    <div className="pointer-events-auto relative z-40 flex h-12 w-full flex-nowrap items-center justify-between gap-2 border-b border-amber-400/25 bg-[#070d1c]/98 px-3 text-[11px] text-slate-100 shadow-lg whitespace-nowrap">
-      {/* Left: Nation & Essential Vitals (zero overlap, clean breathing room!) */}
-      <div className="flex shrink-0 flex-nowrap items-center gap-1.5">
+    <header className="pointer-events-auto relative z-40 flex h-[52px] w-full flex-nowrap items-center justify-between gap-2 border-b border-white/[0.08] bg-[#0F172A]/98 px-3.5 text-xs text-slate-100 whitespace-nowrap">
+      {/* LEFT: Brand Mark + Active Nation + Core Vitals */}
+      <div className="flex min-w-0 shrink-0 items-center gap-3">
+        {/* Compact Brand */}
         <button
           type="button"
-          onClick={onOpenCountryMenu ?? onOpenEmpire}
-          className="flex shrink-0 items-center gap-2 rounded-lg border border-amber-400/35 bg-slate-900/90 px-2.5 py-1 text-left transition hover:border-amber-300"
-          title={`${player.name} • Ülke Menüsünü Aç (${ownedCount} Şehir)`}
+          onClick={() => toggleMenu('save')}
+          className="hidden shrink-0 items-center gap-2 pr-1 text-left transition hover:opacity-90 xl:flex"
+          title="Kayıt & Lobi Menüsü"
         >
-          <NationFlag nationId={player.id} color={player.color} name={player.name} size="sm" />
-          <div className="max-w-[125px] truncate">
-            <div className="truncate font-serif text-xs font-bold leading-tight text-amber-100">
-              {player.name}
+          <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#D4A351]/35 bg-[#D4A351]/10 text-[#D4A351]">
+            <Compass className="h-4 w-4" />
+          </span>
+          <div className="leading-none">
+            <div className="font-serif text-[13px] font-bold tracking-wider text-[#D4A351]">
+              İMPERIUM
             </div>
-            <div className="truncate text-[9px] leading-tight text-slate-400">
-              {ownedCount} Şehir
+            <div className="mt-0.5 text-[8.5px] font-medium tracking-[0.14em] text-slate-400">
+              ÇAĞLARIN TARİHİ
             </div>
           </div>
         </button>
 
-        {/* Treasury with Live Inflation Cap Gauge & Rich Hover Breakdown */}
-        <div className="group relative shrink-0">
+        <div className="hidden h-6 w-px bg-white/[0.08] xl:block" />
+
+        {/* Country Identity + Inline Vitals */}
+        <div className="flex items-center gap-3">
           <button
             type="button"
-            onClick={onOpenEmpire}
-            className="flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-700/70 bg-slate-900/80 px-2 py-0.5 leading-tight transition hover:border-amber-400/50"
+            onClick={onOpenCountryMenu ?? (() => onOpenEmpire('economy'))}
+            className="flex items-center gap-2 rounded-lg px-1.5 py-1 text-left transition hover:bg-white/[0.05]"
+            title={`${player.name} • ${ownedCount} Şehir — Ülke Menüsü`}
           >
-            <Coins className="h-3.5 w-3.5 shrink-0 text-amber-400" />
-            <div className="text-left">
-              <div className="font-bold tabular-nums text-amber-100">
-                {formatCompactNum(player.treasury)}
+            <NationFlag nationId={player.id} color={player.color} name={player.name} size="sm" />
+            <div className="flex flex-col leading-tight">
+              <div className="flex items-center gap-1.5">
+                <span className="max-w-[130px] truncate font-serif text-[13px] font-bold tracking-wide text-slate-100">
+                  {player.name.toLocaleUpperCase('tr-TR')}
+                </span>
+                <span className="rounded-md border border-white/[0.08] bg-[#182235] px-1.5 py-0.5 text-[9.5px] font-medium text-slate-300">
+                  {ideo.name}
+                </span>
               </div>
-              <div
-                className={`text-[9px] font-semibold tabular-nums ${
-                  fin.netIncome >= 0 ? 'text-emerald-400' : 'text-rose-400'
-                }`}
-              >
-                {fin.netIncome >= 0 ? `+${formatCompactNum(fin.netIncome)}` : formatCompactNum(fin.netIncome)}
-              </div>
-              <div className="mt-0.5 h-1 w-12 overflow-hidden rounded-full bg-slate-800" title="Hazine Enflasyon Tavanı Doluluk Oranı">
-                <div
-                  className={`h-full transition-all ${
-                    player.treasury >= fin.treasuryCap
-                      ? 'bg-rose-500'
-                      : player.treasury >= fin.treasuryCap * 0.8
-                        ? 'bg-amber-400'
-                        : 'bg-emerald-400'
-                  }`}
-                  style={{ width: `${Math.min(100, Math.round((player.treasury / Math.max(1, fin.treasuryCap)) * 100))}%` }}
-                />
-              </div>
-            </div>
-          </button>
-          <div className="pointer-events-none invisible absolute left-0 top-full z-50 mt-1.5 w-56 rounded-xl border border-amber-400/40 bg-[#081024]/98 p-2.5 text-[11px] text-slate-200 opacity-0 shadow-2xl transition group-hover:visible group-hover:opacity-100">
-            <div className="mb-1.5 border-b border-slate-800 pb-1 font-serif text-xs font-bold text-amber-200">
-              Hazine & Bütçe Dökümü
-            </div>
-            <div className="space-y-0.5 font-mono text-[10px]">
-              <div className="flex justify-between"><span className="text-slate-400">Vergi:</span><span className="text-emerald-300">+{Math.round(fin.taxIncome)}</span></div>
-              <div className="flex justify-between"><span className="text-slate-400">Ticaret:</span><span className="text-emerald-300">+{Math.round(fin.tradeIncome)}</span></div>
-              <div className="flex justify-between"><span className="text-slate-400">Kaynak:</span><span className="text-emerald-300">+{Math.round(fin.resourceIncome)}</span></div>
-              <div className="flex justify-between"><span className="text-slate-400">Ordu Bakım:</span><span className="text-rose-300">-{Math.round(fin.armyUpkeep)}</span></div>
-              <div className="flex justify-between"><span className="text-slate-400">Araştırma/Yat.:</span><span className="text-amber-300">-{Math.round(fin.researchCost + fin.investCost)}</span></div>
-              <div className="flex justify-between"><span className="text-slate-400">Enflasyon:</span><span className={player.inflation >= 8 ? 'text-rose-400 font-bold' : 'text-emerald-300'}>%{player.inflation.toFixed(1)}</span></div>
-              {fin.hoardingInflationDrain > 0 && (
-                <div className="flex justify-between text-rose-400"><span>Enflasyon Kesintisi:</span><span>-{fin.hoardingInflationDrain}</span></div>
-              )}
-              <div className="flex justify-between text-slate-400">
-                <span>Hazine Tavanı:</span>
-                <span className="text-amber-200">{formatCompactNum(fin.treasuryCap)}</span>
-              </div>
-              <div className="mt-1 flex justify-between border-t border-slate-800 pt-1 font-bold">
-                <span>Net / Tur:</span>
-                <span className={fin.netIncome >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
-                  {fin.netIncome >= 0 ? '+' : ''}{Math.round(fin.netIncome)}g
+
+              {/* Clean Single-Row Vitals right underneath or beside */}
+              <div className="mt-0.5 flex items-center gap-3 text-[11px] tabular-nums">
+                {/* Treasury + Net Income with Hover Breakdown */}
+                <div className="group relative inline-flex items-center gap-1">
+                  <Coins className="h-3 w-3 text-[#D4A351]" />
+                  <span className="font-semibold text-slate-100">
+                    {formatCompactNum(player.treasury)}
+                  </span>
+                  <span
+                    className={`font-semibold ${
+                      fin.netIncome >= 0 ? 'text-[#10B981]' : 'text-[#EF4444]'
+                    }`}
+                  >
+                    ({fin.netIncome >= 0 ? `+${formatCompactNum(fin.netIncome)}` : formatCompactNum(fin.netIncome)})
+                  </span>
+
+                  {/* Clean Budget Hover Popover */}
+                  <div className="pointer-events-none invisible absolute left-0 top-full z-50 mt-2 w-56 rounded-xl border border-white/[0.09] bg-[#131B2E]/98 p-3 text-[11px] text-slate-200 opacity-0 shadow-2xl transition group-hover:visible group-hover:opacity-100">
+                    <div className="mb-1.5 border-b border-white/[0.07] pb-1 font-semibold text-[#D4A351]">
+                      Hazine & Bütçe Dökümü
+                    </div>
+                    <div className="space-y-1 font-mono text-[10.5px]">
+                      <div className="flex justify-between">
+                        <span className="text-slate-400">Vergi</span>
+                        <span className="text-[#10B981]">+{fin.taxIncome}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-slate-400">Kaynak & Ticaret</span>
+                        <span className="text-[#10B981]">+{fin.resourceIncome + fin.tradeIncome}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-slate-400">Ordu & Bina Bakımı</span>
+                        <span className="text-[#EF4444]">-{fin.armyUpkeep + fin.buildingUpkeep}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-slate-400">Bürokrasi & Yatırım</span>
+                        <span className="text-slate-300">-{fin.bureaucracyCost + fin.researchCost + fin.investCost}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-slate-400">Enflasyon</span>
+                        <span className={player.inflation >= 10 ? 'text-[#EF4444]' : 'text-slate-200'}>
+                          %{player.inflation.toFixed(1)}
+                        </span>
+                      </div>
+                      <div className="mt-1 flex justify-between border-t border-white/[0.07] pt-1 font-bold">
+                        <span>Net / Tur</span>
+                        <span className={fin.netIncome >= 0 ? 'text-[#10B981]' : 'text-[#EF4444]'}>
+                          {fin.netIncome >= 0 ? '+' : ''}
+                          {fin.netIncome}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <span
+                  className="inline-flex items-center gap-1 text-slate-300"
+                  title={`İnsan Gücü: ${Math.round(player.manpower).toLocaleString('tr-TR')} / ${player.maxManpower.toLocaleString('tr-TR')} (+${fin.manpowerGain}/tur)`}
+                >
+                  <Users className="h-3 w-3 text-slate-400" />
+                  <span className="font-medium text-slate-200">{formatCompactNum(player.manpower)}</span>
+                </span>
+
+                <span
+                  className="inline-flex items-center gap-1 text-slate-300"
+                  title={`İstikrar: %${player.stability}`}
+                >
+                  <Scale className="h-3 w-3 text-slate-400" />
+                  <span
+                    className={`font-medium ${
+                      player.stability < 50 ? 'text-[#EF4444]' : 'text-slate-200'
+                    }`}
+                  >
+                    %{player.stability}
+                  </span>
+                </span>
+
+                <span
+                  className="hidden items-center gap-1 text-slate-300 sm:inline-flex"
+                  title={`Teknoloji Seviyesi ${player.techLevel} (${player.techPoints} puan)`}
+                >
+                  <FlaskConical className="h-3 w-3 text-[#D4A351]/80" />
+                  <span className="font-medium text-slate-200">Sv. {player.techLevel}</span>
                 </span>
               </div>
             </div>
-          </div>
+          </button>
         </div>
-
-        {/* High-Inflation Warning Badge ONLY when Inflation >= 8% */}
-        {player.inflation >= 8 && (
-          <button
-            type="button"
-            onClick={onOpenEmpire}
-            className="flex shrink-0 items-center gap-1 rounded-lg border border-rose-500/60 bg-rose-500/15 px-1.5 py-1 text-[10px] font-bold text-rose-200 transition hover:bg-rose-500/25"
-            title="Yüksek Enflasyon Uyarısı! Maliye sekmesinden önlem al."
-          >
-            <TrendingUp className="h-3.5 w-3.5 shrink-0 text-rose-400" />
-            <span>%{player.inflation.toFixed(1)}</span>
-          </button>
-        )}
-
-        {/* Manpower */}
-        <button
-          type="button"
-          onClick={onOpenEmpire}
-          className="flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-700/70 bg-slate-900/80 px-2 py-0.5 leading-tight transition hover:border-sky-400/40"
-          title={`İnsan Gücü: ${Math.round(player.manpower).toLocaleString('tr-TR')} / ${player.maxManpower.toLocaleString('tr-TR')} (+${fin.manpowerGain}/tur)`}
-        >
-          <Users className="h-3.5 w-3.5 shrink-0 text-sky-400" />
-          <div className="text-left">
-            <div className="font-bold tabular-nums text-sky-100">
-              {formatCompactNum(player.manpower)}
-            </div>
-            <div className="text-[9px] tabular-nums text-sky-300/80">
-              +{formatCompactNum(fin.manpowerGain)}
-            </div>
-          </div>
-        </button>
-
-        {/* Tech Level + Live Research Progress Mini-Bar */}
-        <button
-          type="button"
-          onClick={onOpenEmpire}
-          className="relative flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-700/70 bg-slate-900/80 px-2 py-0.5 transition hover:border-purple-400/50"
-          title="Teknoloji Seviyesi & Araştırma İlerlemesi"
-        >
-          <FlaskConical className="h-3.5 w-3.5 shrink-0 text-purple-400" />
-          <div className="text-left">
-            <div className="font-bold leading-none tabular-nums text-purple-200">Sv.{player.techLevel}</div>
-            <div className="mt-0.5 h-1 w-9 overflow-hidden rounded-full bg-slate-800">
-              <div
-                className="h-full bg-purple-400"
-                style={{
-                  width: `${Math.min(100, Math.round((player.techProgress / Math.max(1, 110 + player.techLevel * 32)) * 100))}%`,
-                }}
-              />
-            </div>
-          </div>
-          {player.techPoints > 0 && (
-            <span className="flex h-3.5 min-w-3.5 animate-pulse items-center justify-center rounded-full bg-purple-500 px-1 text-[8px] font-extrabold text-white">
-              +{player.techPoints}
-            </span>
-          )}
-        </button>
-
-        {/* Diplomacy Points + Stability Compact Pair (never overlaps!) */}
-        <button
-          type="button"
-          onClick={onOpenDiplomacy}
-          className="hidden shrink-0 items-center gap-2 rounded-lg border border-slate-700/70 bg-slate-900/80 px-2 py-1 transition hover:border-sky-400/50 lg:flex"
-          title={`Diplomasi Puanı: ${player.diplomacyPoints} • İstikrar: %${player.stability}`}
-        >
-          <span className="flex items-center gap-1 font-bold tabular-nums text-sky-200">
-            <Handshake className="h-3.5 w-3.5 text-sky-400" />
-            {Math.floor(player.diplomacyPoints)}
-          </span>
-          <span className="h-3 w-px bg-slate-700" />
-          <span className="flex items-center gap-1 font-bold tabular-nums text-white">
-            <ShieldCheck
-              className={`h-3.5 w-3.5 ${
-                player.stability >= 70
-                  ? 'text-emerald-400'
-                  : player.stability >= 45
-                    ? 'text-amber-400'
-                    : 'text-rose-400'
-              }`}
-            />
-            %{player.stability}
-          </span>
-        </button>
-
-        {/* Active Wars Badge */}
-        {activeWars.length > 0 && (
-          <button
-            type="button"
-            onClick={onOpenDiplomacy}
-            className="flex shrink-0 items-center gap-1 rounded-lg border border-rose-500/60 bg-rose-500/20 px-2 py-1 font-bold text-rose-200 transition hover:bg-rose-500/30"
-            title={`${activeWars.length} aktif savaş`}
-          >
-            <Swords className="h-3.5 w-3.5 shrink-0 text-rose-400" />
-            <span>{activeWars.length}</span>
-          </button>
-        )}
-
-        {/* War Exhaustion pill if notable */}
-        {player.warExhaustion >= 20 && (
-          <button
-            type="button"
-            onClick={onOpenEmpire}
-            className="hidden shrink-0 items-center gap-0.5 rounded-lg border border-orange-500/50 bg-orange-500/15 px-1.5 py-1 text-[10px] font-bold text-orange-200 2xl:flex"
-            title="Savaş Yorgunluğu"
-          >
-            <Flame className="h-3 w-3 shrink-0 text-orange-400" />
-            %{Math.round(player.warExhaustion)}
-          </button>
-        )}
       </div>
 
-      {/* Right: Core Menus + Unified World Dropdown + Compact Turn Cluster */}
-      <div className="flex shrink-0 flex-nowrap items-center gap-1.5">
-        {/* Multiplayer Room Code + Ping + Chat Toggle */}
-        {isMp && mpRoom && (
-          <>
-            <div
-              className="flex items-center gap-1.5 rounded-lg border border-amber-400/35 bg-amber-500/10 px-2 py-1 text-[10px] font-bold text-amber-200"
-              title="Aktif Çok Oyunculu Oda"
-            >
-              <Wifi className="h-3 w-3 text-emerald-400" />
-              <span className="font-mono tracking-wider">{mpRoom.code}</span>
-              {mpPingMs && <span className="text-emerald-300">{mpPingMs}ms</span>}
-            </div>
-            <button
-              type="button"
-              onClick={onToggleChat}
-              className="relative flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900/90 px-2 py-1.5 font-semibold text-slate-200 transition hover:border-amber-400/50 hover:text-white"
-              title="Oda Sohbeti"
-            >
-              <MessageSquare className="h-3.5 w-3.5 text-amber-300" />
-              {mpUnreadChat > 0 && (
-                <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-500 px-1 text-[9px] font-extrabold text-white">
-                  {mpUnreadChat}
-                </span>
-              )}
-            </button>
-          </>
-        )}
+      {/* CENTER: Compact Circular Alert Badges (Replaces ALL Floating Map Alert Banners!) */}
+      <div className="flex shrink-0 items-center gap-2">
+        {/* 1. Incoming Offers & News Bell */}
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => toggleMenu('offers')}
+            className={`relative flex h-8 w-8 items-center justify-center rounded-full border transition ${
+              openMenu === 'offers'
+                ? 'border-[#D4A351]/60 bg-[#182235] text-[#D4A351]'
+                : myOffers.length > 0
+                  ? 'border-[#D4A351]/40 bg-[#182235] text-[#D4A351] hover:border-[#D4A351]/70'
+                  : 'border-white/[0.08] bg-[#182235]/80 text-slate-400 hover:bg-[#182235] hover:text-slate-200'
+            }`}
+            title={
+              myOffers.length > 0
+                ? `${myOffers.length} Diplomatik Teklif & Bildirim`
+                : 'Bildirimler & Gelen Teklifler'
+            }
+          >
+            <Bell className="h-3.5 w-3.5" />
+            {myOffers.length > 0 && (
+              <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#EF4444] px-1 text-[9px] font-bold text-white">
+                {myOffers.length}
+              </span>
+            )}
+          </button>
 
-        {/* Incoming Diplomatic Offers Envelope (Non-intrusive!) */}
-        {myOffers.length > 0 && (
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => {
-                setOffersMenuOpen((v) => !v);
-                setSaveMenuOpen(false);
-              }}
-              className="flex animate-pulse items-center gap-1.5 rounded-lg border border-amber-400/70 bg-amber-400/20 px-2.5 py-1.5 font-bold text-amber-100 shadow-[0_0_12px_rgba(251,191,36,0.28)] transition hover:bg-amber-400/30"
-              title="Gelen diplomatik teklifler"
-            >
-              <Mail className="h-3.5 w-3.5 text-amber-300" />
-              <span>Teklifler ({myOffers.length})</span>
-            </button>
-            {offersMenuOpen && (
-              <div className="absolute left-0 top-10 z-50 w-80 max-w-[calc(100vw-2rem)] rounded-2xl border border-amber-400/40 bg-[#091226] p-3 shadow-2xl">
-                <div className="mb-2 flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-amber-300">
-                  <span>Gelen Diplomatik Teklifler</span>
-                  <span className="text-[10px] font-normal text-slate-400">
-                    {myOffers.length} aktif
-                  </span>
-                </div>
-                <div className="max-h-72 space-y-2 overflow-y-auto">
+          {openMenu === 'offers' && (
+            <div className="absolute left-1/2 top-11 z-50 w-80 -translate-x-1/2 rounded-xl border border-white/[0.09] bg-[#131B2E]/98 p-3 shadow-2xl">
+              <div className="mb-2 flex items-center justify-between border-b border-white/[0.07] pb-1.5">
+                <span className="text-xs font-semibold text-slate-100">Gelen Teklifler & Haberler</span>
+                <span className="text-[10px] text-slate-400">{myOffers.length} teklif</span>
+              </div>
+
+              {myOffers.length > 0 ? (
+                <div className="max-h-60 space-y-2 overflow-y-auto pr-0.5">
                   {myOffers.map((offer) => {
                     const sender = state.nations[offer.fromNationId];
                     const badge =
                       offer.kind === 'peace'
                         ? offer.isDemand
-                          ? { text: 'TOPRAK TALEBİ', cls: 'bg-rose-500/30 text-rose-200' }
-                          : { text: 'BARIŞ', cls: 'bg-emerald-500/20 text-emerald-300' }
+                          ? { text: 'TOPRAK TALEBİ', cls: 'bg-[#EF4444]/20 text-rose-300' }
+                          : { text: 'BARIŞ', cls: 'bg-[#10B981]/20 text-emerald-300' }
                         : offer.kind === 'call_ally'
-                          ? { text: 'SAVAŞ ÇAĞRISI', cls: 'bg-rose-500/25 text-rose-200' }
+                          ? { text: 'SAVAŞ ÇAĞRISI', cls: 'bg-[#EF4444]/20 text-rose-300' }
                           : offer.kind === 'alliance'
                             ? { text: 'İTTİFAK', cls: 'bg-sky-500/20 text-sky-300' }
                             : offer.kind === 'access'
                               ? { text: 'GEÇİŞ İZNİ', cls: 'bg-teal-500/20 text-teal-300' }
                               : offer.kind === 'trade_pact'
-                                ? { text: 'TİCARET PAKTI', cls: 'bg-emerald-500/20 text-emerald-300' }
+                                ? { text: 'TİCARET PAKTI', cls: 'bg-[#10B981]/20 text-emerald-300' }
                                 : offer.kind === 'resource_trade'
-                                  ? { text: 'KAYNAK TİCARETİ', cls: 'bg-orange-500/20 text-orange-200' }
+                                  ? { text: 'KAYNAK', cls: 'bg-[#D4A351]/20 text-[#D4A351]' }
                                   : offer.kind === 'purchase_province'
-                                    ? { text: 'TOPRAK TEKLİFİ', cls: 'bg-amber-500/25 text-amber-200' }
-                                    : { text: 'PAKT', cls: 'bg-amber-500/20 text-amber-300' };
+                                    ? { text: 'TOPRAK TEKLİFİ', cls: 'bg-[#D4A351]/20 text-[#D4A351]' }
+                                    : { text: 'PAKT', cls: 'bg-[#D4A351]/20 text-[#D4A351]' };
                     return (
                       <div
                         key={offer.id}
-                        className="rounded-xl border border-slate-800 bg-slate-900/90 p-2.5 space-y-2"
+                        className="space-y-2 rounded-lg border border-white/[0.07] bg-[#182235] p-2.5"
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className="flex items-center gap-1.5 font-bold text-white">
-                            <span
-                              className="h-2.5 w-2.5 rounded-full border border-white/40"
-                              style={{ backgroundColor: sender?.color ?? '#94a3b8' }}
+                          <span className="flex items-center gap-1.5 font-semibold text-white">
+                            <NationFlag
+                              nationId={offer.fromNationId}
+                              color={sender?.color ?? '#64748b'}
+                              name={sender?.name}
+                              size="xs"
                             />
-                            {sender?.name ?? offer.fromNationId}
+                            <span className="truncate">{sender?.name ?? offer.fromNationId}</span>
                           </span>
-                          <span className={`rounded px-1.5 py-0.5 text-[9px] font-extrabold ${badge.cls}`}>
+                          <span className={`rounded px-1.5 py-0.5 text-[9px] font-bold ${badge.cls}`}>
                             {badge.text}
                           </span>
                         </div>
-                        <p className="text-[11px] leading-snug text-slate-300">{offer.summary}</p>
-                        <div className="grid grid-cols-2 gap-1.5">
+                        <p className="whitespace-normal text-[11px] leading-snug text-slate-300">
+                          {offer.summary}
+                        </p>
+                        <div className="flex gap-1.5">
                           <button
                             type="button"
                             onClick={() => {
                               onRespondOffer(offer.id, true);
-                              if (myOffers.length <= 1) setOffersMenuOpen(false);
+                              if (myOffers.length <= 1) setOpenMenu(null);
                             }}
-                            className="rounded-lg bg-emerald-500 px-2.5 py-1.5 text-[11px] font-extrabold text-slate-950 transition hover:bg-emerald-400"
+                            className="flex-1 rounded-md bg-[#10B981] py-1 text-[11px] font-semibold text-slate-950 transition hover:brightness-110"
                           >
                             Kabul Et
                           </button>
@@ -461,9 +396,9 @@ export const TopBar: React.FC<TopBarProps> = ({
                             type="button"
                             onClick={() => {
                               onRespondOffer(offer.id, false);
-                              if (myOffers.length <= 1) setOffersMenuOpen(false);
+                              if (myOffers.length <= 1) setOpenMenu(null);
                             }}
-                            className="rounded-lg border border-rose-500/40 bg-rose-500/15 px-2.5 py-1.5 text-[11px] font-bold text-rose-200 transition hover:bg-rose-500/25"
+                            className="rounded-md border border-white/[0.08] bg-[#0F172A] px-2.5 py-1 text-[11px] font-medium text-slate-300 transition hover:bg-white/[0.06]"
                           >
                             Reddet
                           </button>
@@ -472,70 +407,300 @@ export const TopBar: React.FC<TopBarProps> = ({
                     );
                   })}
                 </div>
-              </div>
-            )}
-          </div>
-        )}
+              ) : (
+                <div className="space-y-1.5">
+                  <div className="text-[11px] text-slate-400">Bekleyen diplomatik teklif yok.</div>
+                  {state.newsFeed.slice(0, 4).map((item, idx) => (
+                    <div
+                      key={`${item.turn}-${idx}`}
+                      className="whitespace-normal rounded-lg border border-white/[0.06] bg-[#182235]/80 px-2.5 py-1.5 text-[10.5px] leading-snug text-slate-300"
+                    >
+                      <span className="mr-1.5 font-mono text-[9.5px] text-slate-500">T{item.turn}</span>
+                      {item.text}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
 
+        {/* 2. Active Wars Swords Badge */}
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => toggleMenu('wars')}
+            className={`relative flex h-8 w-8 items-center justify-center rounded-full border transition ${
+              openMenu === 'wars'
+                ? 'border-[#EF4444]/60 bg-[#182235] text-[#EF4444]'
+                : activeWars.length > 0
+                  ? 'border-[#EF4444]/40 bg-[#182235] text-[#EF4444] hover:border-[#EF4444]/70'
+                  : 'border-white/[0.08] bg-[#182235]/80 text-slate-400 hover:bg-[#182235] hover:text-slate-200'
+            }`}
+            title={
+              activeWars.length > 0
+                ? `${activeWars.length} Aktif Savaş`
+                : 'Aktif Savaş Yok'
+            }
+          >
+            <Swords className="h-3.5 w-3.5" />
+            {activeWars.length > 0 && (
+              <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#EF4444] px-1 text-[9px] font-bold text-white">
+                {activeWars.length}
+              </span>
+            )}
+          </button>
+
+          {openMenu === 'wars' && (
+            <div className="absolute left-1/2 top-11 z-50 w-72 -translate-x-1/2 rounded-xl border border-white/[0.09] bg-[#131B2E]/98 p-3 shadow-2xl">
+              <div className="mb-2 flex items-center justify-between border-b border-white/[0.07] pb-1.5">
+                <span className="text-xs font-semibold text-slate-100">Aktif Savaşlar</span>
+                <span className="text-[10px] text-slate-400">{activeWars.length} cephe</span>
+              </div>
+              {activeWars.length === 0 ? (
+                <div className="py-2 text-center text-[11px] text-slate-400">
+                  Ülken şu an barış içinde.
+                </div>
+              ) : (
+                <div className="max-h-56 space-y-2 overflow-y-auto">
+                  {activeWars.map((w) => {
+                    const enemyId = w.attackerId === player.id ? w.defenderId : w.attackerId;
+                    const enemy = state.nations[enemyId];
+                    const score = Math.round(getWarScoreFor(w, player.id));
+                    return (
+                      <div
+                        key={w.id}
+                        className="flex items-center justify-between gap-2 rounded-lg border border-white/[0.07] bg-[#182235] px-2.5 py-2"
+                      >
+                        <div className="flex min-w-0 items-center gap-2">
+                          <NationFlag
+                            nationId={enemyId}
+                            color={enemy?.color ?? '#ef4444'}
+                            name={enemy?.name}
+                            size="xs"
+                          />
+                          <div className="min-w-0">
+                            <div className="truncate text-xs font-semibold text-white">
+                              {enemy?.name ?? enemyId}
+                            </div>
+                            <div
+                              className={`font-mono text-[10px] ${
+                                score >= 0 ? 'text-[#10B981]' : 'text-[#EF4444]'
+                              }`}
+                            >
+                              Savaş Skoru: {score >= 0 ? `+${score}` : score}
+                            </div>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOpenMenu(null);
+                            if (onOpenPeace) onOpenPeace(w.id);
+                            else onOpenDiplomacy();
+                          }}
+                          className="shrink-0 rounded-md bg-[#D4A351] px-2 py-1 text-[10px] font-bold text-[#0B1120] hover:brightness-110"
+                        >
+                          Barış
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* 3. Tech Points / Council / Stability Decisions Badge */}
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => toggleMenu('decisions')}
+            className={`relative flex h-8 w-8 items-center justify-center rounded-full border transition ${
+              openMenu === 'decisions'
+                ? 'border-[#D4A351]/60 bg-[#182235] text-[#D4A351]'
+                : decisionAlertCount > 0
+                  ? 'border-[#D4A351]/45 bg-[#182235] text-[#D4A351] hover:border-[#D4A351]/75'
+                  : 'border-white/[0.08] bg-[#182235]/80 text-slate-400 hover:bg-[#182235] hover:text-slate-200'
+            }`}
+            title="Teknoloji Puanı, Konsey & Devlet Uyarıları"
+          >
+            <ScrollText className="h-3.5 w-3.5" />
+            {player.techPoints > 0 ? (
+              <span className="absolute -right-1 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#D4A351] px-1 text-[9px] font-extrabold text-[#0B1120]">
+                +{player.techPoints}
+              </span>
+            ) : decisionAlertCount > 0 ? (
+              <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-[#D4A351]" />
+            ) : null}
+          </button>
+
+          {openMenu === 'decisions' && (
+            <div className="absolute left-1/2 top-11 z-50 w-72 -translate-x-1/2 rounded-xl border border-white/[0.09] bg-[#131B2E]/98 p-3 shadow-2xl">
+              <div className="mb-2 border-b border-white/[0.07] pb-1.5 text-xs font-semibold text-slate-100">
+                Devlet Uyarıları & Kararlar
+              </div>
+              <div className="space-y-1.5">
+                {player.techPoints > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpenMenu(null);
+                      onOpenEmpire('military');
+                    }}
+                    className="flex w-full items-center justify-between rounded-lg border border-[#D4A351]/30 bg-[#182235] px-2.5 py-2 text-left text-[11px] hover:bg-white/[0.06]"
+                  >
+                    <span className="flex items-center gap-2 text-slate-100">
+                      <FlaskConical className="h-3.5 w-3.5 text-[#D4A351]" />
+                      {player.techPoints} Teknoloji Puanı Hazır
+                    </span>
+                    <span className="text-[10px] font-semibold text-[#D4A351]">Dağıt →</span>
+                  </button>
+                )}
+                {councilActive && onOpenCouncil && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpenMenu(null);
+                      onOpenCouncil();
+                    }}
+                    className="flex w-full items-center justify-between rounded-lg border border-sky-400/30 bg-[#182235] px-2.5 py-2 text-left text-[11px] hover:bg-white/[0.06]"
+                  >
+                    <span className="flex items-center gap-2 text-slate-100">
+                      <Globe2 className="h-3.5 w-3.5 text-sky-400" />
+                      Küresel Konsey Oylaması
+                    </span>
+                    <span className="text-[10px] font-semibold text-sky-300">Oyla →</span>
+                  </button>
+                )}
+                {(lowStability || highInflation || rebelHotspot) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpenMenu(null);
+                      onOpenEmpire('economy');
+                    }}
+                    className="flex w-full items-center justify-between rounded-lg border border-[#EF4444]/30 bg-[#182235] px-2.5 py-2 text-left text-[11px] hover:bg-white/[0.06]"
+                  >
+                    <span className="flex items-center gap-2 text-rose-200">
+                      <AlertTriangle className="h-3.5 w-3.5 text-[#EF4444]" />
+                      {rebelHotspot
+                        ? 'İsyan Riski Yüksek'
+                        : highInflation
+                          ? `Enflasyon %${player.inflation.toFixed(1)}`
+                          : `Düşük İstikrar (%${player.stability})`}
+                    </span>
+                    <span className="text-[10px] font-semibold text-rose-300">Düzelt →</span>
+                  </button>
+                )}
+                {decisionAlertCount === 0 && (
+                  <div className="py-2 text-center text-[11px] text-slate-400">
+                    Tüm devlet göstergeleri dengede.
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* 4. MP Chat Badge (Multiplayer only) */}
+        {isMp && onToggleChat && (
+          <button
+            type="button"
+            onClick={onToggleChat}
+            className="relative flex h-8 items-center gap-1.5 rounded-full border border-white/[0.08] bg-[#182235] px-2.5 text-[11px] font-medium text-slate-200 transition hover:bg-white/[0.08]"
+            title="Çok Oyunculu Sohbet & Gecikme"
+          >
+            <MessageSquare className="h-3.5 w-3.5 text-sky-400" />
+            {mpPingMs !== null && mpPingMs !== undefined && (
+              <span className="flex items-center gap-0.5 font-mono text-[10px] text-slate-300">
+                <Wifi className="h-3 w-3 text-[#10B981]" />
+                {mpPingMs}ms
+              </span>
+            )}
+            {mpUnreadChat > 0 && (
+              <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-[#EF4444] px-1 text-[9px] font-bold text-white">
+                {mpUnreadChat}
+              </span>
+            )}
+          </button>
+        )}
+      </div>
+
+      {/* RIGHT: Ghost Management Buttons + Date/Turn + Primary Brass-Gold CTA */}
+      <div className="flex shrink-0 items-center gap-1.5">
         <button
           type="button"
-          onClick={onOpenEmpire}
-          className="flex shrink-0 items-center gap-1 rounded-lg border border-amber-400/30 bg-slate-900/90 px-2 py-1.5 font-semibold text-amber-100 transition hover:border-amber-300 hover:bg-slate-800"
-          title="Devlet, Toplu Yatırım, Asimilasyon & Uygarlık Mirası"
+          onClick={() => onOpenEmpire('economy')}
+          className="rounded-lg border border-white/[0.08] bg-[#182235]/80 px-2.5 py-1.5 text-[11.5px] font-medium text-slate-200 transition hover:border-white/[0.15] hover:bg-[#182235] hover:text-white"
         >
-          <Landmark className="h-3.5 w-3.5 text-amber-400" />
-          <span className="hidden lg:inline">Devlet</span>
+          Devlet
         </button>
 
         <button
           type="button"
           onClick={onOpenArmies}
-          className="flex shrink-0 items-center gap-1 rounded-lg border border-rose-400/35 bg-slate-900/90 px-2 py-1.5 font-semibold text-rose-100 transition hover:border-rose-300 hover:bg-slate-800"
-          title="Ordu, Birim Oranı (Piyade/Süvari/Topçu), Doktrin & Seferberlik"
+          className="rounded-lg border border-white/[0.08] bg-[#182235]/80 px-2.5 py-1.5 text-[11.5px] font-medium text-slate-200 transition hover:border-white/[0.15] hover:bg-[#182235] hover:text-white"
         >
-          <Swords className="h-3.5 w-3.5 text-rose-400" />
-          <span className="hidden lg:inline">Ordular</span>
+          Ordu
         </button>
 
-        {/* Quick Nation Search (replaces separate Diplomacy Modal!) */}
+        {/* Diplomacy / Nation Search */}
         <div className="relative">
           <button
             type="button"
-            onClick={() => setNationSearchOpen((v) => !v)}
-            className="flex shrink-0 items-center gap-1 rounded-lg border border-sky-400/35 bg-slate-900/90 px-2 py-1.5 font-semibold text-sky-100 transition hover:border-sky-300 hover:bg-slate-800"
-            title="Ülke Ara ve Ülke Menüsünü Aç (Diplomasi)"
+            onClick={() => toggleMenu('nations')}
+            className="rounded-lg border border-white/[0.08] bg-[#182235]/80 px-2.5 py-1.5 text-[11.5px] font-medium text-slate-200 transition hover:border-white/[0.15] hover:bg-[#182235] hover:text-white"
           >
-            <Crown className="h-3.5 w-3.5 text-sky-400" />
-            <span className="hidden lg:inline">Ülkeler</span>
+            Diplomasi
           </button>
-          {nationSearchOpen && (
-            <div className="absolute right-0 top-full z-50 mt-1.5 w-64 overflow-hidden rounded-xl border border-sky-400/40 bg-[#081024]/98 p-2 shadow-2xl">
+          {openMenu === 'nations' && (
+            <div className="absolute right-0 top-11 z-50 w-64 rounded-xl border border-white/[0.09] bg-[#131B2E]/98 p-2.5 shadow-2xl">
+              <div className="mb-1.5 flex items-center justify-between">
+                <span className="text-[11px] font-semibold text-slate-200">Ülke Ara</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpenMenu(null);
+                    onOpenEmpire('diplomacy');
+                  }}
+                  className="text-[10px] font-semibold text-[#D4A351] hover:underline"
+                >
+                  Diplomasi Özeti →
+                </button>
+              </div>
               <input
                 type="text"
                 autoFocus
                 value={nationQuery}
                 onChange={(e) => setNationQuery(e.target.value)}
-                placeholder="Ülke ara..."
-                className="mb-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white focus:border-sky-400 focus:outline-none"
+                placeholder="Ülke adı yaz..."
+                className="mb-2 w-full rounded-lg border border-white/[0.09] bg-[#0F172A] px-2.5 py-1.5 text-xs text-white placeholder-slate-500 focus:border-[#D4A351]/60 focus:outline-none"
               />
-              <div className="max-h-56 space-y-1 overflow-y-auto">
+              <div className="max-h-56 space-y-0.5 overflow-y-auto">
                 {Object.values(state.nations)
-                  .filter((n) => !n.eliminated && (!nationQuery.trim() || n.name.toLowerCase().includes(nationQuery.trim().toLowerCase())))
-                  .slice(0, 25)
+                  .filter(
+                    (n) =>
+                      !n.eliminated &&
+                      (!nationQuery.trim() ||
+                        n.name.toLowerCase().includes(nationQuery.trim().toLowerCase())),
+                  )
+                  .slice(0, 28)
                   .map((n) => (
                     <button
                       key={n.id}
                       type="button"
                       onClick={() => {
-                        setNationSearchOpen(false);
+                        setOpenMenu(null);
                         setNationQuery('');
                         if (onSelectNationSearch) onSelectNationSearch(n.id);
                         else onOpenDiplomacy();
                       }}
-                      className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-slate-200 hover:bg-slate-800"
+                      className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-slate-200 transition hover:bg-white/[0.06]"
                     >
                       <NationFlag nationId={n.id} color={n.color} name={n.name} size="xs" />
-                      <span className="truncate font-semibold">{n.name}</span>
+                      <span className="truncate font-medium">{n.name}</span>
                     </button>
                   ))}
               </div>
@@ -543,128 +708,108 @@ export const TopBar: React.FC<TopBarProps> = ({
           )}
         </div>
 
-        {/* Unified World Tools Dropdown (Ledger, UN Council, Great Powers, Timelapse, Hotkeys) */}
+        {/* World Tools + Save/Menu Dropdown */}
         <div className="relative">
           <button
             type="button"
-            onClick={() => {
-              setWorldMenuOpen((v) => !v);
-              setSaveMenuOpen(false);
-              setOffersMenuOpen(false);
-              setNationSearchOpen(false);
-            }}
-            className={`relative flex shrink-0 items-center gap-1 rounded-lg border px-2 py-1.5 font-semibold transition ${
-              councilActive
-                ? 'border-amber-400 bg-amber-400/20 text-amber-100'
-                : 'border-slate-700 bg-slate-900/90 text-slate-200 hover:border-sky-400/50 hover:text-white'
-            }`}
-            title="Dünya Araçları (Grafikler, BM Konseyi, Büyük Güçler, Timelapse, Kısayollar)"
+            onClick={() => toggleMenu('world')}
+            className="flex items-center gap-1 rounded-lg border border-white/[0.08] bg-[#182235]/80 px-2.5 py-1.5 text-[11.5px] font-medium text-slate-200 transition hover:border-white/[0.15] hover:bg-[#182235] hover:text-white"
           >
-            <Globe2 className={`h-3.5 w-3.5 ${councilActive ? 'animate-pulse text-amber-300' : 'text-sky-400'}`} />
-            <span className="hidden lg:inline">Dünya</span>
-            <ChevronDown className="h-3 w-3 opacity-70" />
-            {councilActive && (
-              <span className="absolute -right-1 -top-1 h-2.5 w-2.5 animate-ping rounded-full bg-amber-400" />
-            )}
+            <span>Dünya</span>
+            <ChevronDown className="h-3 w-3 text-slate-400" />
           </button>
 
-          {worldMenuOpen && (
-            <div className="absolute right-0 top-10 z-50 w-56 rounded-xl border border-amber-400/35 bg-[#081024]/98 p-1.5 text-xs shadow-2xl">
+          {openMenu === 'world' && (
+            <div className="absolute right-0 top-11 z-50 w-56 rounded-xl border border-white/[0.09] bg-[#131B2E]/98 p-1.5 text-xs shadow-2xl">
               {onOpenLedger && (
                 <button
                   type="button"
                   onClick={() => {
-                    setWorldMenuOpen(false);
+                    setOpenMenu(null);
                     onOpenLedger();
                   }}
-                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left font-semibold text-emerald-200 hover:bg-slate-800"
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left font-medium text-slate-200 hover:bg-white/[0.06]"
                 >
-                  <BarChart3 className="h-4 w-4 text-emerald-400" />
-                  Devlet Defteri & Grafikler
-                </button>
-              )}
-              {onOpenCouncil && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setWorldMenuOpen(false);
-                    onOpenCouncil();
-                  }}
-                  className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left font-semibold text-sky-200 hover:bg-slate-800"
-                >
-                  <span className="flex items-center gap-2">
-                    <Globe2 className="h-4 w-4 text-sky-400" />
-                    Küresel Konsey (BM)
-                  </span>
-                  {councilActive && (
-                    <span className="rounded bg-amber-400 px-1.5 py-0.5 text-[9px] font-black text-slate-950">
-                      OYLA
-                    </span>
-                  )}
+                  <BarChart3 className="h-3.5 w-3.5 text-[#10B981]" />
+                  Dünya Tablosu & Grafikler
                 </button>
               )}
               {onOpenGreatPowers && (
                 <button
                   type="button"
                   onClick={() => {
-                    setWorldMenuOpen(false);
+                    setOpenMenu(null);
                     onOpenGreatPowers();
                   }}
-                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left font-semibold text-amber-200 hover:bg-slate-800"
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left font-medium text-slate-200 hover:bg-white/[0.06]"
                 >
-                  <Trophy className="h-4 w-4 text-amber-400" />
+                  <Trophy className="h-3.5 w-3.5 text-[#D4A351]" />
                   Büyük Güçler (Top 12)
+                </button>
+              )}
+              {onOpenCouncil && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpenMenu(null);
+                    onOpenCouncil();
+                  }}
+                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left font-medium text-slate-200 hover:bg-white/[0.06]"
+                >
+                  <span className="flex items-center gap-2">
+                    <Globe2 className="h-3.5 w-3.5 text-sky-400" />
+                    Küresel Konsey (BM)
+                  </span>
+                  {councilActive && (
+                    <span className="rounded bg-[#D4A351] px-1.5 py-0.5 text-[9px] font-bold text-[#0B1120]">
+                      OYLA
+                    </span>
+                  )}
                 </button>
               )}
               {onOpenTimelapse && (
                 <button
                   type="button"
                   onClick={() => {
-                    setWorldMenuOpen(false);
+                    setOpenMenu(null);
                     onOpenTimelapse();
                   }}
-                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left font-semibold text-sky-100 hover:bg-slate-800"
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left font-medium text-slate-200 hover:bg-white/[0.06]"
                 >
-                  <History className="h-4 w-4 text-sky-300" />
-                  Harita Timelapse İzle
+                  <History className="h-3.5 w-3.5 text-slate-400" />
+                  Harita Timelapse
                 </button>
               )}
               {onOpenHotkeys && (
                 <button
                   type="button"
                   onClick={() => {
-                    setWorldMenuOpen(false);
+                    setOpenMenu(null);
                     onOpenHotkeys();
                   }}
-                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left font-semibold text-slate-300 hover:bg-slate-800"
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left font-medium text-slate-300 hover:bg-white/[0.06]"
                 >
-                  <HelpCircle className="h-4 w-4 text-slate-400" />
+                  <HelpCircle className="h-3.5 w-3.5 text-slate-400" />
                   Klavye Kısayolları [H]
                 </button>
               )}
+              <div className="my-1 border-t border-white/[0.07]" />
+              <button
+                type="button"
+                onClick={() => setOpenMenu('save')}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left font-medium text-slate-200 hover:bg-white/[0.06]"
+              >
+                <Save className="h-3.5 w-3.5 text-[#D4A351]" />
+                {isMp && !isMpHost ? 'Oda & Çıkış Menüsü' : 'Kampanyayı Kaydet / Çık'}
+              </button>
             </div>
           )}
-        </div>
 
-        {/* Save Menu (Single-player OR Multiplayer Host) */}
-        <div className="relative">
-          <button
-            type="button"
-            onClick={() => {
-              setSaveMenuOpen((v) => !v);
-              setOffersMenuOpen(false);
-            }}
-            className="flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900/90 px-2.5 py-1.5 font-semibold text-slate-200 transition hover:border-emerald-400/50 hover:text-white"
-            title={isMp && !isMpHost ? 'Oda Menüsü' : 'Kampanyayı Kaydet (3 Yuva)'}
-          >
-            <Save className="h-3.5 w-3.5 text-emerald-400" />
-            {isMp && !isMpHost ? 'Menü' : 'Kaydet'}
-          </button>
-          {saveMenuOpen && (
-            <div className="absolute right-0 top-10 z-50 w-60 rounded-xl border border-amber-400/30 bg-[#091226] p-2 shadow-2xl">
+          {openMenu === 'save' && (
+            <div className="absolute right-0 top-11 z-50 w-60 rounded-xl border border-white/[0.09] bg-[#131B2E]/98 p-2 shadow-2xl">
               {(!isMp || isMpHost) && (
                 <>
-                  <div className="mb-1.5 px-2 text-[11px] font-bold uppercase tracking-wider text-amber-300">
+                  <div className="mb-1.5 px-2 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
                     Kayıt Yuvası Seç
                   </div>
                   {([1, 2, 3] as const).map((slotId) => {
@@ -675,9 +820,9 @@ export const TopBar: React.FC<TopBarProps> = ({
                         type="button"
                         onClick={() => {
                           onSaveToSlot(slotId);
-                          setSaveMenuOpen(false);
+                          setOpenMenu(null);
                         }}
-                        className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs transition hover:bg-amber-400/15"
+                        className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs transition hover:bg-white/[0.06]"
                       >
                         <div>
                           <div className="font-semibold text-white">Yuva {slotId}</div>
@@ -687,7 +832,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                               : 'Boş Yuva'}
                           </div>
                         </div>
-                        <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">
+                        <span className="rounded bg-[#D4A351]/20 px-1.5 py-0.5 text-[10px] font-semibold text-[#D4A351]">
                           Yaz
                         </span>
                       </button>
@@ -695,14 +840,14 @@ export const TopBar: React.FC<TopBarProps> = ({
                   })}
                 </>
               )}
-              <div className="mt-1 border-t border-slate-800 pt-1">
+              <div className="mt-1 border-t border-white/[0.07] pt-1">
                 <button
                   type="button"
                   onClick={() => {
-                    setSaveMenuOpen(false);
+                    setOpenMenu(null);
                     onBackToLobby();
                   }}
-                  className="flex w-full items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-rose-300 transition hover:bg-rose-500/15"
+                  className="flex w-full items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-rose-300 transition hover:bg-[#EF4444]/15"
                 >
                   <LogOut className="h-3.5 w-3.5" />
                   {isMp ? 'Odadan Ayrıl ve Lobiye Dön' : 'Senaryo Lobisine Dön'}
@@ -712,15 +857,26 @@ export const TopBar: React.FC<TopBarProps> = ({
           )}
         </div>
 
-        {/* Turn Controls: Single-Player vs Simultaneous Multiplayer! */}
+        <div className="mx-0.5 h-5 w-px bg-white/[0.08]" />
+
+        {/* Date + Turn Pill */}
+        <div className="hidden items-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#182235]/80 px-2.5 py-1.5 font-mono text-[11px] tabular-nums text-slate-200 md:flex">
+          <span>
+            {monthLabel} {state.year}
+          </span>
+          <span className="text-slate-500">•</span>
+          <span className="text-slate-300">Tur {state.turn}</span>
+        </div>
+
+        {/* Turn Controls: Single-Player vs Simultaneous Multiplayer */}
         {isMp ? (
           <div className="flex items-center gap-1.5">
             {mpTurnSecondsLeft !== null && mpTurnSecondsLeft !== undefined && (
               <span
-                className={`flex items-center gap-1 rounded-lg border px-2 py-1.5 font-mono text-xs font-bold tabular-nums ${
+                className={`flex items-center gap-1 rounded-lg border px-2 py-1.5 font-mono text-[11px] font-semibold tabular-nums ${
                   mpTurnSecondsLeft <= 10
-                    ? 'border-rose-500/60 bg-rose-500/20 text-rose-200'
-                    : 'border-sky-500/40 bg-sky-500/15 text-sky-200'
+                    ? 'border-[#EF4444]/50 bg-[#EF4444]/15 text-rose-200'
+                    : 'border-white/[0.08] bg-[#182235] text-slate-200'
                 }`}
               >
                 <Clock className="h-3.5 w-3.5" />
@@ -730,43 +886,38 @@ export const TopBar: React.FC<TopBarProps> = ({
             <button
               type="button"
               onClick={onToggleTurnReady}
-              className={`flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-extrabold shadow transition active:scale-95 ${
+              className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-bold transition active:scale-[0.98] ${
                 myTurnReady
-                  ? 'border border-emerald-400 bg-emerald-500/25 text-emerald-200'
-                  : 'bg-gradient-to-r from-amber-400 to-yellow-400 text-slate-950 hover:brightness-110'
+                  ? 'border border-[#10B981]/50 bg-[#10B981]/20 text-emerald-200'
+                  : 'bg-[#D4A351] text-[#0B1120] hover:bg-[#E0B468]'
               }`}
             >
-              <CheckCircle2 className="h-4 w-4" />
-              {myTurnReady ? `HAZIR ✓ (${readyCount}/${connectedPlayers.length})` : `TURA HAZIRIM (${readyCount}/${connectedPlayers.length})`}
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              {myTurnReady
+                ? `Hazır (${readyCount}/${connectedPlayers.length})`
+                : `Tura Hazır (${readyCount}/${connectedPlayers.length})`}
             </button>
             {isMpHost && (
               <button
                 type="button"
                 onClick={onForceNextTurn}
                 title="Host: Herkesi beklemeden turu şimdi çöz"
-                className="rounded-lg border border-amber-400/40 bg-slate-900 px-2 py-1.5 text-[10px] font-bold text-amber-200 transition hover:bg-amber-400/20"
+                className="rounded-lg border border-white/[0.08] bg-[#182235] px-2 py-1.5 text-[10.5px] font-semibold text-[#D4A351] hover:bg-white/[0.08]"
               >
                 Geç
               </button>
             )}
           </div>
         ) : (
-          <div className="ml-1 flex shrink-0 items-center gap-1 rounded-xl border border-amber-400/25 bg-slate-950/80 p-0.5 pl-2">
-            {/* Compact Date + Turn right inside the Turn Control Cluster */}
-            <div className="mr-1 leading-tight">
-              <div className="text-[9px] font-bold text-slate-400">Tur {state.turn}</div>
-              <div className="font-mono text-[11px] font-bold tabular-nums text-amber-200">
-                {monthLabel.slice(0, 3)} {state.year}
-              </div>
-            </div>
+          <div className="flex items-center gap-1">
             <button
               type="button"
               onClick={onToggleAutoTurn}
               title={autoTurn ? 'Otomatik Turu Durdur' : 'Otomatik Tur Başlat'}
-              className={`flex items-center justify-center rounded-lg border p-1.5 font-semibold transition ${
+              className={`flex h-8 w-8 items-center justify-center rounded-lg border transition ${
                 autoTurn
-                  ? 'border-emerald-400 bg-emerald-500/25 text-emerald-200'
-                  : 'border-slate-700 bg-slate-900/90 text-slate-300 hover:border-slate-500'
+                  ? 'border-[#10B981]/50 bg-[#10B981]/20 text-emerald-200'
+                  : 'border-white/[0.08] bg-[#182235]/80 text-slate-300 hover:bg-[#182235] hover:text-white'
               }`}
             >
               {autoTurn ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
@@ -777,14 +928,14 @@ export const TopBar: React.FC<TopBarProps> = ({
               disabled={Boolean(state.activeEvent)}
               onClick={onNextTurn}
               title={state.activeEvent ? 'Önce aktif Tarihî Olay için karar ver' : 'Sonraki Tura Geç [SPACE]'}
-              className="flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-amber-400 to-yellow-400 px-3 py-1.5 text-xs font-extrabold text-slate-950 shadow-[0_0_14px_rgba(251,191,36,0.28)] transition hover:brightness-110 active:scale-95 disabled:cursor-not-allowed disabled:opacity-45"
+              className="flex items-center gap-1.5 rounded-lg bg-[#D4A351] px-3.5 py-1.5 text-xs font-bold text-[#0B1120] transition hover:bg-[#E0B468] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45"
             >
-              <FastForward className="h-3.5 w-3.5 fill-slate-950" />
-              {state.activeEvent ? 'OLAY' : 'SONRAKİ TUR'}
+              <span>{state.activeEvent ? 'Olay' : 'Sonraki Tur'}</span>
+              <ArrowRight className="h-3.5 w-3.5" />
             </button>
           </div>
         )}
       </div>
-    </div>
+    </header>
   );
 };

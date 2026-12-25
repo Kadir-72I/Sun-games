@@ -848,11 +848,9 @@ function ensureBakedMapLayer(
     bctx.stroke(overlay.externalPath);
   }
   if (mapMode === 'political' && overlay.playerOuterPath) {
-    bctx.strokeStyle = 'rgba(253, 224, 71, 0.28)';
-    bctx.lineWidth = 5.4;
-    bctx.stroke(overlay.playerOuterPath);
-    bctx.strokeStyle = 'rgba(253, 224, 71, 0.86)';
-    bctx.lineWidth = 2.2;
+    // Crisp, refined 1.35px brass-gold hairline accent (zero yellow blobbing on Aegean islands!)
+    bctx.strokeStyle = 'rgba(212, 163, 81, 0.88)';
+    bctx.lineWidth = 1.35;
     bctx.stroke(overlay.playerOuterPath);
   }
 
@@ -1197,9 +1195,9 @@ export function renderWorldMap(
 
       ctx.strokeStyle =
         ps.ownerId === state.playerNationId && mapMode === 'political'
-          ? 'rgba(253, 224, 71, 0.28)'
-          : 'rgba(255, 255, 255, 0.13)';
-      ctx.lineWidth = 0.65 * invZoom;
+          ? 'rgba(212, 163, 81, 0.24)'
+          : 'rgba(255, 255, 255, 0.12)';
+      ctx.lineWidth = 0.6 * invZoom;
       ctx.stroke(p2d);
     }
   }

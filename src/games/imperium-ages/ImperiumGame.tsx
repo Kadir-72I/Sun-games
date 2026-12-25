@@ -2,12 +2,11 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Compass,
   Crosshair,
+  Map as MapIcon,
   Minus,
   Navigation,
   Plus,
-  RotateCcw,
   ScrollText,
-  Skull,
   X,
 } from 'lucide-react';
 import { clamp } from '../../engine/math';
@@ -15,7 +14,6 @@ import { consumePendingInvite } from '../../engine/mpUtils';
 import type { GameComponentProps } from '../../engine/types';
 import { useParty } from '../../portal/PartyContext';
 import { imperiumAudio, type ImperiumSoundKind } from './audio';
-import { AlertBanners } from './components/AlertBanners';
 import { ArmyManagerModal } from './components/ArmyManagerModal';
 import { BattleSummaryToast } from './components/BattleSummaryToast';
 import { ChatPanel } from './components/ChatPanel';
@@ -199,6 +197,8 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
   const [councilOpen, setCouncilOpen] = useState(false);
   const [ledgerOpen, setLedgerOpen] = useState(false);
   const [timelapseOpen, setTimelapseOpen] = useState(false);
+  const [mapModesMenuOpen, setMapModesMenuOpen] = useState(false);
+  const [minimapOpen, setMinimapOpen] = useState(false);
   const [victoryDismissed, setVictoryDismissed] = useState(false);
   const [defeatDismissed, setDefeatDismissed] = useState(false);
   const [dismissedBattleId, setDismissedBattleId] = useState<string | null>(null);
@@ -1487,7 +1487,7 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
   );
 
   return (
-    <div className="relative flex h-full w-full flex-col overflow-hidden bg-[#060b18] select-none">
+    <div className="relative flex h-full w-full flex-col overflow-hidden bg-[#0B1220] select-none">
       <TopBar
         state={state}
         stateVersion={version}
@@ -1497,7 +1497,17 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
         onChangeMapMode={setMapMode}
         onNextTurn={resolveTurnAuthoritative}
         onToggleAutoTurn={() => setAutoTurn((v) => !v)}
-        onOpenEmpire={() => setEmpireModalOpen(true)}
+        onOpenEmpire={(tab) => {
+          setEmpireInitialTab(tab ?? 'economy');
+          setEmpireModalOpen(true);
+        }}
+        onOpenPeace={(warId) => {
+          setPeaceAllocations({});
+          setPeaceActiveRecipientId(state.playerNationId);
+          setPeaceDemandVassal(false);
+          setPeaceDemandReparations(false);
+          setPeaceWarId(warId);
+        }}
         onOpenCountryMenu={() =>
           setCountryInfoNationId((prev) => (prev === state.playerNationId ? null : state.playerNationId))
         }
@@ -1579,12 +1589,12 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
         {/* Toast Notification */}
         {toast && (
           <div
-            className={`pointer-events-none absolute left-1/2 top-3 z-30 -translate-x-1/2 rounded-xl border px-4 py-2 text-xs font-bold shadow-2xl ${
+            className={`pointer-events-none absolute left-1/2 top-3 z-30 -translate-x-1/2 rounded-xl border px-4 py-2 text-xs font-semibold shadow-2xl backdrop-blur-md ${
               toast.tone === 'war'
-                ? 'border-rose-400/70 bg-rose-950/95 text-rose-100'
+                ? 'border-[#EF4444]/45 bg-[#1B1220]/95 text-rose-100'
                 : toast.tone === 'err'
-                  ? 'border-orange-400/70 bg-orange-950/95 text-orange-100'
-                  : 'border-amber-400/60 bg-[#0b152c]/95 text-amber-100'
+                  ? 'border-[#D4A351]/45 bg-[#1C1A24]/95 text-amber-100'
+                  : 'border-white/[0.1] bg-[#131B2E]/95 text-slate-100'
             }`}
           >
             {toast.text}
@@ -1593,27 +1603,27 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
 
         {/* Pending March Orders Queue (Top-Left) */}
         {playerPendingOrders.length > 0 && (
-          <div className="pointer-events-auto absolute left-4 top-3 z-20 w-72 rounded-xl border border-amber-400/35 bg-[#080f22]/96 p-2.5 text-xs shadow-xl">
-            <div className="mb-1.5 flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-amber-300">
-              <span className="flex items-center gap-1">
-                <Navigation className="h-3 w-3" /> Bekleyen Yürüyüş Emirleri ({playerPendingOrders.length})
+          <div className="pointer-events-auto absolute left-4 top-3 z-20 w-72 rounded-xl border border-white/[0.08] bg-[#131B2E]/95 p-2.5 text-xs shadow-xl backdrop-blur-md">
+            <div className="mb-1.5 flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-[#D4A351]">
+              <span className="flex items-center gap-1.5">
+                <Navigation className="h-3 w-3" /> Bekleyen Emirler ({playerPendingOrders.length})
               </span>
             </div>
             <div className="max-h-36 space-y-1 overflow-y-auto">
               {playerPendingOrders.map((ord) => (
                 <div
                   key={ord.id}
-                  className="flex items-center justify-between gap-2 rounded-lg bg-slate-900/90 px-2 py-1"
+                  className="flex items-center justify-between gap-2 rounded-lg border border-white/[0.05] bg-[#182235] px-2.5 py-1.5"
                 >
                   <span className="truncate text-[11px] text-slate-200">
-                    {byId[ord.fromId]?.nameTr} → <strong>{byId[ord.toId]?.nameTr}</strong> (
-                    {ord.troops.toLocaleString('tr-TR')})
+                    {byId[ord.fromId]?.nameTr} → <strong className="text-white">{byId[ord.toId]?.nameTr}</strong>{' '}
+                    <span className="font-mono text-[#D4A351] tabular-nums">({ord.troops.toLocaleString('tr-TR')})</span>
                   </span>
                   <button
                     type="button"
                     onClick={() => dispatchAction({ kind: 'cancel_march', orderId: ord.id })}
                     title="Emri İptal Et"
-                    className="rounded p-0.5 text-slate-400 hover:bg-rose-500/20 hover:text-rose-300"
+                    className="rounded p-0.5 text-slate-400 transition hover:bg-[#EF4444]/15 hover:text-[#EF4444]"
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>
@@ -1627,25 +1637,25 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
         <div
           ref={hoverWrapRef}
           style={{ display: 'none' }}
-          className="pointer-events-none absolute right-4 top-3 z-20 items-center gap-2 rounded-xl border border-amber-400/30 bg-[#080f22]/95 px-3 py-1.5 text-xs shadow-lg"
+          className="pointer-events-none absolute right-4 top-3 z-20 items-center gap-2 rounded-xl border border-white/[0.08] bg-[#131B2E]/95 px-3 py-1.5 text-xs shadow-lg backdrop-blur-md"
         >
-          <span ref={hoverDotRef} className="h-3 w-3 rounded-full border border-white/50" />
-          <span ref={hoverNameRef} className="font-bold text-white" />
+          <span ref={hoverDotRef} className="h-2.5 w-2.5 rounded-full border border-white/40" />
+          <span ref={hoverNameRef} className="font-semibold text-white" />
           <span ref={hoverOwnerRef} className="text-slate-400" />
-          <span ref={hoverArmyRef} className="items-center gap-0.5 font-semibold text-amber-300" />
+          <span ref={hoverArmyRef} className="items-center gap-0.5 font-mono font-semibold text-[#D4A351] tabular-nums" />
         </div>
 
-        {/* AoH2-Style Bottom-Center Army Move Slider Bar ([M] Shortcut or Right-Click!) */}
+        {/* Bottom-Center Army Move Slider Bar ([M] Shortcut or Right-Click) */}
         {pendingMoveDraft && (
-          <div className="pointer-events-auto absolute bottom-5 left-1/2 z-30 w-[min(460px,calc(100vw-2rem))] -translate-x-1/2 rounded-2xl border-2 border-amber-400/80 bg-[#081024]/96 p-3.5 text-xs text-white shadow-[0_10px_35px_rgba(0,0,0,0.75)] backdrop-blur-md">
+          <div className="pointer-events-auto absolute bottom-5 left-1/2 z-30 w-[min(440px,calc(100vw-2rem))] -translate-x-1/2 rounded-xl border border-white/[0.1] bg-[#131B2E]/96 p-3.5 text-xs text-white shadow-2xl backdrop-blur-md">
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 font-bold text-amber-200">
-                <Navigation className="h-4 w-4 text-amber-400" />
+              <div className="flex items-center gap-1.5 font-semibold text-slate-100">
+                <Navigation className="h-3.5 w-3.5 text-[#D4A351]" />
                 <span>{byId[pendingMoveDraft.fromId]?.nameTr}</span>
-                <span className="text-slate-400">➔</span>
-                <span className="text-emerald-300">{byId[pendingMoveDraft.toId]?.nameTr}</span>
+                <span className="text-slate-500">→</span>
+                <span className="text-[#10B981]">{byId[pendingMoveDraft.toId]?.nameTr}</span>
               </div>
-              <span className="font-mono text-sm font-extrabold text-amber-300">
+              <span className="font-mono text-sm font-bold text-[#D4A351] tabular-nums">
                 {pendingMoveDraft.amount.toLocaleString('tr-TR')} /{' '}
                 {pendingMoveDraft.maxTroops.toLocaleString('tr-TR')}
               </span>
@@ -1662,7 +1672,7 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
                   setPendingMoveDraft((prev) => (prev ? { ...prev, amount: val } : null));
                   setMarchPercent(Math.round((val / pendingMoveDraft.maxTroops) * 100));
                 }}
-                className="h-2 flex-1 cursor-pointer accent-amber-400"
+                className="h-1.5 flex-1 cursor-pointer accent-[#D4A351]"
               />
             </div>
 
@@ -1678,13 +1688,13 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
                         setPendingMoveDraft((prev) => (prev ? { ...prev, amount: val } : null));
                         setMarchPercent(pct);
                       }}
-                      className={`rounded-lg px-2 py-1 text-[11px] font-bold transition ${
+                      className={`rounded-lg px-2 py-1 text-[11px] font-semibold transition ${
                         Math.abs(pendingMoveDraft.amount - val) <= 1
-                          ? 'bg-amber-400 text-slate-950'
-                          : 'bg-slate-800 text-slate-200 hover:bg-slate-700'
+                          ? 'bg-[#D4A351] text-[#0B1120]'
+                          : 'border border-white/[0.06] bg-[#182235] text-slate-200 hover:bg-white/[0.08]'
                       }`}
                     >
-                      {pct === 100 ? 'TÜMÜ' : `%${pct}`}
+                      {pct === 100 ? 'Tümü' : `%${pct}`}
                     </button>
                   );
                 })}
@@ -1694,9 +1704,9 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
                 <button
                   type="button"
                   onClick={() => setPendingMoveDraft(null)}
-                  className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-[11px] font-bold text-slate-300 hover:bg-slate-800"
+                  className="rounded-lg border border-white/[0.08] bg-[#182235] px-3 py-1.5 text-[11px] font-semibold text-slate-300 transition hover:bg-white/[0.08]"
                 >
-                  İptal [ESC]
+                  İptal
                 </button>
                 <button
                   type="button"
@@ -1709,23 +1719,23 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
                     });
                     setPendingMoveDraft(null);
                   }}
-                  className="rounded-lg bg-gradient-to-r from-amber-400 to-yellow-400 px-4 py-1.5 text-[11px] font-extrabold text-slate-950 shadow hover:brightness-110"
+                  className="rounded-lg bg-[#D4A351] px-4 py-1.5 text-[11px] font-bold text-[#0B1120] transition hover:bg-[#E0B468]"
                 >
-                  GÖNDER [ENTER]
+                  Gönder
                 </button>
               </div>
             </div>
           </div>
         )}
 
-        {/* AoH2-Style Floating Recruit Bar ([W]) */}
+        {/* Floating Recruit Bar ([R]) */}
         {pendingRecruitDraft && (
-          <div className="pointer-events-auto absolute bottom-5 left-1/2 z-30 w-[400px] max-w-[calc(100vw-2rem)] -translate-x-1/2 rounded-2xl border border-rose-400/65 bg-[#081024]/97 p-3.5 text-xs text-slate-100 shadow-2xl">
+          <div className="pointer-events-auto absolute bottom-5 left-1/2 z-30 w-[390px] max-w-[calc(100vw-2rem)] -translate-x-1/2 rounded-xl border border-white/[0.1] bg-[#131B2E]/96 p-3.5 text-xs text-slate-100 shadow-2xl backdrop-blur-md">
             <div className="flex items-center justify-between gap-2">
-              <span className="font-bold text-rose-200">
-                Asker Bas [R]: {byId[pendingRecruitDraft.provId]?.nameTr ?? pendingRecruitDraft.provId}
+              <span className="font-semibold text-white">
+                Asker Bas: {byId[pendingRecruitDraft.provId]?.nameTr ?? pendingRecruitDraft.provId}
               </span>
-              <span className="font-mono font-bold text-amber-200">
+              <span className="font-mono font-bold text-[#D4A351] tabular-nums">
                 {pendingRecruitDraft.amount.toLocaleString('tr-TR')} asker
               </span>
             </div>
@@ -1739,7 +1749,7 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
                 onChange={(e) =>
                   setPendingRecruitDraft((p) => (p ? { ...p, amount: Number(e.target.value) } : null))
                 }
-                className="h-2 flex-1 cursor-pointer accent-rose-500"
+                className="h-1.5 flex-1 cursor-pointer accent-[#D4A351]"
               />
             </div>
             <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
@@ -1751,9 +1761,9 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
                       key={pct}
                       type="button"
                       onClick={() => setPendingRecruitDraft((p) => (p ? { ...p, amount: val } : null))}
-                      className="rounded-lg bg-slate-800 px-2 py-1 text-[11px] font-bold text-slate-200 hover:bg-slate-700"
+                      className="rounded-lg border border-white/[0.06] bg-[#182235] px-2 py-1 text-[11px] font-semibold text-slate-200 transition hover:bg-white/[0.08]"
                     >
-                      {pct === 100 ? 'MAKS' : `%${pct}`}
+                      {pct === 100 ? 'Maks' : `%${pct}`}
                     </button>
                   );
                 })}
@@ -1762,9 +1772,9 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
                 <button
                   type="button"
                   onClick={() => setPendingRecruitDraft(null)}
-                  className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-[11px] font-bold text-slate-300 hover:bg-slate-800"
+                  className="rounded-lg border border-white/[0.08] bg-[#182235] px-3 py-1.5 text-[11px] font-semibold text-slate-300 transition hover:bg-white/[0.08]"
                 >
-                  İptal [ESC]
+                  İptal
                 </button>
                 <button
                   type="button"
@@ -1772,23 +1782,23 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
                     dispatchAction({ kind: 'recruit', provId: pendingRecruitDraft.provId, amount: pendingRecruitDraft.amount });
                     setPendingRecruitDraft(null);
                   }}
-                  className="rounded-lg bg-gradient-to-r from-rose-500 to-orange-500 px-4 py-1.5 text-[11px] font-extrabold text-white shadow hover:brightness-110"
+                  className="rounded-lg bg-[#D4A351] px-4 py-1.5 text-[11px] font-bold text-[#0B1120] transition hover:bg-[#E0B468]"
                 >
-                  BAS [ENTER]
+                  Asker Bas
                 </button>
               </div>
             </div>
           </div>
         )}
 
-        {/* AoH2-Style Floating Invest Bar ([I]) */}
+        {/* Floating Invest Bar ([I]) */}
         {pendingInvestDraft && (
-          <div className="pointer-events-auto absolute bottom-5 left-1/2 z-30 w-[400px] max-w-[calc(100vw-2rem)] -translate-x-1/2 rounded-2xl border border-emerald-400/65 bg-[#081024]/97 p-3.5 text-xs text-slate-100 shadow-2xl">
+          <div className="pointer-events-auto absolute bottom-5 left-1/2 z-30 w-[390px] max-w-[calc(100vw-2rem)] -translate-x-1/2 rounded-xl border border-white/[0.1] bg-[#131B2E]/96 p-3.5 text-xs text-slate-100 shadow-2xl backdrop-blur-md">
             <div className="flex items-center justify-between gap-2">
-              <span className="font-bold text-emerald-200">
-                Yatırım Yap [I]: {byId[pendingInvestDraft.provId]?.nameTr ?? pendingInvestDraft.provId}
+              <span className="font-semibold text-white">
+                Yatırım: {byId[pendingInvestDraft.provId]?.nameTr ?? pendingInvestDraft.provId}
               </span>
-              <span className="font-mono font-bold text-amber-200">
+              <span className="font-mono font-bold text-[#10B981] tabular-nums">
                 {pendingInvestDraft.amount.toLocaleString('tr-TR')} Altın
               </span>
             </div>
@@ -1802,7 +1812,7 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
                 onChange={(e) =>
                   setPendingInvestDraft((p) => (p ? { ...p, amount: Number(e.target.value) } : null))
                 }
-                className="h-2 flex-1 cursor-pointer accent-emerald-500"
+                className="h-1.5 flex-1 cursor-pointer accent-[#10B981]"
               />
             </div>
             <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
@@ -1814,9 +1824,9 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
                       key={pct}
                       type="button"
                       onClick={() => setPendingInvestDraft((p) => (p ? { ...p, amount: val } : null))}
-                      className="rounded-lg bg-slate-800 px-2 py-1 text-[11px] font-bold text-slate-200 hover:bg-slate-700"
+                      className="rounded-lg border border-white/[0.06] bg-[#182235] px-2 py-1 text-[11px] font-semibold text-slate-200 transition hover:bg-white/[0.08]"
                     >
-                      {pct === 100 ? 'MAKS' : `%${pct}`}
+                      {pct === 100 ? 'Maks' : `%${pct}`}
                     </button>
                   );
                 })}
@@ -1825,9 +1835,9 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
                 <button
                   type="button"
                   onClick={() => setPendingInvestDraft(null)}
-                  className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-[11px] font-bold text-slate-300 hover:bg-slate-800"
+                  className="rounded-lg border border-white/[0.08] bg-[#182235] px-3 py-1.5 text-[11px] font-semibold text-slate-300 transition hover:bg-white/[0.08]"
                 >
-                  İptal [ESC]
+                  İptal
                 </button>
                 <button
                   type="button"
@@ -1835,9 +1845,9 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
                     dispatchAction({ kind: 'invest', provId: pendingInvestDraft.provId, customCost: pendingInvestDraft.amount });
                     setPendingInvestDraft(null);
                   }}
-                  className="rounded-lg bg-gradient-to-r from-emerald-500 to-teal-500 px-4 py-1.5 text-[11px] font-extrabold text-slate-950 shadow hover:brightness-110"
+                  className="rounded-lg bg-[#10B981] px-4 py-1.5 text-[11px] font-bold text-[#0B1120] transition hover:bg-emerald-400"
                 >
-                  YATIR [ENTER]
+                  Yatır
                 </button>
               </div>
             </div>
@@ -1846,53 +1856,15 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
 
         {/* Active [M] Move Mode Floating Hint */}
         {moveFromProvId && !pendingMoveDraft && (
-          <div className="pointer-events-none absolute bottom-5 left-1/2 z-30 -translate-x-1/2 rounded-xl border border-amber-400/70 bg-[#081024]/95 px-4 py-2 text-xs font-bold text-amber-200 shadow-xl">
-            <span className="mr-2 rounded bg-amber-400 px-1.5 py-0.5 font-mono text-[10px] font-black text-slate-950">
+          <div className="pointer-events-none absolute bottom-5 left-1/2 z-30 -translate-x-1/2 rounded-xl border border-[#D4A351]/45 bg-[#131B2E]/96 px-4 py-2 text-xs font-semibold text-slate-100 shadow-xl backdrop-blur-md">
+            <span className="mr-2 rounded bg-[#D4A351] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#0B1120]">
               M
             </span>
-            <strong>{byId[moveFromProvId]?.nameTr}</strong> şehrinden hedef şehre tıkla! (İptal: ESC)
+            <strong className="text-[#D4A351]">{byId[moveFromProvId]?.nameTr}</strong> şehrinden hedef şehre tıkla (İptal: ESC)
           </div>
         )}
 
-        {/* EU4-Style Top Alert Banners */}
-        <AlertBanners
-          state={state}
-          onOpenEmpire={(tab) => {
-            setEmpireInitialTab(tab ?? 'economy');
-            setEmpireModalOpen(true);
-          }}
-          onOpenDiplomacy={() => {
-            const activeWar = state.wars.find(
-              (w) => w.attackerId === state.playerNationId || w.defenderId === state.playerNationId,
-            );
-            if (activeWar) {
-              const enemyId =
-                activeWar.attackerId === state.playerNationId ? activeWar.defenderId : activeWar.attackerId;
-              setCountryInfoNationId(enemyId);
-              focusCameraOnNation(enemyId, 1.85);
-              return;
-            }
-            const pendingOffer = state.incomingOffers.find(
-              (o) => (o.toNationId ?? state.playerNationId) === state.playerNationId,
-            );
-            if (pendingOffer) {
-              setCountryInfoNationId(pendingOffer.fromNationId);
-              focusCameraOnNation(pendingOffer.fromNationId, 1.85);
-              return;
-            }
-            setCountryInfoNationId(state.playerNationId);
-          }}
-          onFocusProvince={(provId) => {
-            const g = byId[provId];
-            if (g) {
-              cameraRef.current = { x: clamp(g.center[0], 100, MAP_W - 100), y: clamp(g.center[1], 80, MAP_H - 80), zoom: Math.max(cameraRef.current.zoom, 2.2) };
-              dirtyRef.current = true;
-              setSelectedProvId(provId);
-            }
-          }}
-        />
-
-        {/* AoH3-Style Battle Summary Card for Latest Player Battle */}
+        {/* Battle Summary Card for Latest Player Battle */}
         {(() => {
           const latestPlayerBattle = state.lastBattles.find(
             (b) => b.attackerId === state.playerNationId || b.defenderId === state.playerNationId,
@@ -1907,7 +1879,7 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
           );
         })()}
 
-        {/* Top-Right Unified Tabbed Dock (Wars / Routes / News) */}
+        {/* Top-Right Collapsible Dock (Wars / Routes / News) */}
         <RightStatusDock
           state={state}
           onOpenPeace={(warId) => setPeaceWarId(warId)}
@@ -1921,22 +1893,22 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
           }}
         />
 
-        {/* Smart Map Hover Tooltip (Bottom-Top-Center Pill) */}
+        {/* Smart Map Hover Tooltip */}
         {hoveredProvId && state.provinces[hoveredProvId] && !pendingMoveDraft && !pendingRecruitDraft && !pendingInvestDraft && (() => {
           const hp = state.provinces[hoveredProvId];
           const hg = byId[hoveredProvId];
           const ho = state.nations[hp.ownerId];
           const canSee = hp.controllerId === state.playerNationId || canSeeProvinceArmy(state, state.playerNationId, hoveredProvId);
           return hg ? (
-            <div className="pointer-events-none absolute bottom-16 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 rounded-full border border-amber-400/40 bg-[#081024]/92 px-3.5 py-1 text-[11px] text-slate-100 shadow-xl backdrop-blur-sm">
+            <div className="pointer-events-none absolute bottom-5 left-1/2 z-20 hidden -translate-x-1/2 items-center gap-2 rounded-full border border-white/[0.08] bg-[#131B2E]/92 px-3.5 py-1 text-[11px] text-slate-100 shadow-lg backdrop-blur-md md:flex">
               {!hg.isSea && <NationFlag nationId={hp.ownerId} color={ho?.color ?? '#64748b'} name={ho?.name} size="xs" />}
-              <span className="font-serif font-bold text-amber-100">{hg.nameTr}</span>
-              <span className="text-slate-400">•</span>
-              <span className="text-slate-200">{hg.isSea ? 'Deniz Bölgesi' : ho?.name ?? hp.ownerId}</span>
+              <span className="font-semibold text-white">{hg.nameTr}</span>
+              <span className="text-slate-600">•</span>
+              <span className="text-slate-300">{hg.isSea ? 'Deniz Bölgesi' : ho?.name ?? hp.ownerId}</span>
               {hp.armies > 0 && (
                 <>
-                  <span className="text-slate-400">•</span>
-                  <span className="font-mono font-bold text-amber-200">
+                  <span className="text-slate-600">•</span>
+                  <span className="font-mono font-semibold text-[#D4A351] tabular-nums">
                     ⚔ {canSee ? hp.armies.toLocaleString('tr-TR') : '?'}
                   </span>
                 </>
@@ -1945,59 +1917,7 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
           ) : null;
         })()}
 
-        {/* AoH2/AoH3 Bottom-Center Quick Action Bar when a Player City is Selected */}
-        {selectedProvId &&
-          state.provinces[selectedProvId]?.controllerId === state.playerNationId &&
-          !countryInfoNationId &&
-          !pendingMoveDraft &&
-          !pendingRecruitDraft &&
-          !pendingInvestDraft &&
-          !moveFromProvId && (() => {
-            const sp = state.provinces[selectedProvId];
-            const pl = state.nations[state.playerNationId];
-            const isOwned = sp.ownerId === state.playerNationId;
-            return (
-              <div className="pointer-events-auto absolute bottom-4 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1.5 rounded-2xl border border-amber-400/45 bg-[#081024]/95 p-1.5 text-[11px] font-bold text-slate-100 shadow-2xl backdrop-blur-md">
-                <button
-                  type="button"
-                  disabled={sp.armies <= 0}
-                  onClick={() => setMoveFromProvId(selectedProvId)}
-                  className="flex items-center gap-1 rounded-xl border border-amber-400/40 bg-amber-400/15 px-2.5 py-1.5 text-amber-100 hover:bg-amber-400/25 disabled:opacity-40"
-                >
-                  <kbd className="rounded bg-amber-400 px-1 text-[9px] font-black text-slate-950">M</kbd>
-                  Yürüt
-                </button>
-                {isOwned && pl && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const maxAmt = Math.max(50, Math.min(20000, pl.manpower, Math.floor(pl.treasury / 4.5)));
-                        setPendingRecruitDraft({ provId: selectedProvId, amount: Math.min(500, maxAmt), maxAmount: maxAmt });
-                      }}
-                      className="flex items-center gap-1 rounded-xl border border-rose-400/40 bg-rose-500/15 px-2.5 py-1.5 text-rose-100 hover:bg-rose-500/25"
-                    >
-                      <kbd className="rounded bg-rose-400 px-1 text-[9px] font-black text-slate-950">R</kbd>
-                      Asker Bas
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const maxGold = Math.max(50, Math.min(5000, Math.floor(pl.treasury)));
-                        setPendingInvestDraft({ provId: selectedProvId, amount: Math.min(250, maxGold), maxAmount: maxGold });
-                      }}
-                      className="flex items-center gap-1 rounded-xl border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-1.5 text-emerald-100 hover:bg-emerald-500/25"
-                    >
-                      <kbd className="rounded bg-emerald-400 px-1 text-[9px] font-black text-slate-950">I</kbd>
-                      Yatırım
-                    </button>
-                  </>
-                )}
-              </div>
-            );
-          })()}
-
-        {/* Selected Province Panel (Bottom-Left; auto-shifts when Country Menu is open!) */}
+        {/* Selected Province Compact Floating Card (Bottom-Left) */}
         {selectedProvId && state.provinces[selectedProvId] && (
           <ProvincePanel
             state={state}
@@ -2046,25 +1966,7 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
           />
         )}
 
-        {/* Subtle One-Line Friend-Friendly Shortcut Hint Strip (Bottom-Center when clear) */}
-        {!selectedProvId &&
-          !pendingMoveDraft &&
-          !pendingRecruitDraft &&
-          !pendingInvestDraft &&
-          !moveFromProvId &&
-          !peaceWarId && (
-            <div className="pointer-events-none absolute bottom-3 left-1/2 z-10 hidden -translate-x-1/2 items-center gap-2 rounded-full border border-white/10 bg-[#070d1d]/82 px-3.5 py-1 text-[10px] font-medium text-slate-300 shadow-lg backdrop-blur-sm md:flex">
-              <span><strong className="text-amber-300">Sağ Tık:</strong> Yürü / Saldır</span>
-              <span className="text-slate-600">•</span>
-              <span><strong className="text-amber-300">Shift+Sağ Tık:</strong> %50 Böl</span>
-              <span className="text-slate-600">•</span>
-              <span><strong className="text-amber-300">Çift Tık:</strong> Asker Bas</span>
-              <span className="text-slate-600">•</span>
-              <span><strong className="text-amber-300">Z:</strong> Geri Al</span>
-            </div>
-          )}
-
-        {/* Camera Controls + Multiplayer Chat + News Feed (Bottom-Right) */}
+        {/* Bottom-Right Map Tools & Minimap */}
         <div className="pointer-events-auto absolute bottom-4 right-4 z-20 flex flex-col items-end gap-2">
           {mpRoom && chatOpen && (
             <ChatPanel
@@ -2075,107 +1977,170 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
             />
           )}
 
-          {/* Quick Camera & Animation Speed Controls */}
-          <div className="flex items-center gap-1 rounded-xl border border-amber-400/25 bg-[#080f22]/95 p-1 shadow-lg">
-            <button
-              type="button"
-              onClick={() => setAnimSpeed((v) => (v === 1 ? 2 : 1))}
-              title="Tur Animasyon Hızı (1x Sinematik / 2x Hızlı)"
-              className={`rounded-lg px-2 py-1 font-mono text-[10px] font-extrabold transition ${
-                animSpeed === 2
-                  ? 'bg-amber-400 text-slate-950'
-                  : 'text-amber-200 hover:bg-slate-800'
-              }`}
-            >
-              {animSpeed}x
-            </button>
-            <span className="mx-0.5 h-4 w-px bg-slate-700/80" />
-            <button
-              type="button"
-              onClick={() => {
-                cameraRef.current.zoom = clamp(cameraRef.current.zoom * 1.32, 0.24, 12.0);
+          {minimapOpen && (
+            <Minimap
+              state={state}
+              stateVersion={versionRef.current}
+              cameraRef={cameraRef}
+              viewportSize={{
+                w: canvasRef.current?.clientWidth ?? 1280,
+                h: canvasRef.current?.clientHeight ?? 720,
+              }}
+              onJumpToWorld={(wx, wy) => {
+                cameraRef.current.x = clamp(wx, 60, MAP_W - 60);
+                cameraRef.current.y = clamp(wy, 60, MAP_H - 60);
                 dirtyRef.current = true;
               }}
-              title="Yakınlaştır"
-              className="rounded-lg p-1.5 text-slate-200 transition hover:bg-slate-800 hover:text-amber-300"
-            >
-              <Plus className="h-4 w-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                cameraRef.current.zoom = clamp(cameraRef.current.zoom * 0.76, 0.24, 12.0);
-                dirtyRef.current = true;
-              }}
-              title="Uzaklaştır"
-              className="rounded-lg p-1.5 text-slate-200 transition hover:bg-slate-800 hover:text-amber-300"
-            >
-              <Minus className="h-4 w-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => focusCameraOnNation(state.playerNationId, 2.2)}
-              title="Başkente Odaklan"
-              className="rounded-lg p-1.5 text-amber-300 transition hover:bg-slate-800"
-            >
-              <Crosshair className="h-4 w-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                cameraRef.current = { x: MAP_W * 0.5, y: MAP_H * 0.45, zoom: 0.36 };
-                dirtyRef.current = true;
-              }}
-              title="Tüm Dünya"
-              className="rounded-lg p-1.5 text-slate-300 transition hover:bg-slate-800 hover:text-white"
-            >
-              <Compass className="h-4 w-4" />
-            </button>
-          </div>
+            />
+          )}
 
-          {/* EU4 / HOI4 Style Map Mode Bar (floating cleanly above the Minimap!) */}
-          <div className="flex flex-wrap items-center justify-end gap-0.5 rounded-xl border border-amber-400/25 bg-[#080f22]/94 p-1 shadow-xl backdrop-blur-md">
-            {(
-              [
-                { id: 'political' as MapMode, label: 'Siyasi' },
-                { id: 'diplomacy' as MapMode, label: 'Diplomasi' },
-                { id: 'economy' as MapMode, label: 'Ekonomi' },
-                { id: 'population' as MapMode, label: 'Nüfus' },
-                { id: 'resources' as MapMode, label: 'Kaynak' },
-                { id: 'devastation' as MapMode, label: 'Tahribat' },
-                { id: 'unrest' as MapMode, label: 'İsyan' },
-              ]
-            ).map((m) => (
+          {/* Extra Map Modes Popover */}
+          {mapModesMenuOpen && (
+            <div className="flex flex-wrap items-center justify-end gap-1 rounded-xl border border-white/[0.08] bg-[#131B2E]/96 p-1.5 shadow-xl backdrop-blur-md">
+              {(
+                [
+                  { id: 'population' as MapMode, label: 'Nüfus' },
+                  { id: 'unrest' as MapMode, label: 'Huzursuzluk' },
+                  { id: 'resources' as MapMode, label: 'Kaynak' },
+                  { id: 'devastation' as MapMode, label: 'Tahribat' },
+                ]
+              ).map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => {
+                    setMapMode(m.id);
+                    setMapModesMenuOpen(false);
+                  }}
+                  className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition ${
+                    mapMode === m.id
+                      ? 'border border-[#D4A351]/45 bg-[#D4A351]/15 text-[#D4A351]'
+                      : 'text-slate-300 hover:bg-white/[0.06] hover:text-white'
+                  }`}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* Sleek Reference-Matched Bottom-Right Tools Card */}
+          <div className="rounded-xl border border-white/[0.08] bg-[#131B2E]/95 p-2 shadow-2xl backdrop-blur-md">
+            <div className="flex items-center gap-1">
+              {(
+                [
+                  { id: 'political' as MapMode, label: 'Siyasi' },
+                  { id: 'diplomacy' as MapMode, label: 'Diplomasi' },
+                  { id: 'economy' as MapMode, label: 'Ekonomi' },
+                ]
+              ).map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => {
+                    setMapMode(m.id);
+                    setMapModesMenuOpen(false);
+                  }}
+                  className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-medium transition ${
+                    mapMode === m.id
+                      ? 'border border-[#D4A351]/45 bg-[#D4A351]/15 text-[#D4A351]'
+                      : 'border border-transparent bg-[#182235] text-slate-300 hover:bg-white/[0.08] hover:text-white'
+                  }`}
+                >
+                  {mapMode === m.id && <span className="h-1.5 w-1.5 rounded-full bg-[#D4A351]" />}
+                  {m.label}
+                </button>
+              ))}
+
               <button
-                key={m.id}
                 type="button"
-                onClick={() => setMapMode(m.id)}
-                className={`rounded-lg px-2 py-1 text-[10px] font-bold transition ${
-                  mapMode === m.id
-                    ? 'bg-amber-400 text-slate-950 shadow'
-                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                onClick={() => setMapModesMenuOpen((v) => !v)}
+                title="Diğer Harita Modları (Nüfus, Huzursuzluk, Kaynak, Tahribat)"
+                className={`rounded-lg border px-2 py-1 text-[11px] font-semibold transition ${
+                  mapModesMenuOpen || ['population', 'unrest', 'resources', 'devastation'].includes(mapMode)
+                    ? 'border-[#D4A351]/45 bg-[#D4A351]/15 text-[#D4A351]'
+                    : 'border-white/[0.06] bg-[#182235] text-slate-300 hover:bg-white/[0.08] hover:text-white'
                 }`}
               >
-                {m.label}
+                +
               </button>
-            ))}
-          </div>
 
-          {/* Live Clickable World Minimap */}
-          <Minimap
-            state={state}
-            stateVersion={versionRef.current}
-            cameraRef={cameraRef}
-            viewportSize={{
-              w: canvasRef.current?.clientWidth ?? 1280,
-              h: canvasRef.current?.clientHeight ?? 720,
-            }}
-            onJumpToWorld={(wx, wy) => {
-              cameraRef.current.x = clamp(wx, 60, MAP_W - 60);
-              cameraRef.current.y = clamp(wy, 60, MAP_H - 60);
-              dirtyRef.current = true;
-            }}
-          />
+              <span className="mx-0.5 h-4 w-px bg-white/[0.08]" />
+
+              <button
+                type="button"
+                onClick={() => setAnimSpeed((v) => (v === 1 ? 2 : 1))}
+                title="Tur Animasyon Hızı (1x Sinematik / 2x Hızlı)"
+                className={`rounded-lg border px-2 py-1 font-mono text-[11px] font-bold transition ${
+                  animSpeed === 2
+                    ? 'border-[#D4A351]/50 bg-[#D4A351] text-[#0B1120]'
+                    : 'border-white/[0.06] bg-[#182235] text-slate-200 hover:bg-white/[0.08]'
+                }`}
+              >
+                {animSpeed}x
+              </button>
+
+              <span className="mx-0.5 h-4 w-px bg-white/[0.08]" />
+
+              <button
+                type="button"
+                onClick={() => {
+                  cameraRef.current.zoom = clamp(cameraRef.current.zoom * 1.32, 0.24, 12.0);
+                  dirtyRef.current = true;
+                }}
+                title="Yakınlaştır"
+                className="rounded-lg p-1 text-slate-300 transition hover:bg-white/[0.08] hover:text-white"
+              >
+                <Plus className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  cameraRef.current.zoom = clamp(cameraRef.current.zoom * 0.76, 0.24, 12.0);
+                  dirtyRef.current = true;
+                }}
+                title="Uzaklaştır"
+                className="rounded-lg p-1 text-slate-300 transition hover:bg-white/[0.08] hover:text-white"
+              >
+                <Minus className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => focusCameraOnNation(state.playerNationId, 2.2)}
+                title="Başkente Odaklan"
+                className="rounded-lg p-1 text-[#D4A351] transition hover:bg-white/[0.08]"
+              >
+                <Crosshair className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  cameraRef.current = { x: MAP_W * 0.5, y: MAP_H * 0.45, zoom: 0.36 };
+                  dirtyRef.current = true;
+                }}
+                title="Tüm Dünya"
+                className="rounded-lg p-1 text-slate-300 transition hover:bg-white/[0.08] hover:text-white"
+              >
+                <Compass className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setMinimapOpen((v) => !v)}
+                title={minimapOpen ? 'Mini Haritayı Gizle' : 'Mini Haritayı Göster'}
+                className={`rounded-lg p-1 transition ${
+                  minimapOpen
+                    ? 'bg-[#D4A351]/15 text-[#D4A351]'
+                    : 'text-slate-300 hover:bg-white/[0.08] hover:text-white'
+                }`}
+              >
+                <MapIcon className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            <div className="mt-1.5 border-t border-white/[0.06] pt-1 text-center text-[10px] text-slate-400">
+              Sağ Tık: Yürü/Saldır • Shift+Sağ Tık: %50 Böl • Z: Geri Al
+            </div>
+          </div>
         </div>
       </div>
 
@@ -2212,13 +2177,13 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
 
       {/* Historical / Chain Event Decision Modal */}
       {state.activeEvent && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-lg overflow-hidden rounded-2xl border-2 border-amber-400/60 bg-gradient-to-b from-[#0e1934] to-[#081022] p-5 text-slate-100 shadow-2xl">
-            <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-widest text-amber-400">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#060A14]/80 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-lg overflow-hidden rounded-2xl border border-white/[0.1] bg-[#0F172A] p-5 text-slate-100 shadow-2xl">
+            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#D4A351]">
               <ScrollText className="h-4 w-4" />
               Tarihî Olay • {state.year}
             </div>
-            <h3 className="mt-1.5 font-serif text-xl font-bold text-amber-100">
+            <h3 className="mt-1.5 text-lg font-bold text-white">
               {state.activeEvent.title}
             </h3>
             <p className="mt-2 text-xs leading-relaxed text-slate-300">
@@ -2234,10 +2199,10 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
                     imperiumAudio.playCoin();
                     bump();
                   }}
-                  className="flex w-full flex-col rounded-xl border border-amber-400/35 bg-slate-900/90 px-4 py-2.5 text-left transition hover:border-amber-300 hover:bg-amber-400/15"
+                  className="flex w-full flex-col rounded-xl border border-white/[0.08] bg-[#182235] px-4 py-2.5 text-left transition hover:border-[#D4A351]/50 hover:bg-[#1E2A42]"
                 >
-                  <span className="text-xs font-bold text-white">{ch.label}</span>
-                  <span className="mt-0.5 text-[11px] font-medium text-amber-300">{ch.effectText}</span>
+                  <span className="text-xs font-semibold text-white">{ch.label}</span>
+                  <span className="mt-0.5 text-[11px] font-medium text-[#D4A351]">{ch.effectText}</span>
                 </button>
               ))}
             </div>
@@ -2427,6 +2392,31 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
           onTradeMarket={(resource, side) => dispatchAction({ kind: 'trade_market', resource, side })}
           onIssueWarBond={() => dispatchAction({ kind: 'issue_war_bond' })}
           onToggleAutoInvest={() => dispatchAction({ kind: 'toggle_auto_invest' })}
+          onChangeDoctrine={(doctrine) => dispatchAction({ kind: 'doctrine', doctrine })}
+          onModernizeArmy={() => dispatchAction({ kind: 'modernize_army' })}
+          onBuildNuke={() => dispatchAction({ kind: 'build_nuke' })}
+          onRespondOffer={(offerId, accept) => dispatchAction({ kind: 'respond_offer', offerId, accept })}
+          onOpenPeace={(warId) => {
+            setEmpireModalOpen(false);
+            setPeaceAllocations({});
+            setPeaceActiveRecipientId(state.playerNationId);
+            setPeaceDemandVassal(false);
+            setPeaceDemandReparations(false);
+            setPeaceWarId(warId);
+          }}
+          onOpenCouncil={() => {
+            setEmpireModalOpen(false);
+            setCouncilOpen(true);
+          }}
+          onOpenLedger={() => {
+            setEmpireModalOpen(false);
+            setLedgerOpen(true);
+          }}
+          onOpenCountryInfo={(nid) => {
+            setEmpireModalOpen(false);
+            setCountryInfoNationId(nid);
+            focusCameraOnNation(nid, 1.85);
+          }}
           onClose={() => setEmpireModalOpen(false)}
         />
       )}
