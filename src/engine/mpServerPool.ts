@@ -1,3 +1,5 @@
+export type ServerProbeState = 'idle' | 'probing' | 'waking' | 'online' | 'offline';
+
 export interface MpServerNodeStatus {
   host: string;
   label: string;
@@ -7,6 +9,17 @@ export interface MpServerNodeStatus {
   rooms: number;
   score: number;
   checkedAt: number;
+  probeState?: ServerProbeState;
+  errorReason?: string | null;
+  isBuiltIn?: boolean;
+}
+
+export interface MpServerDisplayInfo {
+  title: string;
+  domain: string;
+  siteUrl: string;
+  isBuiltIn: boolean;
+  kind: 'render' | 'home' | 'custom';
 }
 
 export interface MpServerPoolSnapshot {
@@ -15,16 +28,17 @@ export interface MpServerPoolSnapshot {
   activeHost: string;
   manualHost: string | null;
   probing: boolean;
+  lastCheckedAt: number | null;
 }
 
 const POOL_STORAGE_KEY = 'sun_games_mp_server_pool_v1';
 const MANUAL_HOST_KEY = 'sun_games_mp_manual_host_v1';
 
 /**
- * Built-in default servers so "Çoklu Sunucu Havuzu" always shows BOTH
- * Render (7/24 HTTPS) and Ev PC (direkt bağlantılı) out of the box!
+ * Built-in default servers so "Sunucu Havuzu" always offers BOTH
+ * Render Cloud (7/24 HTTPS) and Home Server (ev.sunstudio.com.tr) out of the box.
  */
-const DEFAULT_POOL_HOSTS: string[] = [
+export const DEFAULT_POOL_HOSTS: string[] = [
   'wss://sun-games.onrender.com',
   'wss://ev.sunstudio.com.tr',
 ];
@@ -46,6 +60,60 @@ function cleanHostUrl(raw: string): string {
 
 export function hostToLabel(host: string): string {
   return host.replace(/^wss?:\/\//i, '').replace(/^https?:\/\//i, '').replace(/\/.*$/, '');
+}
+
+export function isBuiltInPoolHost(host: string): boolean {
+  const norm = cleanHostUrl(host);
+  return DEFAULT_POOL_HOSTS.includes(norm);
+}
+
+export function isRenderServerHost(host: string | null | undefined): boolean {
+  if (!host) return false;
+  const domain = hostToLabel(host).toLowerCase();
+  return (
+    domain === 'sun-games.onrender.com' ||
+    domain === 'sunstudio.com.tr' ||
+    domain === 'www.sunstudio.com.tr'
+  );
+}
+
+export function isHomeServerHost(host: string | null | undefined): boolean {
+  if (!host) return false;
+  return hostToLabel(host).toLowerCase() === 'ev.sunstudio.com.tr';
+}
+
+export function getServerDisplayInfo(host: string): MpServerDisplayInfo {
+  const domain = hostToLabel(host);
+  const lower = domain.toLowerCase();
+  if (lower === 'sun-games.onrender.com' || lower === 'sunstudio.com.tr' || lower === 'www.sunstudio.com.tr') {
+    return {
+      title: 'Render Bulut (7/24)',
+      domain,
+      siteUrl: 'https://sunstudio.com.tr',
+      isBuiltIn: true,
+      kind: 'render',
+    };
+  }
+  if (lower === 'ev.sunstudio.com.tr') {
+    return {
+      title: 'Ev Sunucusu',
+      domain,
+      siteUrl: 'https://ev.sunstudio.com.tr',
+      isBuiltIn: true,
+      kind: 'home',
+    };
+  }
+  const isLocal =
+    /^localhost(?::\d+)?$/i.test(domain) ||
+    /^(127\.0\.0\.1|192\.168\.|10\.|172\.(1[6-9]|2\d|3[0-1])\.)/.test(domain);
+  const proto = host.startsWith('wss://') || !isLocal ? 'https:' : 'http:';
+  return {
+    title: domain,
+    domain,
+    siteUrl: `${proto}//${domain}`,
+    isBuiltIn: false,
+    kind: 'custom',
+  };
 }
 
 function hostToHealthUrl(host: string): string {
@@ -106,6 +174,8 @@ function readStoredManualHost(): string | null {
 let bestAutoHost = '';
 let manualHost: string | null = readStoredManualHost();
 let probing = false;
+let lastCheckedAt: number | null = null;
+let probeSeq = 0;
 let latestStatuses: MpServerNodeStatus[] = [];
 const listeners = new Set<(snap: MpServerPoolSnapshot) => void>();
 
@@ -122,7 +192,7 @@ export function getConfiguredServerPool(): string[] {
 }
 
 /**
- * Returns the active remote backend host (e.g. 'wss://sun-games-1.onrender.com')
+ * Returns the active remote backend host (e.g. 'wss://sun-games.onrender.com')
  * or '' when running single-server same-origin.
  */
 export function getActiveBackendHost(): string {
@@ -139,10 +209,11 @@ export function getActiveBackendHost(): string {
 export function getServerPoolSnapshot(): MpServerPoolSnapshot {
   return {
     hosts: getConfiguredServerPool(),
-    statuses: latestStatuses,
+    statuses: [...latestStatuses],
     activeHost: getActiveBackendHost(),
     manualHost,
     probing,
+    lastCheckedAt,
   };
 }
 
@@ -180,7 +251,7 @@ export function addCustomPoolServer(rawHost: string): void {
   const h = cleanHostUrl(rawHost);
   if (!h) return;
   const existing = readStoredCustomHosts();
-  if (!existing.includes(h)) {
+  if (!existing.includes(h) && !DEFAULT_POOL_HOSTS.includes(h)) {
     try {
       localStorage.setItem(POOL_STORAGE_KEY, JSON.stringify([...existing, h]));
     } catch {
@@ -193,12 +264,14 @@ export function addCustomPoolServer(rawHost: string): void {
 
 export function removeCustomPoolServer(rawHost: string): void {
   const h = cleanHostUrl(rawHost);
+  if (DEFAULT_POOL_HOSTS.includes(h)) return;
   const next = readStoredCustomHosts().filter((x) => x !== h);
   try {
     localStorage.setItem(POOL_STORAGE_KEY, JSON.stringify(next));
   } catch {
     // ignore
   }
+  latestStatuses = latestStatuses.filter((s) => s.host !== h);
   if (manualHost === h) setManualServerHost(null);
   else emitPoolUpdate();
 }
@@ -214,42 +287,123 @@ export function selectBestServerNode(nodes: MpServerNodeStatus[]): MpServerNodeS
 }
 
 /**
- * Probes all configured servers in parallel via /health, measures RTT ping + player load,
- * and automatically routes to the lowest-ping / least-crowded healthy server!
+ * Probes all configured servers in parallel via /health with a 12s timeout (handles Render cold starts),
+ * transitions slow servers to "waking" after 3s, updates UI progressively as each server responds,
+ * and surfaces real failure reasons instead of swallowing errors silently.
  */
-export async function probeServerPool(timeoutMs = 3500): Promise<MpServerPoolSnapshot> {
+export async function probeServerPool(timeoutMs = 12_000): Promise<MpServerPoolSnapshot> {
   const hosts = getConfiguredServerPool();
+  const runId = ++probeSeq;
+
   if (hosts.length === 0) {
     latestStatuses = [];
     bestAutoHost = '';
+    probing = false;
+    lastCheckedAt = Date.now();
     emitPoolUpdate();
     return getServerPoolSnapshot();
   }
 
   probing = true;
+  const prevByHost = new Map(latestStatuses.map((s) => [s.host, s]));
+  latestStatuses = hosts.map((host) => {
+    const prev = prevByHost.get(host);
+    return {
+      host,
+      label: getServerDisplayInfo(host).title,
+      online: prev?.online ?? false,
+      pingMs: prev?.pingMs ?? null,
+      players: prev?.players ?? 0,
+      rooms: prev?.rooms ?? 0,
+      score: prev?.score ?? 999999,
+      checkedAt: prev?.checkedAt ?? 0,
+      probeState: 'probing',
+      errorReason: null,
+      isBuiltIn: isBuiltInPoolHost(host),
+    };
+  });
   emitPoolUpdate();
 
-  // Skip browser-blocked mixed content (https -> http) gracefully without false errors
+  const updateHostStatus = (nextNode: MpServerNodeStatus) => {
+    if (runId !== probeSeq) return;
+    latestStatuses = latestStatuses.map((s) => (s.host === nextNode.host ? nextNode : s));
+    const best = selectBestServerNode(latestStatuses);
+    if (best) bestAutoHost = best.host;
+    lastCheckedAt = Date.now();
+    emitPoolUpdate();
+  };
+
   const pageIsHttps = typeof window !== 'undefined' && window.location.protocol === 'https:';
-  const results = await Promise.all(
-    hosts.map(async (host): Promise<MpServerNodeStatus> => {
-      const label = hostToLabel(host);
+
+  await Promise.all(
+    hosts.map(async (host) => {
+      const info = getServerDisplayInfo(host);
       const url = hostToHealthUrl(host);
+
       if (pageIsHttps && url.startsWith('http://')) {
-        return { host, label, online: false, pingMs: null, players: 0, rooms: 0, score: 999998, checkedAt: Date.now() };
+        updateHostStatus({
+          host,
+          label: info.title,
+          online: false,
+          pingMs: null,
+          players: 0,
+          rooms: 0,
+          score: 999998,
+          checkedAt: Date.now(),
+          probeState: 'offline',
+          errorReason: 'HTTPS/HTTP engeli',
+          isBuiltIn: info.isBuiltIn,
+        });
+        return;
       }
+
       const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
       const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-      const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+      let timedOut = false;
+
+      const wakingTimer = setTimeout(() => {
+        if (runId !== probeSeq) return;
+        const cur = latestStatuses.find((s) => s.host === host);
+        if (cur && cur.probeState === 'probing') {
+          latestStatuses = latestStatuses.map((s) =>
+            s.host === host ? { ...s, probeState: 'waking' } : s,
+          );
+          emitPoolUpdate();
+        }
+      }, 3000);
+
+      const abortTimer = ctrl
+        ? setTimeout(() => {
+            timedOut = true;
+            ctrl.abort();
+          }, timeoutMs)
+        : null;
+
       try {
         const res = await fetch(url, {
           cache: 'no-store',
           signal: ctrl?.signal,
         });
-        if (timer) clearTimeout(timer);
+        clearTimeout(wakingTimer);
+        if (abortTimer) clearTimeout(abortTimer);
+
         if (!res.ok) {
-          return { host, label, online: false, pingMs: null, players: 0, rooms: 0, score: 999999, checkedAt: Date.now() };
+          updateHostStatus({
+            host,
+            label: info.title,
+            online: false,
+            pingMs: null,
+            players: 0,
+            rooms: 0,
+            score: 999999,
+            checkedAt: Date.now(),
+            probeState: 'offline',
+            errorReason: `Sunucu hatası (HTTP ${res.status})`,
+            isBuiltIn: info.isBuiltIn,
+          });
+          return;
         }
+
         const pingMs = Math.max(
           1,
           Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0),
@@ -263,29 +417,48 @@ export async function probeServerPool(timeoutMs = 3500): Promise<MpServerPoolSna
         } catch {
           // health returned ok without counts
         }
-        return {
+
+        updateHostStatus({
           host,
-          label,
+          label: info.title,
           online: true,
           pingMs,
           players,
           rooms,
           score: pingMs + players * 8,
           checkedAt: Date.now(),
-        };
-      } catch {
-        if (timer) clearTimeout(timer);
-        return { host, label, online: false, pingMs: null, players: 0, rooms: 0, score: 999999, checkedAt: Date.now() };
+          probeState: 'online',
+          errorReason: null,
+          isBuiltIn: info.isBuiltIn,
+        });
+      } catch (err) {
+        clearTimeout(wakingTimer);
+        if (abortTimer) clearTimeout(abortTimer);
+        const isAbort =
+          timedOut ||
+          (err instanceof DOMException && err.name === 'AbortError') ||
+          (err instanceof Error && err.name === 'AbortError');
+        updateHostStatus({
+          host,
+          label: info.title,
+          online: false,
+          pingMs: null,
+          players: 0,
+          rooms: 0,
+          score: 999999,
+          checkedAt: Date.now(),
+          probeState: 'offline',
+          errorReason: isAbort ? 'Zaman aşımı' : 'Sunucu kapalı / erişilemiyor',
+          isBuiltIn: info.isBuiltIn,
+        });
       }
     }),
   );
 
-  latestStatuses = results;
-  const best = selectBestServerNode(results);
-  if (best) {
-    bestAutoHost = best.host;
+  if (runId === probeSeq) {
+    probing = false;
+    lastCheckedAt = Date.now();
+    emitPoolUpdate();
   }
-  probing = false;
-  emitPoolUpdate();
   return getServerPoolSnapshot();
 }

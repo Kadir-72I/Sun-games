@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowLeftRight,
+  Activity,
   Check,
-  Copy,
   Crown,
+  ExternalLink,
   Eye,
   Gamepad2,
-  Gauge,
   Globe,
   KeyRound,
   Link2,
@@ -22,13 +21,6 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import {
-  addOrUpdateBookmark,
-  loadServerBookmarks,
-  measureServerPing,
-  removeServerBookmark,
-  type MpServerBookmark,
-} from '../engine/mpBookmarks';
 import {
   loadMpProfile,
   MP_AVATAR_OPTIONS,
@@ -47,30 +39,25 @@ import {
 } from '../engine/mpUtils';
 import {
   getP2PLiveStatus,
-  probeLocalNatType,
+  runWebRTCDiagnostics,
   subscribeP2PLiveStatus,
   type P2PLiveStatus,
+  type WebRTCDiagnosticReport,
 } from '../engine/p2pMesh';
 import {
   addCustomPoolServer,
+  getServerDisplayInfo,
   getServerPoolSnapshot,
+  isHomeServerHost,
+  isRenderServerHost,
   probeServerPool,
   removeCustomPoolServer,
   setManualServerHost,
   subscribeServerPool,
   type MpServerPoolSnapshot,
 } from '../engine/mpServerPool';
-import {
-  getNetworkMode,
-  isSupabaseConfigured,
-  setNetworkMode,
-  type MpNetworkMode,
-} from '../engine/supabaseClient';
-import {
-  fetchCloudLeaderboard,
-  listCloudRooms,
-} from '../engine/supabaseDirectory';
-import { MpQrCodeSvg } from '../components/MpRoomTools';
+import { isSupabaseConfigured } from '../engine/supabaseClient';
+import { fetchCloudLeaderboard } from '../engine/supabaseDirectory';
 import { GAME_REGISTRY } from '../games/registry';
 import { useParty } from './PartyContext';
 
@@ -89,15 +76,6 @@ interface ApiRoomListing {
   isLocal: boolean;
   hasPassword?: boolean;
   spectatorCount?: number;
-}
-
-interface TunnelStatus {
-  phase: 'stopped' | 'starting' | 'running' | 'error';
-  provider: 'cloudflared' | 'ssh' | 'none';
-  publicUrl: string | null;
-  startedAt: number | null;
-  error: string | null;
-  hint: string | null;
 }
 
 interface LeaderboardRow {
@@ -170,20 +148,18 @@ const TIER_STYLES: Record<string, string> = {
   DoomLord: 'border-red-500/40 bg-red-500/15 text-red-300',
 };
 
-function parseQuickJoinInput(raw: string, fallbackHost: string): { code: string; host: string } {
+function parseQuickJoinInput(raw: string): { code: string; host: string } {
   const trimmed = raw.trim();
-  if (!trimmed) return { code: '', host: fallbackHost };
+  if (!trimmed) return { code: '', host: '' };
 
-  // Support "host#CODE" or "https://...#CODE"
   if (trimmed.includes('#')) {
     const [h, c] = trimmed.split('#');
     return {
-      host: normalizeMpHost(h || fallbackHost),
+      host: normalizeMpHost(h || ''),
       code: (c ?? '').trim().toUpperCase().slice(0, 6),
     };
   }
 
-  // Support "host CODE"
   const parts = trimmed.split(/\s+/);
   if (parts.length >= 2) {
     const last = parts[parts.length - 1];
@@ -193,13 +169,25 @@ function parseQuickJoinInput(raw: string, fallbackHost: string): { code: string;
     }
   }
 
-  // Plain host / IP / URL without room code
   if (trimmed.includes('.') || trimmed.includes(':') || /^https?:\/\//i.test(trimmed)) {
     return { host: normalizeMpHost(trimmed), code: '' };
   }
 
-  // Plain room code
-  return { code: trimmed.toUpperCase().slice(0, 6), host: normalizeMpHost(fallbackHost) };
+  return { code: trimmed.toUpperCase().slice(0, 6), host: '' };
+}
+
+function formatClockTime(ts: number): string {
+  return new Date(ts).toLocaleTimeString('tr-TR', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+}
+
+function latencyDotClass(pingMs: number): string {
+  if (pingMs <= 65) return 'bg-emerald-500';
+  if (pingMs <= 140) return 'bg-amber-400';
+  return 'bg-rose-500';
 }
 
 interface MultiplayerHubModalProps {
@@ -214,45 +202,27 @@ export function MultiplayerHubModal({
   onClose,
 }: MultiplayerHubModalProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const [netMode, setNetModeState] = useState<MpNetworkMode>(() => getNetworkMode());
   const supabaseReady = isSupabaseConfigured();
   const [tab, setTab] = useState<HubTab>(initialTab);
 
-  // Rooms & Quick Join
+  // Rooms & Quick Join (always active Node /api/rooms)
   const [rooms, setRooms] = useState<ApiRoomListing[]>([]);
   const [localHost, setLocalHost] = useState('');
-  const [publicUrl, setPublicUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<'all' | MpGameKey>('all');
   const [manualGame, setManualGame] = useState<MpGameKey>(HUB_GAMES[0]?.key ?? 'strike');
   const [quickInput, setQuickInput] = useState('');
-  const [manualHost, setManualHost] = useState('');
   const [showRoomPass, setShowRoomPass] = useState(false);
   const [manualPassword, setManualPassword] = useState('');
 
-  // Server Pool, NAT & Bookmarks (Tab 4)
-  const [bookmarks, setBookmarks] = useState<MpServerBookmark[]>(() => loadServerBookmarks());
-  const [bmHost, setBmHost] = useState('');
-  const [bmLabel, setBmLabel] = useState('');
-  const [bmPings, setBmPings] = useState<Record<string, { online: boolean; pingMs: number | null; testing?: boolean }>>({});
+  // Server Pool & Real WebRTC P2P Diagnostics
   const [serverPool, setServerPool] = useState<MpServerPoolSnapshot>(() => getServerPoolSnapshot());
   const [poolInput, setPoolInput] = useState('');
   const [p2pStatus, setP2pStatus] = useState<P2PLiveStatus>(() => getP2PLiveStatus());
+  const [diagBusy, setDiagBusy] = useState(false);
+  const [diagReport, setDiagReport] = useState<WebRTCDiagnosticReport | null>(null);
 
-  // Tunnel
-  const [tunnel, setTunnel] = useState<TunnelStatus>({
-    phase: 'stopped',
-    provider: 'none',
-    publicUrl: null,
-    startedAt: null,
-    error: null,
-    hint: null,
-  });
-  const [tunnelBusy, setTunnelBusy] = useState(false);
-  const [tunnelPref, setTunnelPref] = useState<'auto' | 'ssh' | 'cloudflared'>('auto');
-  const [copiedUrl, setCopiedUrl] = useState(false);
-
-  // Leaderboard & Profile
+  // Leaderboard & Profile (always Supabase when configured, Node fallback)
   const [lbGame, setLbGame] = useState<'all' | MpGameKey>('all');
   const [lbRows, setLbRows] = useState<LeaderboardRow[]>([]);
   const [lbMatches, setLbMatches] = useState<RecentMatch[]>([]);
@@ -271,78 +241,54 @@ export function MultiplayerHubModal({
     const unsub = subscribeServerPool(setServerPool);
     const unsubP2p = subscribeP2PLiveStatus(setP2pStatus);
     void probeServerPool();
-    void probeLocalNatType();
     return () => {
       unsub();
       unsubP2p();
     };
   }, []);
 
+  // Unified room fetch: all 7 games register rooms on the active Node WebSocket server (/api/rooms)
   const fetchRooms = useCallback(async () => {
     setLoading(true);
     try {
-      if (netMode === 'cloud' && supabaseReady) {
-        const cloudRooms = await listCloudRooms();
-        setRooms(
-          cloudRooms.map((r) => ({
-            game: r.game,
-            code: r.code,
-            hostName: r.host_name,
-            hostIp: 'Bulut',
-            port: 443,
-            playerCount: r.player_count,
-            maxPlayers: r.max_players,
-            inGame: r.in_game,
-            label: r.label || 'İnternet Odası',
-            isLocal: false,
-            hasPassword: r.has_password,
-          })),
-        );
-        return;
-      }
       const res = await fetch(buildApiUrl('/api/rooms'), { cache: 'no-store' });
       if (res.ok) {
         const data = (await res.json()) as {
           localHost?: string;
-          publicUrl?: string | null;
           rooms?: ApiRoomListing[];
         };
         setRooms(Array.isArray(data.rooms) ? data.rooms : []);
         if (data.localHost) setLocalHost(data.localHost);
-        setPublicUrl(data.publicUrl ?? null);
       }
     } catch {
       // ignore offline
     } finally {
       setLoading(false);
     }
-  }, [netMode, supabaseReady]);
-
-  const fetchTunnel = useCallback(async () => {
-    try {
-      const res = await fetch(buildApiUrl('/api/tunnel/status'), { cache: 'no-store' });
-      if (res.ok) {
-        const data = (await res.json()) as TunnelStatus;
-        setTunnel(data);
-        setPublicUrl(data.phase === 'running' ? data.publicUrl : null);
-      }
-    } catch {
-      // ignore
-    }
   }, []);
 
+  // Unified leaderboard fetch: Supabase first whenever configured, Node fallback only if unreachable
   const fetchLeaderboard = useCallback(
     async (g: 'all' | MpGameKey) => {
-      try {
-        if (netMode === 'cloud' && supabaseReady) {
+      if (supabaseReady) {
+        try {
           const data = await fetchCloudLeaderboard(g, 25);
           setLbRows(data.players);
           setLbMatches(data.recentMatches);
           return;
+        } catch {
+          // fall back to Node API below
         }
-        const res = await fetch(buildApiUrl(`/api/leaderboard?game=${g}&limit=25`), { cache: 'no-store' });
+      }
+      try {
+        const res = await fetch(buildApiUrl(`/api/leaderboard?game=${g}&limit=25`), {
+          cache: 'no-store',
+        });
         if (res.ok) {
-          const data = (await res.json()) as { players?: LeaderboardRow[]; recentMatches?: RecentMatch[] };
+          const data = (await res.json()) as {
+            players?: LeaderboardRow[];
+            recentMatches?: RecentMatch[];
+          };
           setLbRows(Array.isArray(data.players) ? data.players : []);
           setLbMatches(Array.isArray(data.recentMatches) ? data.recentMatches : []);
         }
@@ -350,61 +296,31 @@ export function MultiplayerHubModal({
         // ignore
       }
     },
-    [netMode, supabaseReady],
+    [supabaseReady],
   );
 
   useEffect(() => {
     void fetchRooms();
-    void fetchTunnel();
     const id = window.setInterval(fetchRooms, 4000);
     return () => window.clearInterval(id);
-  }, [fetchRooms, fetchTunnel]);
+  }, [fetchRooms, serverPool.activeHost]);
 
   useEffect(() => {
     if (tab === 'leaderboard') void fetchLeaderboard(lbGame);
-    if (tab === 'tunnel') void fetchTunnel();
-  }, [tab, lbGame, fetchLeaderboard, fetchTunnel]);
+  }, [tab, lbGame, fetchLeaderboard]);
 
-  const pingBookmark = async (bm: MpServerBookmark) => {
-    setBmPings((prev) => ({ ...prev, [bm.id]: { online: false, pingMs: null, testing: true } }));
-    const res = await measureServerPing(bm.host);
-    setBmPings((prev) => ({ ...prev, [bm.id]: { ...res, testing: false } }));
-  };
-
-  const handleAddBookmark = () => {
-    if (!bmHost.trim()) return;
-    const next = addOrUpdateBookmark(bmHost, bmLabel);
-    setBookmarks(next);
-    setBmHost('');
-    setBmLabel('');
-    if (next[0]) void pingBookmark(next[0]);
-  };
-
-  const startTunnel = async () => {
-    setTunnelBusy(true);
-    setTunnel((t) => ({ ...t, phase: 'starting', error: null, hint: null }));
+  const handleRunDiagnostics = async () => {
+    setDiagBusy(true);
     try {
-      const res = await fetch(buildApiUrl(`/api/tunnel/start?provider=${tunnelPref}`), { method: 'POST' });
-      const data = (await res.json()) as TunnelStatus;
-      setTunnel(data);
-      setPublicUrl(data.phase === 'running' ? data.publicUrl : null);
-    } catch {
-      setTunnel((t) => ({ ...t, phase: 'error', error: 'Sunucu tünel yanıtı alınamadı.' }));
+      const report = await runWebRTCDiagnostics();
+      setDiagReport(report);
     } finally {
-      setTunnelBusy(false);
+      setDiagBusy(false);
     }
   };
 
-  const stopTunnel = async () => {
-    setTunnelBusy(true);
-    try {
-      const res = await fetch(buildApiUrl('/api/tunnel/stop'), { method: 'POST' });
-      const data = (await res.json()) as TunnelStatus;
-      setTunnel(data);
-      setPublicUrl(null);
-    } finally {
-      setTunnelBusy(false);
-    }
+  const navigateExternalSite = (url: string) => {
+    window.location.assign(url);
   };
 
   const joinRoom = (room: ApiRoomListing, spectator = false) => {
@@ -420,16 +336,12 @@ export function MultiplayerHubModal({
     onJoinGame(gameId);
   };
 
-  const parsedQuick = useMemo(
-    () => parseQuickJoinInput(quickInput, manualHost),
-    [quickInput, manualHost],
-  );
+  const parsedQuick = useMemo(() => parseQuickJoinInput(quickInput), [quickInput]);
   const canQuickJoin = parsedQuick.code.length >= 4 || Boolean(parsedQuick.host);
 
   const joinManual = (spectator = false) => {
     const { code, host } = parsedQuick;
     if (code.length < 4 && !host) return;
-    if (host) setBookmarks(addOrUpdateBookmark(host));
     const gameId = MP_KEY_TO_GAME_ID[manualGame];
     storePendingInvite({
       gameId,
@@ -442,7 +354,11 @@ export function MultiplayerHubModal({
     onJoinGame(gameId);
   };
 
-  const saveProfileChanges = (patch: { name?: string; avatarId?: MpAvatarId; selectedTitle?: string }) => {
+  const saveProfileChanges = (patch: {
+    name?: string;
+    avatarId?: MpAvatarId;
+    selectedTitle?: string;
+  }) => {
     const next = updateMpProfile(patch);
     setProfile(next);
   };
@@ -451,25 +367,36 @@ export function MultiplayerHubModal({
 
   // Active server summary for bottom status bar
   const activePoolEntry = serverPool.statuses.find((s) => s.host === serverPool.activeHost);
+  const activeInfo = serverPool.activeHost ? getServerDisplayInfo(serverPool.activeHost) : null;
   const footerStatus = useMemo(() => {
-    if (activePoolEntry?.online) {
-      const modeName = serverPool.manualHost ? activePoolEntry.label : 'Otomatik';
+    if (activePoolEntry?.probeState === 'probing') {
+      return { dot: 'bg-amber-400', text: `Sunucu: ${activeInfo?.title ?? 'Otomatik'} (Ölçülüyor...)` };
+    }
+    if (activePoolEntry?.probeState === 'waking') {
       return {
-        dot: 'bg-emerald-500',
+        dot: 'bg-amber-400',
+        text: `Sunucu: ${activeInfo?.title ?? 'Otomatik'} (Uyanıyor olabilir...)`,
+      };
+    }
+    if (activePoolEntry?.online && activePoolEntry.pingMs !== null) {
+      const modeName = serverPool.manualHost ? activeInfo?.title ?? activePoolEntry.label : 'Otomatik';
+      return {
+        dot: latencyDotClass(activePoolEntry.pingMs),
         text: `Sunucu: ${modeName} (Bağlı • ${activePoolEntry.pingMs} ms)`,
       };
     }
-    if (serverPool.probing) {
-      return { dot: 'bg-amber-400', text: 'Sunucu: En hızlı düğüm ölçülüyor...' };
+    if (activePoolEntry && !activePoolEntry.online) {
+      return {
+        dot: 'bg-rose-500',
+        text: `Sunucu: ${activeInfo?.title ?? 'Bilinmiyor'} (${activePoolEntry.errorReason ?? 'Erişilemiyor'})`,
+      };
     }
-    if (netMode === 'cloud' && supabaseReady) {
-      return { dot: 'bg-emerald-500', text: 'Sunucu: İnternet (Bağlı)' };
-    }
-    return { dot: 'bg-emerald-500', text: 'Sunucu: Otomatik (Bağlı)' };
-  }, [activePoolEntry, serverPool.manualHost, serverPool.probing, netMode, supabaseReady]);
+    return { dot: 'bg-emerald-500', text: 'Sunucu: Otomatik' };
+  }, [activeInfo?.title, activePoolEntry, serverPool.manualHost]);
 
-  const isRenderSelected = serverPool.activeHost?.includes('sunstudio.com.tr') && !serverPool.activeHost?.includes('ev.sunstudio.com.tr') && Boolean(serverPool.manualHost);
-  const isEvSelected = serverPool.activeHost?.includes('ev.sunstudio.com.tr') && Boolean(serverPool.manualHost);
+  const isAutoSelected = !serverPool.manualHost;
+  const isRenderActive = isRenderServerHost(serverPool.activeHost);
+  const isHomeActive = isHomeServerHost(serverPool.activeHost);
 
   return (
     <dialog
@@ -481,7 +408,7 @@ export function MultiplayerHubModal({
       className="fixed inset-0 m-auto w-[min(920px,calc(100vw-2rem))] max-h-[88vh] overflow-hidden rounded-2xl border border-[var(--p-border-strong)] bg-[var(--p-surface)] p-0 text-[var(--p-text)] shadow-2xl shadow-black/65"
     >
       <div className="flex max-h-[88vh] flex-col">
-        {/* TOP HEADER */}
+        {/* TOP HEADER (No confusing LAN/Internet toggle) */}
         <div className="flex items-center justify-between gap-4 border-b border-[var(--p-border)] bg-[var(--p-footer)] px-6 py-4">
           <div className="flex items-center gap-3.5 min-w-0">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--p-accent-border)] bg-[var(--p-accent-soft)] text-[var(--p-accent-bright)]">
@@ -497,61 +424,22 @@ export function MultiplayerHubModal({
                 </span>
               </div>
               <p className="text-xs text-[var(--p-text-muted)]">
-                Odalar, parti ve liderlik tablosu
+                Odalar, parti, liderlik ve sunucu bağlantısı
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0">
-            {supabaseReady && (
-              <div
-                className="flex items-center rounded-lg border border-[var(--p-border)] bg-[var(--p-surface-2)] p-0.5 text-xs font-semibold"
-                role="group"
-                aria-label="Ağ modu"
-              >
-                <button
-                  type="button"
-                  onClick={() => {
-                    setNetworkMode('lan');
-                    setNetModeState('lan');
-                  }}
-                  className={`rounded-md px-3 py-1 transition cursor-pointer ${
-                    netMode === 'lan'
-                      ? 'bg-[var(--p-accent)] text-[var(--p-accent-text)] shadow-sm'
-                      : 'text-[var(--p-text-muted)] hover:text-[var(--p-text-strong)]'
-                  }`}
-                >
-                  LAN
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setNetworkMode('cloud');
-                    setNetModeState('cloud');
-                  }}
-                  className={`rounded-md px-3 py-1 transition cursor-pointer ${
-                    netMode === 'cloud'
-                      ? 'bg-[var(--p-accent)] text-[var(--p-accent-text)] shadow-sm'
-                      : 'text-[var(--p-text-muted)] hover:text-[var(--p-text-strong)]'
-                  }`}
-                >
-                  İnternet
-                </button>
-              </div>
-            )}
-
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Kapat"
-              className="rounded-lg p-1.5 text-[var(--p-text-muted)] transition hover:bg-[var(--p-ghost-hover)] hover:text-[var(--p-text-strong)] cursor-pointer"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Kapat"
+            className="rounded-lg p-1.5 text-[var(--p-text-muted)] transition hover:bg-[var(--p-ghost-hover)] hover:text-[var(--p-text-strong)] cursor-pointer"
+          >
+            <X className="h-4 w-4" />
+          </button>
         </div>
 
-        {/* 4 MINIMAL UNDERLINE TABS */}
+        {/* 4 CLEAN UNDERLINE TABS */}
         <div
           className="flex items-center gap-6 overflow-x-auto border-b border-[var(--p-border)] bg-[var(--p-surface)] px-6"
           role="tablist"
@@ -565,8 +453,8 @@ export function MultiplayerHubModal({
                 label: partyCtx.party ? `Parti (${partyCtx.party.members.length})` : 'Parti',
               },
               { id: 'leaderboard', label: 'Liderlik & Profil' },
-              { id: 'tunnel', label: 'Sunucu & Tünel', activeDot: Boolean(publicUrl) },
-            ] as Array<{ id: HubTab; label: string; activeDot?: boolean }>
+              { id: 'tunnel', label: 'Sunucu & Bağlantı' },
+            ] as Array<{ id: HubTab; label: string }>
           ).map((t) => {
             const active = tab === t.id;
             return (
@@ -583,7 +471,6 @@ export function MultiplayerHubModal({
                 }`}
               >
                 <span>{t.label}</span>
-                {t.activeDot && <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />}
                 {active && (
                   <span
                     aria-hidden="true"
@@ -600,7 +487,7 @@ export function MultiplayerHubModal({
           {/* TAB 1: ODALAR & KATIL */}
           {tab === 'rooms' && (
             <div className="portal-fade-up space-y-5">
-              {/* Single-Row Quick Join Bar (zero password-manager autofill hijack) */}
+              {/* Single-Row Quick Join Bar */}
               <form
                 autoComplete="off"
                 onSubmit={(e) => {
@@ -628,7 +515,6 @@ export function MultiplayerHubModal({
                 </div>
 
                 <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
-                  {/* Dynamic 7-Game Dropdown */}
                   <div className="relative shrink-0 sm:w-44">
                     <Gamepad2 className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--p-text-subtle)]" />
                     <select
@@ -646,7 +532,6 @@ export function MultiplayerHubModal({
                     </select>
                   </div>
 
-                  {/* Single Smart Code / Host Input */}
                   <div className="relative min-w-0 flex-1">
                     <KeyRound className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--p-text-subtle)]" />
                     <input
@@ -663,7 +548,6 @@ export function MultiplayerHubModal({
                     />
                   </div>
 
-                  {/* Primary + Secondary Glass CTA */}
                   <div className="flex shrink-0 items-center gap-2">
                     <button
                       type="submit"
@@ -683,39 +567,23 @@ export function MultiplayerHubModal({
                   </div>
                 </div>
 
-                {/* Optional Room Password / Selected Target Host Row */}
-                {(showRoomPass || manualHost) && (
-                  <div className="flex flex-wrap items-center gap-2.5 pt-1">
-                    {showRoomPass && (
-                      <div className="relative w-56">
-                        <Lock className="pointer-events-none absolute left-2.5 top-1/2 h-3 w-3 -translate-y-1/2 text-[var(--p-text-subtle)]" />
-                        <input
-                          type="text"
-                          name="sun_room_passcode"
-                          autoComplete="new-password"
-                          data-lpignore="true"
-                          data-1p-ignore="true"
-                          spellCheck={false}
-                          value={manualPassword}
-                          onChange={(e) => setManualPassword(e.target.value)}
-                          placeholder="Oda şifresi (isteğe bağlı)"
-                          className="h-8 w-full rounded-lg border border-[var(--p-border)] bg-[var(--p-input)] pl-8 pr-2.5 text-xs text-[var(--p-text-strong)] placeholder:text-[var(--p-text-subtle)] outline-none focus:border-[var(--p-border-strong)]"
-                        />
-                      </div>
-                    )}
-                    {manualHost && (
-                      <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--p-border)] bg-[var(--p-surface-3)]/70 px-2.5 py-1 font-mono-num text-[11px] text-[var(--p-text-muted)]">
-                        <span>Hedef: {manualHost}</span>
-                        <button
-                          type="button"
-                          onClick={() => setManualHost('')}
-                          aria-label="Hedef sunucuyu temizle"
-                          className="text-[var(--p-text-subtle)] hover:text-[var(--p-text-strong)] cursor-pointer"
-                        >
-                          <X className="h-3 w-3" />
-                        </button>
-                      </span>
-                    )}
+                {showRoomPass && (
+                  <div className="pt-1">
+                    <div className="relative w-60">
+                      <Lock className="pointer-events-none absolute left-2.5 top-1/2 h-3 w-3 -translate-y-1/2 text-[var(--p-text-subtle)]" />
+                      <input
+                        type="text"
+                        name="sun_room_passcode"
+                        autoComplete="new-password"
+                        data-lpignore="true"
+                        data-1p-ignore="true"
+                        spellCheck={false}
+                        value={manualPassword}
+                        onChange={(e) => setManualPassword(e.target.value)}
+                        placeholder="Oda şifresi (isteğe bağlı)"
+                        className="h-8 w-full rounded-lg border border-[var(--p-border)] bg-[var(--p-input)] pl-8 pr-2.5 text-xs text-[var(--p-text-strong)] placeholder:text-[var(--p-text-subtle)] outline-none focus:border-[var(--p-border-strong)]"
+                      />
+                    </div>
                   </div>
                 )}
               </form>
@@ -854,7 +722,9 @@ export function MultiplayerHubModal({
                   <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
                     <button
                       type="button"
-                      onClick={partyCtx.createParty}
+                      onClick={() => {
+                        partyCtx.createParty();
+                      }}
                       disabled={!partyCtx.connected}
                       className="btn-primary-cta h-10 rounded-lg px-6 text-xs font-semibold disabled:opacity-50 cursor-pointer"
                     >
@@ -901,7 +771,7 @@ export function MultiplayerHubModal({
                           type="button"
                           onClick={() => {
                             navigator.clipboard
-                              ?.writeText(buildPartyInviteUrl(partyCtx.party!.code, publicUrl || localHost))
+                              ?.writeText(buildPartyInviteUrl(partyCtx.party!.code, localHost))
                               .catch(() => {});
                             setCopiedParty(true);
                             setTimeout(() => setCopiedParty(false), 1500);
@@ -1042,7 +912,6 @@ export function MultiplayerHubModal({
           {/* TAB 3: LİDERLİK & PROFİL */}
           {tab === 'leaderboard' && (
             <div className="portal-fade-up grid grid-cols-1 gap-5 lg:grid-cols-12">
-              {/* Player Profile Card */}
               <div className="lg:col-span-4 rounded-xl border border-[var(--p-border)] bg-[var(--p-surface-2)]/65 p-4 space-y-4">
                 <div className="flex items-center gap-2 text-xs font-semibold text-[var(--p-text-strong)]">
                   <Shield className="h-4 w-4 text-[var(--p-accent-bright)]" />
@@ -1124,7 +993,6 @@ export function MultiplayerHubModal({
                 </div>
               </div>
 
-              {/* Server ELO Leaderboard & Recent Matches (all 7 games dynamically) */}
               <div className="lg:col-span-8 space-y-3.5">
                 <div className="flex flex-wrap gap-1.5">
                   <button
@@ -1235,317 +1103,187 @@ export function MultiplayerHubModal({
             </div>
           )}
 
-          {/* TAB 4: SUNUCU & TÜNEL (Reference Image 2 — 3 Calm Blocks) */}
+          {/* TAB 4: SUNUCU & BAĞLANTI */}
           {tab === 'tunnel' && (
             <div className="portal-fade-up space-y-4">
-              {/* BLOCK 1: Tek Tıkla İnternet Tüneli */}
+              {/* BLOCK 1: Sunucu Havuzu & Bağlantı */}
               <section className="rounded-xl border border-[var(--p-border)] bg-[var(--p-surface-2)]/65 p-5 space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-4">
-                  <div className="min-w-0">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
                     <h3 className="font-display text-sm font-bold text-[var(--p-text-strong)]">
-                      Tek Tıkla İnternet Tüneli
+                      Sunucu Havuzu &amp; Bağlantı
                     </h3>
                     <p className="mt-0.5 text-xs text-[var(--p-text-muted)]">
-                      Modem port açmadan arkadaşlarını doğrudan sunucuna bağla.
+                      Oyun/WebSocket hedefini seç veya doğrudan istediğin siteye geç.
                     </p>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2.5">
-                    {/* Calm Status Dot Pill */}
-                    <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--p-border)] bg-[var(--p-surface-3)]/70 px-2.5 py-1 text-[11px] font-medium text-[var(--p-text-muted)]">
-                      <span
-                        className={`h-1.5 w-1.5 rounded-full ${
-                          tunnel.phase === 'running'
-                            ? 'bg-emerald-500'
-                            : tunnel.phase === 'starting'
-                              ? 'bg-amber-400'
-                              : tunnel.phase === 'error'
-                                ? 'bg-rose-500'
-                                : 'bg-slate-500'
-                        }`}
-                      />
-                      {tunnel.phase === 'running'
-                        ? `Açık (${tunnel.provider})`
-                        : tunnel.phase === 'starting'
-                          ? 'Başlatılıyor'
-                          : tunnel.phase === 'error'
-                            ? 'Hata'
-                            : 'Kapalı'}
-                    </span>
-
-                    {/* Single Unified Provider Switcher */}
-                    <div className="flex items-center rounded-lg border border-[var(--p-border)] bg-[var(--p-input)] p-0.5">
-                      {(
-                        [
-                          { id: 'auto', label: 'Otomatik' },
-                          { id: 'ssh', label: 'SSH' },
-                          { id: 'cloudflared', label: 'Cloudflare' },
-                        ] as const
-                      ).map((opt) => (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          disabled={tunnelBusy || tunnel.phase === 'running'}
-                          onClick={() => setTunnelPref(opt.id)}
-                          className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition disabled:opacity-50 cursor-pointer ${
-                            tunnelPref === opt.id
-                              ? 'border border-[var(--p-accent-border)] bg-[var(--p-accent-soft)] text-[var(--p-text-strong)]'
-                              : 'border border-transparent text-[var(--p-text-muted)] hover:text-[var(--p-text-strong)]'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
-                    </div>
-
-                    {tunnel.phase === 'running' ? (
-                      <button
-                        type="button"
-                        disabled={tunnelBusy}
-                        onClick={() => void stopTunnel()}
-                        className="rounded-lg border border-rose-500/40 bg-rose-500/15 px-4 py-2 text-xs font-semibold text-rose-400 transition hover:bg-rose-500/25 disabled:opacity-50 cursor-pointer"
-                      >
-                        Durdur
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        disabled={tunnelBusy || tunnel.phase === 'starting'}
-                        onClick={() => void startTunnel()}
-                        className="btn-primary-cta rounded-lg px-4 py-2 text-xs font-semibold disabled:opacity-50 cursor-pointer"
-                      >
-                        {tunnelBusy || tunnel.phase === 'starting'
-                          ? 'Başlatılıyor...'
-                          : 'İnternete Aç (Başlat)'}
-                      </button>
+                    {serverPool.lastCheckedAt && (
+                      <span className="font-mono-num text-[11px] text-[var(--p-text-subtle)]">
+                        Son ölçüm: {formatClockTime(serverPool.lastCheckedAt)}
+                      </span>
                     )}
-                  </div>
-                </div>
-
-                {tunnel.error && (
-                  <div className="rounded-lg border border-rose-500/35 bg-rose-500/10 p-3 text-xs text-rose-400 space-y-1">
-                    <div className="font-semibold">{tunnel.error}</div>
-                    {tunnel.hint && (
-                      <div className="font-mono-num text-[11px] text-[var(--p-text-muted)]">
-                        {tunnel.hint}
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {tunnel.phase === 'running' && tunnel.publicUrl && (
-                  <div className="flex flex-wrap items-center gap-4 rounded-xl border border-[var(--p-border-strong)] bg-[var(--p-surface)] p-4">
-                    <MpQrCodeSvg value={tunnel.publicUrl} size={108} />
-                    <div className="min-w-0 flex-1 space-y-2">
-                      <div className="text-xs font-semibold text-[var(--p-text-strong)]">
-                        Herkese Açık Sunucu Bağlantın Hazır
-                      </div>
-                      <div className="truncate rounded-lg border border-[var(--p-border)] bg-[var(--p-input)] px-3 py-2 font-mono-num text-xs text-[var(--p-text-strong)]">
-                        {tunnel.publicUrl}
-                      </div>
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-[11px] text-[var(--p-text-subtle)]">
-                          Link hemen açılmazsa 5–10 sn bekleyip yenile.
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            navigator.clipboard?.writeText(tunnel.publicUrl || '').catch(() => {});
-                            setCopiedUrl(true);
-                            setTimeout(() => setCopiedUrl(false), 1600);
-                          }}
-                          className="btn-primary-cta inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer"
-                        >
-                          {copiedUrl ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                          {copiedUrl ? 'Kopyalandı' : 'Linki Kopyala'}
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </section>
-
-              {/* BLOCK 2: Sunucu Havuzu & Bağlantı */}
-              <section className="rounded-xl border border-[var(--p-border)] bg-[var(--p-surface-2)]/65 p-5 space-y-4">
-                <h3 className="font-display text-sm font-bold text-[var(--p-text-strong)]">
-                  Sunucu Havuzu &amp; Bağlantı
-                </h3>
-
-                {/* Quick Server Selectors + Ghost Ping/NAT + Calm Status Dots */}
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setManualServerHost(null);
-                        void probeServerPool();
-                      }}
-                      className={`rounded-full border px-3 py-1 text-xs font-semibold transition cursor-pointer ${
-                        !serverPool.manualHost
-                          ? 'border-[var(--p-accent-border)] bg-[var(--p-accent-soft)] text-[var(--p-text-strong)]'
-                          : 'border-[var(--p-border)] bg-[var(--p-surface-3)]/50 text-[var(--p-text-muted)] hover:text-[var(--p-text-strong)]'
-                      }`}
-                    >
-                      Otomatik (En Hızlı)
-                    </button>
-                    <a
-                      href="https://sunstudio.com.tr"
-                      className={`rounded-full border px-3 py-1 text-xs font-semibold transition ${
-                        isRenderSelected
-                          ? 'border-[var(--p-accent-border)] bg-[var(--p-accent-soft)] text-[var(--p-text-strong)]'
-                          : 'border-[var(--p-border)] bg-[var(--p-surface-3)]/50 text-[var(--p-text-muted)] hover:text-[var(--p-text-strong)]'
-                      }`}
-                    >
-                      Render 7/24
-                    </a>
-                    <a
-                      href="https://ev.sunstudio.com.tr"
-                      className={`rounded-full border px-3 py-1 text-xs font-semibold transition ${
-                        isEvSelected
-                          ? 'border-[var(--p-accent-border)] bg-[var(--p-accent-soft)] text-[var(--p-text-strong)]'
-                          : 'border-[var(--p-border)] bg-[var(--p-surface-3)]/50 text-[var(--p-text-muted)] hover:text-[var(--p-text-strong)]'
-                      }`}
-                    >
-                      Ev PC
-                    </a>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2.5 text-[11px]">
                     <button
                       type="button"
                       disabled={serverPool.probing}
                       onClick={() => void probeServerPool()}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--p-border)] bg-transparent px-2.5 py-1 font-medium text-[var(--p-text)] transition hover:bg-[var(--p-ghost-hover)] disabled:opacity-50 cursor-pointer"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--p-border-strong)] bg-[var(--p-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--p-text-strong)] transition hover:bg-[var(--p-ghost-hover)] disabled:opacity-60 cursor-pointer"
                     >
-                      <Gauge className={`h-3.5 w-3.5 ${serverPool.probing ? 'animate-spin text-[var(--p-accent-bright)]' : 'text-[var(--p-text-muted)]'}`} />
-                      Ping Ölç
-                    </button>
-                    <button
-                      type="button"
-                      disabled={p2pStatus.probing}
-                      onClick={() => void probeLocalNatType()}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--p-border)] bg-transparent px-2.5 py-1 font-medium text-[var(--p-text)] transition hover:bg-[var(--p-ghost-hover)] disabled:opacity-50 cursor-pointer"
-                    >
-                      <ArrowLeftRight className="h-3.5 w-3.5 text-[var(--p-text-muted)]" />
-                      NAT Test
-                    </button>
-
-                    <span className="inline-flex items-center gap-1.5 text-[var(--p-text-muted)]">
-                      <span
-                        className={`h-1.5 w-1.5 rounded-full ${
-                          p2pStatus.active ? 'bg-emerald-500' : 'bg-emerald-500/80'
+                      <RefreshCw
+                        className={`h-3.5 w-3.5 ${
+                          serverPool.probing ? 'animate-spin text-[var(--p-accent-bright)]' : ''
                         }`}
                       />
-                      {p2pStatus.active
-                        ? `WebRTC P2P Aktif (${p2pStatus.peerCount} PC)`
-                        : 'WebRTC P2P Hazır'}
-                    </span>
-
-                    <span className="inline-flex items-center gap-1.5 text-[var(--p-text-muted)]">
-                      <span className="h-1.5 w-1.5 rounded-full bg-slate-400" />
-                      NAT: {p2pStatus.probing ? 'Ölçülüyor...' : p2pStatus.natLabel}
-                      {p2pStatus.icePath !== 'none'
-                        ? ` (${
-                            p2pStatus.icePath === 'host'
-                              ? 'LAN'
-                              : p2pStatus.icePath === 'srflx' || p2pStatus.icePath === 'prflx'
-                                ? 'STUN'
-                                : 'TURN'
-                          })`
-                        : ''}
-                    </span>
+                      {serverPool.probing ? 'Ölçülüyor...' : 'Ping Ölç'}
+                    </button>
                   </div>
                 </div>
 
-                {/* 2-Column Calm Server Cards */}
-                {serverPool.hosts.length > 0 && (
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    {serverPool.hosts.map((h) => {
-                      const st = serverPool.statuses.find((s) => s.host === h);
-                      const isActive = serverPool.activeHost === h;
-                      const isEvHttpOnHttps =
-                        typeof window !== 'undefined' &&
-                        window.location.protocol === 'https:' &&
-                        h.startsWith('http://');
-                      const cleanAddress = h.replace(/^https?:\/\//i, '').replace(/^wss?:\/\//i, '');
+                {/* Mode & Direct Site Navigation Actions */}
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setManualServerHost(null);
+                      void probeServerPool();
+                    }}
+                    className={`rounded-full border px-3 py-1 text-xs font-semibold transition cursor-pointer ${
+                      isAutoSelected
+                        ? 'border-[var(--p-accent-border)] bg-[var(--p-accent-soft)] text-[var(--p-text-strong)]'
+                        : 'border-[var(--p-border)] bg-[var(--p-surface)]/70 text-[var(--p-text-muted)] hover:text-[var(--p-text-strong)]'
+                    }`}
+                  >
+                    Otomatik (En Hızlı)
+                  </button>
 
-                      return (
-                        <div
-                          key={h}
-                          className={`flex items-center justify-between gap-3 rounded-xl border px-4 py-3 transition ${
-                            isActive
-                              ? 'border-[var(--p-border-strong)] bg-[var(--p-surface-3)]/70'
-                              : 'border-[var(--p-border)] bg-[var(--p-surface)]/75 hover:border-[var(--p-border-strong)]'
-                          }`}
+                  <button
+                    type="button"
+                    onClick={() => navigateExternalSite('https://sunstudio.com.tr')}
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition cursor-pointer ${
+                      isRenderActive && !isAutoSelected
+                        ? 'border-[var(--p-accent-border)] bg-[var(--p-accent-soft)] text-[var(--p-text-strong)]'
+                        : 'border-[var(--p-border)] bg-[var(--p-surface)]/70 text-[var(--p-text-muted)] hover:text-[var(--p-text-strong)]'
+                    }`}
+                  >
+                    <span>Ana Siteye Git (sunstudio.com.tr)</span>
+                    <ExternalLink className="h-3 w-3 opacity-75" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => navigateExternalSite('https://ev.sunstudio.com.tr')}
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition cursor-pointer ${
+                      isHomeActive && !isAutoSelected
+                        ? 'border-[var(--p-accent-border)] bg-[var(--p-accent-soft)] text-[var(--p-text-strong)]'
+                        : 'border-[var(--p-border)] bg-[var(--p-surface)]/70 text-[var(--p-text-muted)] hover:text-[var(--p-text-strong)]'
+                    }`}
+                  >
+                    <span>Ev Sunucusuna Git (ev.sunstudio.com.tr)</span>
+                    <ExternalLink className="h-3 w-3 opacity-75" />
+                  </button>
+                </div>
+
+                {/* 2-Column Unified Server Pool Cards */}
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  {serverPool.hosts.map((h) => {
+                    const info = getServerDisplayInfo(h);
+                    const st = serverPool.statuses.find((s) => s.host === h);
+                    const isActive = serverPool.activeHost === h;
+                    const pState = st?.probeState ?? (st?.online ? 'online' : 'idle');
+
+                    return (
+                      <div
+                        key={h}
+                        className={`flex items-start justify-between gap-3 rounded-xl border px-4 py-3.5 transition ${
+                          isActive
+                            ? 'border-[var(--p-accent-border)] bg-[var(--p-surface-3)]/65'
+                            : 'border-[var(--p-border)] bg-[var(--p-surface)]/75 hover:border-[var(--p-border-strong)]'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setManualServerHost(h)}
+                          className="min-w-0 flex-1 text-left cursor-pointer"
                         >
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (isEvHttpOnHttps) {
-                                window.location.href = h;
-                              } else {
-                                setManualServerHost(h);
-                              }
-                            }}
-                            className="min-w-0 flex-1 text-left cursor-pointer"
-                          >
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="truncate text-xs font-semibold text-[var(--p-text-strong)]">
-                                {st?.label ?? cleanAddress}
-                              </span>
-                              <span
-                                className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                                  st?.online
-                                    ? 'bg-emerald-500/12 text-emerald-400'
-                                    : isEvHttpOnHttps
-                                      ? 'bg-sky-500/12 text-sky-400'
-                                      : st
-                                        ? 'bg-rose-500/12 text-rose-400'
-                                        : 'bg-[var(--p-surface-3)] text-[var(--p-text-muted)]'
-                                }`}
-                              >
-                                <span
-                                  className={`h-1.5 w-1.5 rounded-full ${
-                                    st?.online
-                                      ? 'bg-emerald-500'
-                                      : isEvHttpOnHttps
-                                        ? 'bg-sky-400'
-                                        : st
-                                          ? 'bg-rose-500'
-                                          : 'bg-slate-400'
-                                  }`}
-                                />
-                                {st?.online
-                                  ? isActive
-                                    ? `Aktif • Seçili (${st.pingMs} ms)`
-                                    : `Aktif • ${st.pingMs} ms`
-                                  : isEvHttpOnHttps
-                                    ? 'HTTP Direkt'
-                                    : st
-                                      ? 'Çevrimdışı'
-                                      : 'Ölçülüyor'}
-                              </span>
-                            </div>
-                            <div className="mt-1 truncate font-mono-num text-[11px] text-[var(--p-text-subtle)]">
-                              {cleanAddress}
-                              {st?.online ? ` • ${st.players} oyuncu • ${st.rooms} oda` : ''}
-                            </div>
-                          </button>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="truncate text-xs font-bold text-[var(--p-text-strong)]">
+                              {info.title}
+                            </span>
 
-                          <button
-                            type="button"
-                            onClick={() => removeCustomPoolServer(h)}
-                            title="Sunucuyu kaldır"
-                            aria-label="Sunucuyu kaldır"
-                            className="rounded-lg p-1.5 text-[var(--p-text-subtle)] transition hover:bg-rose-500/15 hover:text-rose-400 cursor-pointer"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
+                            {pState === 'probing' ? (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/12 px-2 py-0.5 text-[10px] font-semibold text-amber-400">
+                                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber-400" />
+                                Ölçülüyor...
+                              </span>
+                            ) : pState === 'waking' ? (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
+                                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber-400" />
+                                Uyanıyor olabilir...
+                              </span>
+                            ) : st?.online && st.pingMs !== null ? (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/12 px-2 py-0.5 font-mono-num text-[10px] font-semibold text-emerald-400">
+                                <span className={`h-1.5 w-1.5 rounded-full ${latencyDotClass(st.pingMs)}`} />
+                                {st.pingMs} ms
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/12 px-2 py-0.5 text-[10px] font-semibold text-rose-400">
+                                <span className="h-1.5 w-1.5 rounded-full bg-rose-500" />
+                                Çevrimdışı
+                              </span>
+                            )}
+
+                            {isActive && (
+                              <span className="rounded-md bg-[var(--p-accent-soft)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--p-accent-bright)]">
+                                {serverPool.manualHost ? 'Seçili' : 'Otomatik'}
+                              </span>
+                            )}
+                          </div>
+
+                          {/* Single clean domain line (no duplicate title/domain) */}
+                          <div className="mt-1 truncate font-mono-num text-[11px] text-[var(--p-text-subtle)]">
+                            {info.domain}
+                            {st?.online ? ` • ${st.players} oyuncu • ${st.rooms} oda` : ''}
+                          </div>
+
+                          {/* Explicit real error reason when offline */}
+                          {pState === 'offline' && st?.errorReason && (
+                            <div className="mt-1 text-[11px] text-rose-400/90">
+                              {st.errorReason}
+                            </div>
+                          )}
+                        </button>
+
+                        <div className="flex shrink-0 items-center gap-1">
+                          {isActive && (
+                            <button
+                              type="button"
+                              onClick={() => navigateExternalSite(info.siteUrl)}
+                              title={`${info.siteUrl} adresini aç`}
+                              className="inline-flex items-center gap-1 rounded-lg border border-[var(--p-border)] bg-[var(--p-surface)] px-2 py-1 text-[10px] font-semibold text-[var(--p-text-muted)] transition hover:border-[var(--p-border-strong)] hover:text-[var(--p-text-strong)] cursor-pointer"
+                            >
+                              Siteyi Aç
+                              <ExternalLink className="h-3 w-3" />
+                            </button>
+                          )}
+
+                          {/* Delete icon ONLY on user-added custom servers, NEVER on built-ins */}
+                          {!info.isBuiltIn && (
+                            <button
+                              type="button"
+                              onClick={() => removeCustomPoolServer(h)}
+                              title="Özel sunucuyu kaldır"
+                              aria-label="Özel sunucuyu kaldır"
+                              className="rounded-lg p-1.5 text-[var(--p-text-subtle)] transition hover:bg-rose-500/15 hover:text-rose-400 cursor-pointer"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
                         </div>
-                      );
-                    })}
-                  </div>
-                )}
+                      </div>
+                    );
+                  })}
+                </div>
 
                 {/* Single-Row Add Custom Server Bar */}
                 <form
@@ -1564,7 +1302,7 @@ export function MultiplayerHubModal({
                     autoComplete="off"
                     value={poolInput}
                     onChange={(e) => setPoolInput(e.target.value)}
-                    placeholder="Yeni sunucu adresi ekle..."
+                    placeholder="Özel sunucu adresi ekle (ör. sunucum.example.com veya 192.168.1.25:5173)"
                     className="h-9 min-w-0 flex-1 rounded-lg border border-[var(--p-border)] bg-[var(--p-input)] px-3 text-xs text-[var(--p-text-strong)] placeholder:text-[var(--p-text-subtle)] outline-none focus:border-[var(--p-border-strong)]"
                   />
                   <button
@@ -1576,109 +1314,141 @@ export function MultiplayerHubModal({
                 </form>
               </section>
 
-              {/* BLOCK 3: Favori Sunucu Defteri */}
-              <section className="rounded-xl border border-[var(--p-border)] bg-[var(--p-surface-2)]/65 p-5 space-y-3.5">
-                <h3 className="font-display text-sm font-bold text-[var(--p-text-strong)]">
-                  Favori Sunucu Defteri
-                </h3>
-
-                <form
-                  autoComplete="off"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    handleAddBookmark();
-                  }}
-                  className="flex flex-col gap-2.5 sm:flex-row"
-                >
-                  <input
-                    type="text"
-                    name="sun_bm_label"
-                    autoComplete="off"
-                    value={bmLabel}
-                    onChange={(e) => setBmLabel(e.target.value)}
-                    placeholder="Sunucu adı (ör. Ev PC)"
-                    className="h-9 sm:w-52 rounded-lg border border-[var(--p-border)] bg-[var(--p-input)] px-3 text-xs text-[var(--p-text-strong)] placeholder:text-[var(--p-text-subtle)] outline-none focus:border-[var(--p-border-strong)]"
-                  />
-                  <input
-                    type="text"
-                    name="sun_bm_host"
-                    autoComplete="off"
-                    value={bmHost}
-                    onChange={(e) => setBmHost(e.target.value)}
-                    placeholder="Sunucu veya tünel adresi (ör. 192.168.1.25:5173)"
-                    className="h-9 min-w-0 flex-1 rounded-lg border border-[var(--p-border)] bg-[var(--p-input)] px-3 text-xs text-[var(--p-text-strong)] placeholder:text-[var(--p-text-subtle)] outline-none focus:border-[var(--p-border-strong)]"
-                  />
-                  <button
-                    type="submit"
-                    className="inline-flex h-9 shrink-0 items-center justify-center gap-1 rounded-lg border border-[var(--p-border-strong)] bg-[var(--p-surface-3)]/80 px-4 text-xs font-semibold text-[var(--p-text-strong)] transition hover:bg-[var(--p-surface-hover)] cursor-pointer"
-                  >
-                    <Plus className="h-3.5 w-3.5" /> Ekle
-                  </button>
-                </form>
-
-                {bookmarks.length > 0 && (
-                  <div className="space-y-2">
-                    {bookmarks.map((bm) => {
-                      const p = bmPings[bm.id];
-                      return (
-                        <div
-                          key={bm.id}
-                          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--p-border)] bg-[var(--p-surface)]/75 px-3.5 py-2.5 text-xs"
-                        >
-                          <div className="min-w-0">
-                            <div className="font-semibold text-[var(--p-text-strong)]">{bm.label}</div>
-                            <div className="truncate font-mono-num text-[11px] text-[var(--p-text-subtle)]">
-                              {bm.host}
-                            </div>
-                          </div>
-                          <div className="flex items-center gap-1.5">
-                            {p && !p.testing && (
-                              <span
-                                className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-mono-num text-[10px] font-semibold ${
-                                  p.online
-                                    ? 'bg-emerald-500/12 text-emerald-400'
-                                    : 'bg-rose-500/12 text-rose-400'
-                                }`}
-                              >
-                                <span
-                                  className={`h-1.5 w-1.5 rounded-full ${
-                                    p.online ? 'bg-emerald-500' : 'bg-rose-500'
-                                  }`}
-                                />
-                                {p.online ? `${p.pingMs} ms` : 'Çevrimdışı'}
-                              </span>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => void pingBookmark(bm)}
-                              className="rounded-md border border-[var(--p-border)] px-2.5 py-1 text-[11px] font-medium text-[var(--p-text-muted)] transition hover:bg-[var(--p-ghost-hover)] hover:text-[var(--p-text-strong)] cursor-pointer"
-                            >
-                              {p?.testing ? '...' : 'Ping'}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setManualHost(bm.host);
-                                setTab('rooms');
-                              }}
-                              className="rounded-md bg-[var(--p-accent-soft)] px-2.5 py-1 text-[11px] font-semibold text-[var(--p-accent-bright)] hover:brightness-110 cursor-pointer"
-                            >
-                              Seç
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setBookmarks(removeServerBookmark(bm.id))}
-                              className="rounded-md p-1 text-[var(--p-text-subtle)] transition hover:bg-rose-500/15 hover:text-rose-400 cursor-pointer"
-                              aria-label="Sil"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
+              {/* BLOCK 2: Real WebRTC P2P & NAT Teşhisi */}
+              <section className="rounded-xl border border-[var(--p-border)] bg-[var(--p-surface-2)]/65 p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <Activity className="h-4 w-4 text-[var(--p-accent-bright)]" />
+                      <h3 className="font-display text-sm font-bold text-[var(--p-text-strong)]">
+                        WebRTC P2P &amp; NAT Teşhisi
+                      </h3>
+                    </div>
+                    <p className="mt-0.5 text-xs text-[var(--p-text-muted)]">
+                      Tarayıcının gerçek RTCDataChannel, Google STUN ve NAT uyumluluğunu doğrula.
+                    </p>
                   </div>
-                )}
+
+                  <div className="flex items-center gap-3">
+                    {diagReport && (
+                      <span className="font-mono-num text-[11px] text-[var(--p-text-subtle)]">
+                        Test: {formatClockTime(diagReport.testedAt)}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      disabled={diagBusy}
+                      onClick={() => void handleRunDiagnostics()}
+                      className="btn-primary-cta inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold disabled:opacity-60 cursor-pointer"
+                    >
+                      <RefreshCw className={`h-3.5 w-3.5 ${diagBusy ? 'animate-spin' : ''}`} />
+                      {diagBusy ? 'Test Ediliyor...' : 'Bağlantıyı Test Et'}
+                    </button>
+                  </div>
+                </div>
+
+                {/* 3 Diagnostic Result Cards */}
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                  {/* 1) Loopback DataChannel */}
+                  <div className="rounded-xl border border-[var(--p-border)] bg-[var(--p-surface)]/80 p-3.5 space-y-1.5">
+                    <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--p-text-subtle)]">
+                      1. WebRTC DataChannel
+                    </div>
+                    {diagReport ? (
+                      <>
+                        <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--p-text-strong)]">
+                          <span
+                            className={`h-2 w-2 shrink-0 rounded-full ${
+                              diagReport.loopback.ok ? 'bg-emerald-500' : 'bg-rose-500'
+                            }`}
+                          />
+                          <span>{diagReport.loopback.summary}</span>
+                        </div>
+                        <p className="text-[11px] leading-relaxed text-[var(--p-text-muted)]">
+                          {diagReport.loopback.detail}
+                        </p>
+                      </>
+                    ) : (
+                      <p className="text-xs text-[var(--p-text-muted)]">
+                        Yerel ping/pong testi için &ldquo;Bağlantıyı Test Et&rdquo;e tıkla.
+                      </p>
+                    )}
+                  </div>
+
+                  {/* 2) STUN Reachability */}
+                  <div className="rounded-xl border border-[var(--p-border)] bg-[var(--p-surface)]/80 p-3.5 space-y-1.5">
+                    <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--p-text-subtle)]">
+                      2. STUN Sunucu Erişimi
+                    </div>
+                    {diagReport ? (
+                      <>
+                        <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--p-text-strong)]">
+                          <span
+                            className={`h-2 w-2 shrink-0 rounded-full ${
+                              diagReport.stun.ok ? 'bg-emerald-500' : 'bg-rose-500'
+                            }`}
+                          />
+                          <span>{diagReport.stun.summary}</span>
+                        </div>
+                        <p className="text-[11px] leading-relaxed text-[var(--p-text-muted)]">
+                          {diagReport.stun.detail}
+                        </p>
+                      </>
+                    ) : (
+                      <p className="text-xs text-[var(--p-text-muted)]">
+                        stun.l.google.com:19302 dış aday (srflx) erişimini kontrol eder.
+                      </p>
+                    )}
+                  </div>
+
+                  {/* 3) NAT Type Analysis */}
+                  <div className="rounded-xl border border-[var(--p-border)] bg-[var(--p-surface)]/80 p-3.5 space-y-1.5">
+                    <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--p-text-subtle)]">
+                      3. NAT Tipi Analizi
+                    </div>
+                    {diagReport ? (
+                      <>
+                        <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--p-text-strong)]">
+                          <span
+                            className={`h-2 w-2 shrink-0 rounded-full ${
+                              diagReport.nat.tone === 'good'
+                                ? 'bg-emerald-500'
+                                : diagReport.nat.tone === 'warn'
+                                  ? 'bg-amber-400'
+                                  : 'bg-rose-500'
+                            }`}
+                          />
+                          <span>{diagReport.nat.summary}</span>
+                        </div>
+                        <p className="text-[11px] leading-relaxed text-[var(--p-text-muted)]">
+                          {diagReport.nat.detail}
+                        </p>
+                      </>
+                    ) : (
+                      <p className="text-xs text-[var(--p-text-muted)]">
+                        Mevcut durum: {p2pStatus.natLabel}
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                {/* Transparent 1-line technical summary */}
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--p-border)] pt-3 text-[11px] text-[var(--p-text-muted)]">
+                  <span>
+                    ICE adayları:{' '}
+                    <span className="font-mono-num text-[var(--p-text-strong)]">
+                      {diagReport && diagReport.stun.candidateTypes.length > 0
+                        ? diagReport.stun.candidateTypes.join(', ')
+                        : p2pStatus.icePath !== 'none'
+                          ? p2pStatus.icePath
+                          : 'henüz ölçülmedi'}
+                    </span>
+                    {p2pStatus.active ? ` • Canlı maç P2P: ${p2pStatus.peerCount} eş` : ''}
+                  </span>
+                  <span className="text-[var(--p-text-subtle)]">
+                    WebRTC P2P tüm {GAME_REGISTRY.length} oyunda aktiftir (otomatik WebSocket yedekli).
+                  </span>
+                </div>
               </section>
             </div>
           )}

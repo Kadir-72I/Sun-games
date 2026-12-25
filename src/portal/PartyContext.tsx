@@ -2,7 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useRef, useSt
 import { loadMpProfile } from '../engine/mpProfile';
 import { readUrlPartyInvite, storePendingInvite } from '../engine/mpUtils';
 import { PartyClient, type PartyChatMessage, type PartyStateView } from '../engine/partyClient';
-import { getNetworkMode, isSupabaseConfigured } from '../engine/supabaseClient';
+import { getSignedInUserId, getSupabaseClient, isSupabaseConfigured } from '../engine/supabaseClient';
 import { SupabasePartyChannel } from '../engine/supabaseRealtime';
 
 interface PartyContextValue {
@@ -13,7 +13,7 @@ interface PartyContextValue {
   chat: PartyChatMessage[];
   error: string | null;
   isLeader: boolean;
-  createParty: () => void;
+  createParty: () => string | null;
   joinParty: (code: string) => void;
   leaveParty: () => void;
   toggleReady: () => void;
@@ -25,6 +25,13 @@ interface PartyContextValue {
 
 const PartyContext = createContext<PartyContextValue | null>(null);
 
+function generatePartyCode(): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let code = '';
+  for (let i = 0; i < 4; i++) code += chars[Math.floor(Math.random() * chars.length)];
+  return code;
+}
+
 export const PartyProvider: React.FC<{
   onNavigateToGame: (gameId: string) => void;
   children: React.ReactNode;
@@ -32,7 +39,8 @@ export const PartyProvider: React.FC<{
   const clientRef = useRef<PartyClient | null>(null);
   if (!clientRef.current) clientRef.current = new PartyClient();
 
-  const [connected, setConnected] = useState(false);
+  const [wsConnected, setWsConnected] = useState(false);
+  const [signedInUid, setSignedInUid] = useState<string | null>(null);
   const [memberId, setMemberId] = useState('');
   const [localHost, setLocalHost] = useState('');
   const [party, setParty] = useState<PartyStateView | null>(null);
@@ -42,16 +50,132 @@ export const PartyProvider: React.FC<{
   const onNavigateRef = useRef(onNavigateToGame);
   onNavigateRef.current = onNavigateToGame;
 
+  const cloudPartyRef = useRef<SupabasePartyChannel | null>(null);
+
+  const getProfilePayload = () => {
+    const prof = loadMpProfile();
+    return { profileId: prof.id, name: prof.name, avatarId: prof.avatarId };
+  };
+
+  const attachCloudParty = useCallback(
+    (code: string, uidOverride?: string | null) => {
+      cloudPartyRef.current?.disconnect();
+      const prof = loadMpProfile();
+      const selfId = uidOverride || signedInUid || prof.id;
+      const ch = new SupabasePartyChannel(code);
+      cloudPartyRef.current = ch;
+      const self = {
+        id: selfId,
+        name: prof.name,
+        avatarId: prof.avatarId,
+        ready: true,
+        joinedAt: Date.now(),
+      };
+      setMemberId(selfId);
+      setParty({
+        code: ch.code,
+        leaderId: selfId,
+        activeGameId: null,
+        members: [
+          {
+            id: selfId,
+            profileId: selfId,
+            name: prof.name,
+            avatarId: prof.avatarId,
+            ready: true,
+            currentGame: null,
+            connected: true,
+          },
+        ],
+        chat: [],
+      });
+      setChat([]);
+      setError(null);
+
+      const ok = ch.connect({
+        self,
+        onMembers: (members) => {
+          setParty((prev) => ({
+            code: ch.code,
+            leaderId: members[0]?.id ?? selfId,
+            activeGameId: prev?.activeGameId ?? null,
+            members: members.map((m) => ({
+              id: m.id,
+              profileId: m.id,
+              name: m.name,
+              avatarId: m.avatarId ?? 'mask',
+              ready: Boolean(m.ready),
+              currentGame: null,
+              connected: true,
+            })),
+            chat: prev?.chat ?? [],
+          }));
+        },
+        onMessage: (payload) => {
+          const t = String(payload.type ?? '');
+          if (t === 'party_chat' && payload.message) {
+            setChat((prev) => [...prev.slice(-39), payload.message as PartyChatMessage]);
+          } else if (t === 'party_launch' && typeof payload.gameId === 'string') {
+            if (payload.leaderId === selfId) onNavigateRef.current(payload.gameId);
+          } else if (
+            t === 'party_room_ready' &&
+            typeof payload.gameId === 'string' &&
+            typeof payload.code === 'string'
+          ) {
+            if (payload.senderId !== selfId) {
+              storePendingInvite({ gameId: payload.gameId, code: payload.code });
+              onNavigateRef.current(payload.gameId);
+            }
+          }
+        },
+      });
+      if (!ok) {
+        cloudPartyRef.current = null;
+        return false;
+      }
+      return true;
+    },
+    [signedInUid],
+  );
+
+  // Track real Supabase signed-in state so cloud party works across all servers (Render & Ev PC)
+  useEffect(() => {
+    const client = getSupabaseClient();
+    if (!client) return;
+    let alive = true;
+    void getSignedInUserId().then((uid) => {
+      if (alive) setSignedInUid(uid);
+    });
+    const { data: sub } = client.auth.onAuthStateChange((_ev, session) => {
+      if (!alive) return;
+      const u = session?.user;
+      setSignedInUid(u && !u.is_anonymous && u.email ? u.id : null);
+    });
+    return () => {
+      alive = false;
+      sub.subscription.unsubscribe();
+    };
+  }, []);
+
+  // Connect Node /ws/party as fallback (and for URL party invites when not using cloud party)
   useEffect(() => {
     const client = clientRef.current!;
     const pendingParty = readUrlPartyInvite();
 
+    if (pendingParty?.code && isSupabaseConfigured()) {
+      void getSignedInUserId().then((uid) => {
+        if (uid) {
+          attachCloudParty(pendingParty.code, uid);
+        }
+      });
+    }
+
     client.connect({
-      onConnectionChange: setConnected,
+      onConnectionChange: setWsConnected,
       onWelcome: (id, host) => {
-        setMemberId(id);
+        if (!cloudPartyRef.current) setMemberId(id);
         if (host) setLocalHost(host);
-        if (pendingParty?.code) {
+        if (pendingParty?.code && !cloudPartyRef.current) {
           const prof = loadMpProfile();
           client.joinParty(pendingParty.code, {
             profileId: prof.id,
@@ -61,20 +185,24 @@ export const PartyProvider: React.FC<{
         }
       },
       onPartyState: (next) => {
+        if (cloudPartyRef.current) return;
         setParty(next);
         setChat(next?.chat ?? []);
         setError(null);
       },
       onChat: (msg) => {
+        if (cloudPartyRef.current) return;
         setChat((prev) => [...prev.slice(-39), msg]);
       },
       onLaunch: (ev) => {
+        if (cloudPartyRef.current) return;
         activeLaunchIdRef.current = ev.launchId;
         if (ev.leaderId === client.memberId) {
           onNavigateRef.current(ev.gameId);
         }
       },
       onRoomReady: (ev) => {
+        if (cloudPartyRef.current) return;
         if (ev.gameId && ev.code) {
           storePendingInvite({
             gameId: ev.gameId,
@@ -86,87 +214,49 @@ export const PartyProvider: React.FC<{
         }
       },
       onKicked: (message) => {
+        if (cloudPartyRef.current) return;
         setParty(null);
         setChat([]);
         setError(message);
       },
-      onError: (message) => setError(message),
+      onError: (message) => {
+        if (!cloudPartyRef.current) setError(message);
+      },
     });
 
     return () => {
       client.disconnect();
+      cloudPartyRef.current?.disconnect();
+      cloudPartyRef.current = null;
     };
-  }, []);
+  }, [attachCloudParty]);
 
-  const cloudPartyRef = useRef<SupabasePartyChannel | null>(null);
-  const getProfilePayload = () => {
-    const prof = loadMpProfile();
-    return { profileId: prof.id, name: prof.name, avatarId: prof.avatarId };
-  };
+  const useCloudParty = isSupabaseConfigured() && Boolean(signedInUid);
+  const connected = useCloudParty || wsConnected;
 
-  const attachCloudParty = useCallback((code: string) => {
-    cloudPartyRef.current?.disconnect();
-    const prof = loadMpProfile();
-    const ch = new SupabasePartyChannel(code);
-    cloudPartyRef.current = ch;
-    const self = { id: prof.id, name: prof.name, avatarId: prof.avatarId, ready: true, joinedAt: Date.now() };
-    setMemberId(prof.id);
-    const ok = ch.connect({
-      self,
-      onMembers: (members) => {
-        setConnected(true);
-        setParty((prev) => ({
-          code: ch.code,
-          leaderId: members[0]?.id ?? prof.id,
-          activeGameId: prev?.activeGameId ?? null,
-          members: members.map((m) => ({
-            id: m.id,
-            profileId: m.id,
-            name: m.name,
-            avatarId: m.avatarId ?? 'mask',
-            ready: Boolean(m.ready),
-            currentGame: null,
-            connected: true,
-          })),
-          chat: prev?.chat ?? [],
-        }));
-      },
-      onMessage: (payload) => {
-        const t = String(payload.type ?? '');
-        if (t === 'party_chat' && payload.message) {
-          setChat((prev) => [...prev.slice(-39), payload.message as PartyChatMessage]);
-        } else if (t === 'party_launch' && typeof payload.gameId === 'string') {
-          if (payload.leaderId === prof.id) onNavigateRef.current(payload.gameId);
-        } else if (t === 'party_room_ready' && typeof payload.gameId === 'string' && typeof payload.code === 'string') {
-          if (payload.senderId !== prof.id) {
-            storePendingInvite({ gameId: payload.gameId, code: payload.code });
-            onNavigateRef.current(payload.gameId);
-          }
-        }
-      },
-    });
-    if (!ok) cloudPartyRef.current = null;
-  }, []);
-
-  const createParty = useCallback(() => {
-    if (getNetworkMode() === 'cloud' && isSupabaseConfigured()) {
-      const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-      let code = '';
-      for (let i = 0; i < 4; i++) code += chars[Math.floor(Math.random() * chars.length)];
-      attachCloudParty(code);
-      return;
+  const createParty = useCallback((): string | null => {
+    if (party?.code) return party.code;
+    if (useCloudParty) {
+      const code = generatePartyCode();
+      attachCloudParty(code, signedInUid);
+      return code;
     }
     clientRef.current?.createParty(getProfilePayload());
-  }, [attachCloudParty]);
+    return null;
+  }, [attachCloudParty, party?.code, signedInUid, useCloudParty]);
 
-  const joinParty = useCallback((code: string) => {
-    if (code.trim().length < 4) return;
-    if (getNetworkMode() === 'cloud' && isSupabaseConfigured()) {
-      attachCloudParty(code.trim().toUpperCase());
-      return;
-    }
-    clientRef.current?.joinParty(code, getProfilePayload());
-  }, [attachCloudParty]);
+  const joinParty = useCallback(
+    (code: string) => {
+      const clean = code.trim().toUpperCase();
+      if (clean.length < 4) return;
+      if (useCloudParty) {
+        attachCloudParty(clean, signedInUid);
+        return;
+      }
+      clientRef.current?.joinParty(clean, getProfilePayload());
+    },
+    [attachCloudParty, signedInUid, useCloudParty],
+  );
 
   const leaveParty = useCallback(() => {
     if (cloudPartyRef.current) {
@@ -186,42 +276,49 @@ export const PartyProvider: React.FC<{
       const prof = loadMpProfile();
       cloudPartyRef.current.updateSelf(
         { ready: !me.ready },
-        { id: prof.id, name: prof.name, avatarId: prof.avatarId, ready: me.ready, joinedAt: Date.now() },
+        { id: memberId, name: prof.name, avatarId: prof.avatarId, ready: me.ready, joinedAt: Date.now() },
       );
       return;
     }
     clientRef.current?.setReady(!me.ready);
   }, [memberId, party]);
 
-  const sendChat = useCallback((text: string) => {
-    if (cloudPartyRef.current) {
-      const prof = loadMpProfile();
-      cloudPartyRef.current.send({
-        type: 'party_chat',
-        message: {
-          id: `cpm_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
-          fromId: prof.id,
-          fromName: prof.name,
-          text: text.trim().slice(0, 220),
-          ts: Date.now(),
-        },
-      });
-      return;
-    }
-    clientRef.current?.sendChat(text);
-  }, []);
+  const sendChat = useCallback(
+    (text: string) => {
+      if (cloudPartyRef.current) {
+        const prof = loadMpProfile();
+        cloudPartyRef.current.send({
+          type: 'party_chat',
+          message: {
+            id: `cpm_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+            fromId: memberId,
+            fromName: prof.name,
+            text: text.trim().slice(0, 220),
+            ts: Date.now(),
+          },
+        });
+        return;
+      }
+      clientRef.current?.sendChat(text);
+    },
+    [memberId],
+  );
 
   const kickMember = useCallback((targetId: string) => {
+    if (cloudPartyRef.current) return;
     clientRef.current?.kickMember(targetId);
   }, []);
 
-  const launchGameForParty = useCallback((gameId: string) => {
-    if (cloudPartyRef.current) {
-      cloudPartyRef.current.send({ type: 'party_launch', gameId, leaderId: memberId });
-      return;
-    }
-    clientRef.current?.launchGame(gameId);
-  }, [memberId]);
+  const launchGameForParty = useCallback(
+    (gameId: string) => {
+      if (cloudPartyRef.current) {
+        cloudPartyRef.current.send({ type: 'party_launch', gameId, leaderId: memberId });
+        return;
+      }
+      clientRef.current?.launchGame(gameId);
+    },
+    [memberId],
+  );
 
   const notifyRoomReady = useCallback(
     (params: { gameId: string; code: string; password?: string; hostAddress?: string }) => {

@@ -6,6 +6,7 @@ import { getSupabaseClient, isSupabaseConfigured } from './engine/supabaseClient
 import { GAME_REGISTRY, getGameById } from './games/registry';
 import { AuthScreen } from './portal/AuthScreen';
 import { ErrorBoundary } from './portal/ErrorBoundary';
+import { startGlobalOnlinePresence, updateMyPresenceGame } from './portal/friendsService';
 import { GameShell } from './portal/GameShell';
 import { PartyProvider } from './portal/PartyContext';
 import { applyPortalThemeToDom, getPortalTheme } from './portal/portalTheme';
@@ -58,6 +59,17 @@ export function App() {
       sub.subscription.unsubscribe();
     };
   }, []);
+
+  useEffect(() => {
+    if (authStatus !== 'signed-in') return;
+    const stop = startGlobalOnlinePresence();
+    return () => stop();
+  }, [authStatus]);
+
+  useEffect(() => {
+    if (authStatus !== 'signed-in') return;
+    updateMyPresenceGame(activeGame?.id ?? null, activeGame?.title ?? null);
+  }, [authStatus, activeGame?.id, activeGame?.title]);
 
   useEffect(() => {
     if (authStatus !== 'signed-in') return;

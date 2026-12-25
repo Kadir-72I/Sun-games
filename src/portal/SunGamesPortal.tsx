@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   CheckCircle2,
@@ -25,20 +25,34 @@ import {
   Sun,
   Trophy,
   User,
+  UserPlus,
   X,
   Zap,
 } from 'lucide-react';
 import type { GameManifest } from '../engine/types';
 import { formatPlayTime } from '../engine/math';
 import { coreAudio } from '../engine/audio';
+import { MP_AVATAR_OPTIONS } from '../engine/mpProfile';
 import { buildApiUrl } from '../engine/mpUtils';
 import { syncSavesFromCloud } from '../engine/storage';
 import { AdminPanelModal } from './AdminPanelModal';
 import { AudioPopover } from './AudioPopover';
+import { FriendsModal } from './FriendsModal';
+import {
+  fetchFriendsData,
+  respondToInvite,
+  startGlobalOnlinePresence,
+  subscribeOnlinePresence,
+  subscribeSocialRealtime,
+  type FriendInvite,
+  type FriendsDataSnapshot,
+  type OnlinePresenceInfo,
+} from './friendsService';
 import { GameAchievementsModal } from './GameAchievementsModal';
 import { GlobalAccountModal } from './GlobalAccountModal';
 import { MultiplayerHubModal } from './MultiplayerHubModal';
 import { PartyBar } from './PartyBar';
+import { useParty } from './PartyContext';
 import { PORTAL_THEMES, usePortalTheme, type PortalThemeId } from './portalTheme';
 import { SnowfallCanvas } from './SnowfallCanvas';
 
@@ -156,11 +170,69 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
 
   const [adminOpen, setAdminOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
+  const [friendsOpen, setFriendsOpen] = useState(false);
   const [announcement, setAnnouncement] = useState<string | null>(null);
   const [mpHubOpen, setMpHubOpen] = useState(false);
   const [mpHubInitialTab, setMpHubInitialTab] = useState<'rooms' | 'tunnel' | 'party' | 'leaderboard'>('rooms');
   const [openRoomCount, setOpenRoomCount] = useState(0);
   const [achievementsGame, setAchievementsGame] = useState<GameManifest | null>(null);
+
+  const partyCtx = useParty();
+  const [friendsData, setFriendsData] = useState<FriendsDataSnapshot>({
+    myProfile: null,
+    friends: [],
+    incoming: [],
+    outgoing: [],
+    invites: [],
+    needsMigration: false,
+    error: null,
+  });
+  const [onlineMap, setOnlineMap] = useState<Map<string, OnlinePresenceInfo>>(() => new Map());
+  const [dismissedInviteIds, setDismissedInviteIds] = useState<Set<string>>(() => new Set());
+
+  const refreshFriends = useCallback(async () => {
+    const snap = await fetchFriendsData();
+    setFriendsData(snap);
+  }, []);
+
+  useEffect(() => {
+    void refreshFriends();
+    const stopPresence = startGlobalOnlinePresence();
+    const unsubPresence = subscribeOnlinePresence(setOnlineMap);
+    const unsubSocial = subscribeSocialRealtime(() => {
+      void refreshFriends();
+    });
+    const pollId = window.setInterval(() => {
+      if (!document.hidden) void refreshFriends();
+    }, 30_000);
+    return () => {
+      stopPresence();
+      unsubPresence();
+      unsubSocial();
+      window.clearInterval(pollId);
+    };
+  }, [refreshFriends]);
+
+  const activeInvites = useMemo(
+    () => friendsData.invites.filter((inv) => !dismissedInviteIds.has(inv.id)),
+    [friendsData.invites, dismissedInviteIds],
+  );
+  const socialBadgeCount = friendsData.incoming.length + activeInvites.length;
+
+  const handleAcceptInvite = async (inv: FriendInvite) => {
+    setDismissedInviteIds((prev) => new Set(prev).add(inv.id));
+    await respondToInvite(inv.id, 'accepted');
+    partyCtx.joinParty(inv.partyCode);
+    setMpHubInitialTab('party');
+    setMpHubOpen(true);
+    void refreshFriends();
+  };
+
+  const handleDeclineInvite = async (inv: FriendInvite) => {
+    setDismissedInviteIds((prev) => new Set(prev).add(inv.id));
+    await respondToInvite(inv.id, 'declined');
+    void refreshFriends();
+  };
 
   const [viewMode, setViewMode] = useState<'detail' | 'grid'>('detail');
   const [detailTab, setDetailTab] = useState<DetailTab>('overview');
@@ -451,6 +523,27 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
               }}
             />
           </div>
+
+          {/* Friends Button with Live Pending Notification Badge */}
+          <button
+            type="button"
+            onClick={() => {
+              coreAudio.ensureContext();
+              coreAudio.playUiClick(620);
+              void refreshFriends();
+              setFriendsOpen(true);
+            }}
+            title="Arkadaşlar, İstekler ve Parti Davetleri"
+            className="relative inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-[var(--p-text-muted)] hover:bg-[var(--p-ghost-hover)] hover:text-[var(--p-text-strong)] transition cursor-pointer"
+          >
+            <UserPlus className="h-3.5 w-3.5 text-[var(--p-accent-bright)]" />
+            <span className="hidden sm:inline">Arkadaşlar</span>
+            {socialBadgeCount > 0 && (
+              <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--p-accent)] px-1 font-mono-num text-[10px] font-bold leading-none text-[var(--p-accent-text)]">
+                {socialBadgeCount}
+              </span>
+            )}
+          </button>
 
           <div
             title="Supabase Bulut Kayıt Aktif — ilerlemelerin otomatik eşitleniyor."
@@ -1331,6 +1424,14 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
       </div>
 
       {/* MODALS */}
+      {friendsOpen && (
+        <FriendsModal
+          data={friendsData}
+          onlineMap={onlineMap}
+          onRefresh={refreshFriends}
+          onClose={() => setFriendsOpen(false)}
+        />
+      )}
       {adminOpen && (
         <AdminPanelModal
           onClose={() => setAdminOpen(false)}
@@ -1350,6 +1451,65 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
           game={achievementsGame}
           onClose={() => setAchievementsGame(null)}
         />
+      )}
+
+      {/* LIVE INCOMING PARTY / GAME INVITE TOASTS (Bottom-Right Obsidian Glass) */}
+      {activeInvites.length > 0 && (
+        <div
+          aria-live="polite"
+          className="fixed bottom-5 right-5 z-50 flex w-[min(360px,calc(100vw-2rem))] flex-col gap-2.5"
+        >
+          {activeInvites.slice(0, 3).map((inv) => {
+            const av =
+              MP_AVATAR_OPTIONS.find((a) => a.id === inv.senderAvatarId)?.emoji ?? '🎭';
+            const gameMeta = inv.gameId ? games.find((g) => g.id === inv.gameId) : null;
+            return (
+              <div
+                key={inv.id}
+                className="portal-fade-up rounded-2xl border border-[var(--p-border-strong)] bg-[var(--p-surface)]/92 p-4 shadow-2xl shadow-black/60 backdrop-blur-xl"
+              >
+                <div className="flex items-start gap-3">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[var(--p-accent-border)] bg-[var(--p-accent-soft)] text-lg">
+                    {av}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-semibold text-[var(--p-text-strong)]">
+                      {inv.senderName} seni partiye davet etti
+                    </div>
+                    <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-[var(--p-text-muted)]">
+                      <span className="font-mono-num font-bold text-[var(--p-accent-bright)]">
+                        Kod: {inv.partyCode}
+                      </span>
+                      {gameMeta && (
+                        <>
+                          <span>•</span>
+                          <span className="truncate">{gameMeta.title}</span>
+                        </>
+                      )}
+                    </div>
+
+                    <div className="mt-3 flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void handleAcceptInvite(inv)}
+                        className="btn-primary-cta flex-1 rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer"
+                      >
+                        Katıl
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDeclineInvite(inv)}
+                        className="rounded-lg border border-[var(--p-border-strong)] bg-transparent px-3 py-1.5 text-xs font-medium text-[var(--p-text-muted)] transition hover:bg-[var(--p-ghost-hover)] hover:text-[var(--p-text-strong)] cursor-pointer"
+                      >
+                        Reddet
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
       )}
     </div>
   );

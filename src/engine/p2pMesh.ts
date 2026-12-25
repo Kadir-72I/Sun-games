@@ -68,6 +68,257 @@ export function subscribeP2PLiveStatus(fn: (st: P2PLiveStatus) => void): () => v
   };
 }
 
+export interface WebRTCDiagnosticReport {
+  testedAt: number;
+  loopback: {
+    ok: boolean;
+    rttMs: number | null;
+    summary: string;
+    detail: string;
+  };
+  stun: {
+    ok: boolean;
+    rttMs: number | null;
+    candidateTypes: string[];
+    srflxFound: boolean;
+    summary: string;
+    detail: string;
+  };
+  nat: {
+    tone: 'good' | 'warn' | 'bad';
+    natLabel: NatTypeLabel;
+    summary: string;
+    detail: string;
+  };
+}
+
+/**
+ * 1) Real browser-internal loopback test: creates two RTCPeerConnections,
+ * opens an RTCDataChannel, exchanges a ping/pong packet, and measures RTT.
+ */
+async function runLoopbackDataChannelTest(timeoutMs = 4000): Promise<WebRTCDiagnosticReport['loopback']> {
+  if (typeof RTCPeerConnection === 'undefined') {
+    return {
+      ok: false,
+      rttMs: null,
+      summary: 'Tarayıcı/Ağ Engelledi',
+      detail: 'Bu tarayıcı WebRTC RTCPeerConnection API desteklemiyor.',
+    };
+  }
+  return new Promise((resolve) => {
+    let settled = false;
+    let pcA: RTCPeerConnection | null = null;
+    let pcB: RTCPeerConnection | null = null;
+
+    const finish = (result: WebRTCDiagnosticReport['loopback']) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try {
+        pcA?.close();
+        pcB?.close();
+      } catch {
+        // ignore
+      }
+      resolve(result);
+    };
+
+    const timer = setTimeout(() => {
+      finish({
+        ok: false,
+        rttMs: null,
+        summary: 'Tarayıcı/Ağ Engelledi',
+        detail: 'Yerel DataChannel bağlantısı zaman aşımına uğradı.',
+      });
+    }, timeoutMs);
+
+    try {
+      pcA = new RTCPeerConnection({ iceServers: [] });
+      pcB = new RTCPeerConnection({ iceServers: [] });
+
+      pcA.onicecandidate = (e) => {
+        if (e.candidate) void pcB?.addIceCandidate(e.candidate).catch(() => {});
+      };
+      pcB.onicecandidate = (e) => {
+        if (e.candidate) void pcA?.addIceCandidate(e.candidate).catch(() => {});
+      };
+
+      pcB.ondatachannel = (ev) => {
+        const dcB = ev.channel;
+        dcB.onmessage = (msgEv) => {
+          if (typeof msgEv.data === 'string' && msgEv.data.startsWith('ping:')) {
+            dcB.send(`pong:${msgEv.data.slice(5)}`);
+          }
+        };
+      };
+
+      const dcA = pcA.createDataChannel('diag-loopback', { ordered: false, maxRetransmits: 0 });
+      dcA.onopen = () => {
+        dcA.send(`ping:${performance.now()}`);
+      };
+      dcA.onmessage = (msgEv) => {
+        if (typeof msgEv.data === 'string' && msgEv.data.startsWith('pong:')) {
+          const sentAt = Number(msgEv.data.slice(5));
+          const rttMs = Math.max(1, Math.round(performance.now() - sentAt));
+          finish({
+            ok: true,
+            rttMs,
+            summary: `WebRTC Çalışıyor (${rttMs} ms)`,
+            detail: 'İki yerel eş arasında gerçek RTCDataChannel ping/pong paketi doğrulandı.',
+          });
+        }
+      };
+
+      void pcA
+        .createOffer()
+        .then(async (offer) => {
+          await pcA?.setLocalDescription(offer);
+          await pcB?.setRemoteDescription(offer);
+          const answer = await pcB?.createAnswer();
+          if (!answer) return;
+          await pcB?.setLocalDescription(answer);
+          await pcA?.setRemoteDescription(answer);
+        })
+        .catch(() => {
+          finish({
+            ok: false,
+            rttMs: null,
+            summary: 'Tarayıcı/Ağ Engelledi',
+            detail: 'Yerel SDP el sıkışması tamamlanamadı.',
+          });
+        });
+    } catch {
+      finish({
+        ok: false,
+        rttMs: null,
+        summary: 'Tarayıcı/Ağ Engelledi',
+        detail: 'RTCPeerConnection başlatılamadı.',
+      });
+    }
+  });
+}
+
+/**
+ * 2) Real STUN server reachability probe against stun.l.google.com:19302.
+ * Collects actual ICE candidate types (host / srflx) and measures STUN response ms.
+ */
+async function runStunReachabilityTest(timeoutMs = 4500): Promise<WebRTCDiagnosticReport['stun']> {
+  if (typeof RTCPeerConnection === 'undefined') {
+    return {
+      ok: false,
+      rttMs: null,
+      candidateTypes: [],
+      srflxFound: false,
+      summary: 'UDP Engelli',
+      detail: 'WebRTC desteklenmediği için STUN testi yapılamadı.',
+    };
+  }
+  return new Promise((resolve) => {
+    let settled = false;
+    let pc: RTCPeerConnection | null = null;
+    const types = new Set<string>();
+    let srflxRttMs: number | null = null;
+    const startedAt = performance.now();
+
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try {
+        pc?.close();
+      } catch {
+        // ignore
+      }
+      const candidateTypes = Array.from(types);
+      const srflxFound = types.has('srflx');
+      resolve({
+        ok: srflxFound,
+        rttMs: srflxRttMs,
+        candidateTypes,
+        srflxFound,
+        summary: srflxFound
+          ? `STUN Erişilebilir (${srflxRttMs ?? 1} ms)`
+          : 'UDP Engelli',
+        detail: srflxFound
+          ? 'stun.l.google.com:19302 üzerinden dış IP/port (srflx) adayı başarıyla alındı.'
+          : 'STUN sunucusundan dış srflx adayı alınamadı (güvenlik duvarı veya UDP kısıtı olabilir).',
+      });
+    };
+
+    const timer = setTimeout(finish, timeoutMs);
+    try {
+      pc = new RTCPeerConnection({
+        iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
+      });
+      pc.createDataChannel('stun-diag');
+      pc.onicecandidate = (ev) => {
+        if (!ev.candidate) {
+          finish();
+          return;
+        }
+        const cand = ev.candidate.candidate || '';
+        const match = cand.match(/\styp\s([a-z]+)/i);
+        if (match?.[1]) {
+          const t = match[1].toLowerCase();
+          types.add(t);
+          if (t === 'srflx' && srflxRttMs === null) {
+            srflxRttMs = Math.max(1, Math.round(performance.now() - startedAt));
+          }
+        }
+      };
+      void pc
+        .createOffer()
+        .then((offer) => pc?.setLocalDescription(offer))
+        .catch(() => finish());
+    } catch {
+      finish();
+    }
+  });
+}
+
+/**
+ * Runs all 3 real diagnostic checks sequentially:
+ * 1) Loopback RTCDataChannel ping/pong
+ * 2) Google STUN srflx reachability + RTT
+ * 3) NAT Type classification via probeLocalNatType()
+ */
+export async function runWebRTCDiagnostics(): Promise<WebRTCDiagnosticReport> {
+  const loopback = await runLoopbackDataChannelTest();
+  const stun = await runStunReachabilityTest();
+  const natRes = await probeLocalNatType();
+
+  let nat: WebRTCDiagnosticReport['nat'];
+  if (natRes.natLabel === 'WebRTC Desteklenmiyor' || (!loopback.ok && !stun.ok)) {
+    nat = {
+      tone: 'bad',
+      natLabel: natRes.natLabel,
+      summary: 'P2P Kullanılamıyor — Yalnızca WebSocket Modu',
+      detail: 'Tarayıcı veya ağ politikası P2P bağlantıyı engelliyor; oyunlar otomatik WebSocket üzerinden çalışır.',
+    };
+  } else if (natRes.natLabel === 'Katı / Symmetric NAT (WS Yedek)' || !stun.ok) {
+    nat = {
+      tone: 'warn',
+      natLabel: natRes.natLabel,
+      summary: 'Katı NAT — Otomatik WebSocket Sunucu Yedeği Kullanılır',
+      detail: 'Doğrudan P2P açılamayan ağlarda bağlantın kesintisiz olarak aktif oyun sunucusu üzerinden aktarılır.',
+    };
+  } else {
+    nat = {
+      tone: 'good',
+      natLabel: natRes.natLabel,
+      summary: 'Doğrudan P2P Hazır (Düşük Gecikme)',
+      detail: 'Ağın doğrudan UDP P2P bağlantısını destekliyor; maç içinde oyuncular arası düşük gecikmeli bağlantı kurulur.',
+    };
+  }
+
+  return {
+    testedAt: Date.now(),
+    loopback,
+    stun,
+    nat,
+  };
+}
+
 /**
  * Probes the current device's NAT / WebRTC readiness using Google STUN servers.
  * Detects whether the player's network supports direct LAN/P2P, standard NAT hole-punching,
