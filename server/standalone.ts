@@ -1,4 +1,5 @@
 import http from 'http';
+import crypto from 'crypto';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -249,9 +250,128 @@ const activeConns = new Map<number, ActiveConnInfo>();
 const recentWebVisits = new Map<string, number>();
 let nextConnLogId = 1;
 
+const ADMIN_PASSWORD = String(process.env.ADMIN_PASSWORD || 'sunstudio2026');
+let liveAnnouncement: { text: string; createdAt: number; expiresAt: number } | null = null;
+
+function isAuthorizedAdmin(req: http.IncomingMessage): boolean {
+  const hdr = req.headers['x-admin-password'];
+  const provided = typeof hdr === 'string' ? hdr.trim() : '';
+  if (!provided) return false;
+  const a = Buffer.from(provided, 'utf8');
+  const b = Buffer.from(ADMIN_PASSWORD, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+function sendCorsJson(res: http.ServerResponse, status: number, payload: unknown): void {
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, x-admin-password',
+  });
+  res.end(JSON.stringify(payload));
+}
+
 const server = http.createServer((req, res) => {
   try {
     const rawUrl = (req.url || '/').split('?')[0];
+
+    if (req.method === 'OPTIONS' && rawUrl.startsWith('/api/admin/')) {
+      res.writeHead(204, {
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+        'Access-Control-Allow-Headers': 'Content-Type, x-admin-password',
+      });
+      res.end();
+      return;
+    }
+
+    // Public active announcement endpoint
+    if (rawUrl === '/api/announcement') {
+      if (liveAnnouncement && Date.now() > liveAnnouncement.expiresAt) {
+        liveAnnouncement = null;
+      }
+      sendCorsJson(res, 200, { announcement: liveAnnouncement });
+      return;
+    }
+
+    // Protected Web Admin status endpoint
+    if (rawUrl === '/api/admin/status') {
+      if (!isAuthorizedAdmin(req)) {
+        sendCorsJson(res, 401, { ok: false, error: 'Yetkisiz.' });
+        return;
+      }
+      if (liveAnnouncement && Date.now() > liveAnnouncement.expiresAt) {
+        liveAnnouncement = null;
+      }
+      const now = Date.now();
+      const clients = Array.from(activeConns.values()).map((c) => ({
+        id: c.id,
+        ip: c.ip,
+        device: c.device,
+        game: c.game,
+        durationSec: Math.max(1, Math.round((now - c.connectedAt) / 1000)),
+      }));
+      const uniqueIps = new Set(clients.map((c) => c.ip)).size;
+      sendCorsJson(res, 200, {
+        ok: true,
+        uptimeSec: Math.round(process.uptime()),
+        memoryMb: Math.round(process.memoryUsage().rss / (1024 * 1024)),
+        nodeVersion: process.version,
+        activeConnections: clients.length,
+        uniqueIps,
+        visitorCount: recentWebVisits.size,
+        clients,
+        rooms: lanDiscovery.listAllRooms().map((r) => ({
+          code: r.code,
+          game: r.game,
+          hostName: r.hostName,
+          playerCount: r.playerCount,
+          maxPlayers: r.maxPlayers,
+          inGame: r.inGame,
+        })),
+        announcement: liveAnnouncement,
+      });
+      return;
+    }
+
+    // Protected Web Admin announcement broadcast endpoint
+    if (rawUrl === '/api/admin/announce' && req.method === 'POST') {
+      if (!isAuthorizedAdmin(req)) {
+        sendCorsJson(res, 401, { ok: false, error: 'Yetkisiz.' });
+        return;
+      }
+      const chunks: Buffer[] = [];
+      let total = 0;
+      req.on('data', (c: Buffer) => {
+        total += c.length;
+        if (total <= 4096) chunks.push(c);
+      });
+      req.on('end', () => {
+        try {
+          const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') as {
+            text?: string;
+            durationMinutes?: number;
+          };
+          const text = String(body.text ?? '').trim().slice(0, 220);
+          if (!text) {
+            liveAnnouncement = null;
+          } else {
+            const mins = Math.max(1, Math.min(1440, Number(body.durationMinutes) || 30));
+            liveAnnouncement = {
+              text,
+              createdAt: Date.now(),
+              expiresAt: Date.now() + mins * 60_000,
+            };
+          }
+          sendCorsJson(res, 200, { ok: true, announcement: liveAnnouncement });
+        } catch {
+          sendCorsJson(res, 400, { ok: false, error: 'Gecersiz JSON.' });
+        }
+      });
+      return;
+    }
 
     // Log unique web portal visits (throttled to once per 60s per IP)
     if (rawUrl === '/' || rawUrl === '/index.html') {

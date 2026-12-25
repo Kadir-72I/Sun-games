@@ -1,13 +1,16 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   Clock,
+  Cloud,
   Globe,
   HardDrive,
   Keyboard,
   LayoutGrid,
   List,
+  Megaphone,
   Play,
   Search,
+  Shield,
   Sparkles,
   Trophy,
   X,
@@ -16,80 +19,59 @@ import type { GameManifest } from '../engine/types';
 import { formatPlayTime } from '../engine/math';
 import { coreAudio } from '../engine/audio';
 import { buildApiUrl } from '../engine/mpUtils';
+import { AdminPanelModal } from './AdminPanelModal';
 import { AudioPopover } from './AudioPopover';
 import { BackupModal } from './BackupModal';
-import { DoomsdaySmokeCanvas } from './DoomsdaySmokeCanvas';
 import { GameAchievementsModal } from './GameAchievementsModal';
+import { GlobalAccountModal } from './GlobalAccountModal';
 import { MultiplayerHubModal } from './MultiplayerHubModal';
 import { PartyBar } from './PartyBar';
 import { PORTAL_THEMES, usePortalTheme, type PortalThemeId } from './portalTheme';
+import { SnowfallCanvas } from './SnowfallCanvas';
 
 interface SunGamesPortalProps {
   games: GameManifest[];
   onLaunchGame: (gameId: string) => void;
 }
 
-/** Stylized Avengers: Doomsday Sun Games mark — Latveria steel mask (Emerald or God Emperor White-Gold) */
+/** Festive Red & White Christmas Sun Studio mark */
 export function SunMark({
   className = 'w-6 h-6',
-  theme = 'doomsday-emerald',
+  theme = 'christmas-red',
 }: {
   className?: string;
   theme?: PortalThemeId;
 }) {
-  const isGold = theme === 'doomsday-god-emperor';
+  const isSnow = theme === 'winter-snow';
   return (
-    <svg
-      viewBox="0 0 28 28"
-      fill="none"
-      aria-hidden="true"
-      className={className}
-    >
+    <svg viewBox="0 0 28 28" fill="none" aria-hidden="true" className={className}>
       <rect
         width="28"
         height="28"
         rx="6"
-        fill={isGold ? '#fcf8ee' : '#07110c'}
-        stroke={isGold ? '#d4a017' : '#1f4232'}
+        fill={isSnow ? '#ffffff' : '#3a0b10'}
+        stroke={isSnow ? '#dc2626' : '#ffffff'}
+        strokeOpacity={isSnow ? '0.85' : '0.65'}
         strokeWidth="1.25"
       />
-      {/* Subtle arcane halo */}
-      <circle
-        cx="14"
-        cy="14"
-        r="10.2"
-        stroke={isGold ? '#c99414' : '#10b981'}
-        strokeOpacity={isGold ? '0.55' : '0.45'}
-        strokeWidth="1"
-        strokeDasharray="3 2.5"
-      />
-      {/* Metallic Doom mask silhouette */}
-      <path
-        d="M8.5 7.5L14 5.2L19.5 7.5L20.4 15.2L17.4 21.5L14 23L10.6 21.5L7.6 15.2L8.5 7.5Z"
-        fill={isGold ? '#f5ecd4' : '#13211b'}
-        stroke={isGold ? '#b8860b' : '#6ee7b7'}
-        strokeWidth="1.25"
-        strokeLinejoin="round"
-      />
-      {/* Glowing eye slits */}
-      <path d="M10.2 12.6L13 13.5L10.5 14.3Z" fill={isGold ? '#eab308' : '#4ade80'} />
-      <path d="M17.8 12.6L15 13.5L17.5 14.3Z" fill={isGold ? '#eab308' : '#4ade80'} />
-      {/* Jaw grille */}
-      <path
-        d="M11.6 17.4H16.4M12.3 19.4H15.7"
-        stroke={isGold ? '#a16207' : '#86efac'}
-        strokeOpacity={isGold ? '0.8' : '0.7'}
-        strokeWidth="1.15"
-        strokeLinecap="square"
-      />
+      {/* Crisp Christmas snowflake star */}
+      <g stroke={isSnow ? '#dc2626' : '#ffffff'} strokeWidth="1.8" strokeLinecap="round">
+        <line x1="14" y1="5.5" x2="14" y2="22.5" />
+        <line x1="6.6" y1="9.75" x2="21.4" y2="18.25" />
+        <line x1="21.4" y1="9.75" x2="6.6" y2="18.25" />
+      </g>
+      <circle cx="14" cy="14" r="2.6" fill={isSnow ? '#dc2626' : '#ef4444'} stroke="#ffffff" strokeWidth="1.1" />
     </svg>
   );
 }
 
 export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
   const [theme, setTheme] = usePortalTheme();
-  const isGold = theme === 'doomsday-god-emperor';
+  const isSnow = theme === 'winter-snow';
   const [backupOpen, setBackupOpen] = useState(false);
+  const [adminOpen, setAdminOpen] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(false);
+  const [announcement, setAnnouncement] = useState<string | null>(null);
   const [mpHubOpen, setMpHubOpen] = useState(false);
   const [mpHubInitialTab, setMpHubInitialTab] = useState<'rooms' | 'tunnel' | 'party' | 'leaderboard'>('rooms');
   const [openRoomCount, setOpenRoomCount] = useState(0);
@@ -132,6 +114,29 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
     };
     pollRooms();
     const t = window.setInterval(pollRooms, 6000);
+    return () => {
+      alive = false;
+      window.clearInterval(t);
+    };
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+    const pollAnn = async () => {
+      try {
+        const res = await fetch(buildApiUrl('/api/announcement'), { cache: 'no-store' });
+        if (res.ok && alive) {
+          const d = (await res.json()) as { announcement?: { text?: string } | null };
+          setAnnouncement(d.announcement?.text ?? null);
+        }
+      } catch {
+        // ignore
+      }
+    };
+    void pollAnn();
+    const t = window.setInterval(() => {
+      if (!document.hidden) void pollAnn();
+    }, 20_000);
     return () => {
       alive = false;
       window.clearInterval(t);
@@ -190,7 +195,7 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
 
   return (
     <div className="relative flex min-h-screen lg:h-screen flex-col lg:flex-row bg-[var(--p-bg)] text-[var(--p-text)] lg:overflow-hidden transition-colors duration-200">
-      <DoomsdaySmokeCanvas enabled={fxEnabled} theme={theme} />
+      <SnowfallCanvas enabled={fxEnabled} theme={theme} />
 
       {/* LEFT LIBRARY SIDEBAR */}
       <aside className="relative z-10 flex w-full lg:w-[278px] shrink-0 flex-col border-b lg:border-b-0 lg:border-r border-[var(--p-border)] bg-[var(--p-surface)] transition-colors duration-200">
@@ -381,11 +386,11 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
             </div>
           </div>
 
-          {/* Selectable Doomsday Theme Switcher */}
+          {/* Selectable Christmas Theme Switcher */}
           <div
             className="grid grid-cols-2 gap-1 rounded-md border border-[var(--p-border)] bg-[var(--p-input)] p-1"
             role="group"
-            aria-label="Doomsday tema seçici"
+            aria-label="Yılbaşı tema seçici"
           >
             {PORTAL_THEMES.map((t) => {
               const active = theme === t.id;
@@ -395,7 +400,7 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
                   type="button"
                   onClick={() => {
                     coreAudio.ensureContext();
-                    coreAudio.playUiClick(t.id === 'doomsday-god-emperor' ? 760 : 540);
+                    coreAudio.playUiClick(t.id === 'winter-snow' ? 760 : 540);
                     setTheme(t.id);
                   }}
                   title={`${t.name} (${t.subtitle}) temasını uygula`}
@@ -447,6 +452,33 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
               type="button"
               onClick={() => {
                 coreAudio.ensureContext();
+                coreAudio.playUiClick(620);
+                setAccountOpen(true);
+              }}
+              className="flex flex-1 items-center justify-center gap-1 rounded-md border border-[var(--p-border-strong)] bg-[var(--p-surface-3)] px-2 py-1.5 text-[11px] font-semibold text-[var(--p-text)] transition hover:border-[var(--p-accent-border)] hover:bg-[var(--p-surface-hover)] cursor-pointer"
+            >
+              <Cloud className="h-3.5 w-3.5 text-[var(--p-accent-bright)]" />
+              Hesap
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                coreAudio.ensureContext();
+                coreAudio.playUiClick(620);
+                setAdminOpen(true);
+              }}
+              className="flex flex-1 items-center justify-center gap-1 rounded-md border border-[var(--p-border-strong)] bg-[var(--p-surface-3)] px-2 py-1.5 text-[11px] font-semibold text-[var(--p-text)] transition hover:border-[var(--p-accent-border)] hover:bg-[var(--p-surface-hover)] cursor-pointer"
+            >
+              <Shield className="h-3.5 w-3.5 text-[var(--p-accent-bright)]" />
+              Admin
+            </button>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                coreAudio.ensureContext();
                 coreAudio.playUiClick(600);
                 setBackupOpen(true);
               }}
@@ -458,8 +490,8 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
             <button
               type="button"
               onClick={() => setFxEnabled((v) => !v)}
-              title={fxEnabled ? 'Büyü dumanı efektlerini duraklat' : 'Büyü dumanı efektlerini aç'}
-              aria-label={fxEnabled ? 'Büyü dumanı efektlerini duraklat' : 'Büyü dumanı efektlerini aç'}
+              title={fxEnabled ? 'Kar yağışı efektini duraklat' : 'Kar yağışı efektini aç'}
+              aria-label={fxEnabled ? 'Kar yağışı efektini duraklat' : 'Kar yağışı efektini aç'}
               className={`rounded-md border px-2 py-1.5 text-xs transition cursor-pointer ${
                 fxEnabled
                   ? 'border-[var(--p-accent-border)] bg-[var(--p-accent-soft)] text-[var(--p-accent-bright)]'
@@ -535,18 +567,18 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
                       <div
                         className="absolute inset-0"
                         style={{
-                          background: isGold
-                            ? 'linear-gradient(to top, rgba(24,18,8,0.85), rgba(184,134,11,0.12), rgba(0,0,0,0.22))'
-                            : 'linear-gradient(to top, #0a110e, rgba(6,78,59,0.16), rgba(0,0,0,0.3))',
+                          background: isSnow
+                            ? 'linear-gradient(to top, rgba(35,6,10,0.82), rgba(220,38,38,0.14), rgba(0,0,0,0.18))'
+                            : 'linear-gradient(to top, #1b0608, rgba(185,28,28,0.20), rgba(0,0,0,0.3))',
                         }}
                       />
                       <div className="absolute left-3 top-3 flex items-center gap-1.5">
                         <span
                           className="rounded px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider border"
                           style={{
-                            backgroundColor: isGold ? 'rgba(250,247,239,0.92)' : 'rgba(5,9,7,0.85)',
-                            color: isGold ? '#7c5806' : '#a7f3d0',
-                            borderColor: isGold ? 'rgba(184,134,11,0.5)' : 'rgba(16,185,129,0.35)',
+                            backgroundColor: isSnow ? 'rgba(255,255,255,0.92)' : 'rgba(28,7,10,0.88)',
+                            color: isSnow ? '#991b1b' : '#ffffff',
+                            borderColor: isSnow ? 'rgba(220,38,38,0.45)' : 'rgba(255,255,255,0.35)',
                           }}
                         >
                           {game.genre}
@@ -616,31 +648,31 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
                     <div
                       className="absolute inset-0"
                       style={{
-                        background: isGold
-                          ? 'linear-gradient(to right, rgba(24,18,8,0.92), rgba(28,21,10,0.72), rgba(24,18,8,0.2))'
-                          : 'linear-gradient(to right, #050807, rgba(5,10,8,0.76), rgba(5,8,7,0.2))',
+                        background: isSnow
+                          ? 'linear-gradient(to right, rgba(69,10,10,0.88), rgba(127,29,29,0.62), rgba(255,255,255,0.08))'
+                          : 'linear-gradient(to right, #170608, rgba(35,9,13,0.78), rgba(23,6,8,0.2))',
                       }}
                     />
                     <div
                       className="absolute inset-0"
                       style={{
-                        background: isGold
-                          ? 'linear-gradient(to top, rgba(24,18,8,0.9), rgba(146,100,14,0.22), transparent)'
-                          : 'linear-gradient(to top, #050807, rgba(6,18,12,0.35), transparent)',
+                        background: isSnow
+                          ? 'linear-gradient(to top, rgba(69,10,10,0.85), rgba(220,38,38,0.18), transparent)'
+                          : 'linear-gradient(to top, #170608, rgba(153,27,27,0.28), transparent)',
                       }}
                     />
                   </>
                 )}
 
-                {/* Subtle Drifting Arcane Mist along bottom hero rim */}
+                {/* Festive Red & White Winter Rim Glow */}
                 <div
                   aria-hidden="true"
                   data-paused={!fxEnabled ? 'true' : undefined}
-                  className="doom-ambient-mist pointer-events-none absolute -inset-x-10 -bottom-10 h-56"
+                  className="pointer-events-none absolute -inset-x-10 -bottom-10 h-56"
                   style={{
-                    background: isGold
-                      ? 'radial-gradient(ellipse 60% 75% at 22% 100%, rgba(217,164,38,0.36), transparent 70%), radial-gradient(ellipse 50% 65% at 75% 100%, rgba(245,208,96,0.28), transparent 72%)'
-                      : 'radial-gradient(ellipse 60% 75% at 22% 100%, rgba(16,185,129,0.28), transparent 70%), radial-gradient(ellipse 50% 65% at 75% 100%, rgba(5,150,105,0.22), transparent 72%)',
+                    background: isSnow
+                      ? 'radial-gradient(ellipse 60% 75% at 22% 100%, rgba(255,255,255,0.32), transparent 70%), radial-gradient(ellipse 50% 65% at 75% 100%, rgba(220,38,38,0.28), transparent 72%)'
+                      : 'radial-gradient(ellipse 60% 75% at 22% 100%, rgba(220,38,38,0.32), transparent 70%), radial-gradient(ellipse 50% 65% at 75% 100%, rgba(255,255,255,0.18), transparent 72%)',
                   }}
                 />
 
@@ -649,8 +681,8 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
                     <span
                       className="inline-block h-2 w-2 rounded-xs"
                       style={{
-                        backgroundColor: isGold ? '#facc15' : '#34d399',
-                        boxShadow: isGold ? '0 0 8px rgba(250,204,21,0.9)' : '0 0 8px rgba(52,211,153,0.85)',
+                        backgroundColor: isSnow ? '#ffffff' : '#ef4444',
+                        boxShadow: isSnow ? '0 0 8px rgba(255,255,255,0.9)' : '0 0 8px rgba(239,68,68,0.9)',
                       }}
                     />
                     <span>{selectedGame.genre}</span>
@@ -699,7 +731,7 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
                       }}
                       className="inline-flex items-center gap-2 rounded-md border border-white/25 bg-black/55 hover:bg-black/75 px-4 py-3 text-xs font-bold text-white transition cursor-pointer"
                     >
-                      <Trophy className="h-4 w-4" style={{ color: isGold ? '#facc15' : '#34d399' }} />
+                      <Trophy className="h-4 w-4" style={{ color: isSnow ? '#ffffff' : '#f87171' }} />
                       Başarımlar ({selectedStats.achievementsUnlocked}/{selectedStats.achievementsTotal})
                     </button>
 
@@ -848,7 +880,27 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
         )}
       </main>
 
+      {announcement && (
+        <div className="fixed top-2 left-1/2 z-40 flex max-w-[92vw] -translate-x-1/2 items-center gap-2 rounded-full border border-white/40 bg-[#b91c1c]/95 px-4 py-1.5 text-xs font-bold text-white shadow-xl backdrop-blur-sm">
+          <Megaphone className="h-3.5 w-3.5 shrink-0" />
+          <span className="truncate">{announcement}</span>
+          <button
+            type="button"
+            onClick={() => setAnnouncement(null)}
+            className="ml-1 rounded-full p-0.5 hover:bg-white/20 cursor-pointer"
+          >
+            <X className="h-3 w-3" />
+          </button>
+        </div>
+      )}
       {backupOpen && <BackupModal onClose={() => setBackupOpen(false)} />}
+      {adminOpen && (
+        <AdminPanelModal
+          onClose={() => setAdminOpen(false)}
+          onAnnouncementChange={setAnnouncement}
+        />
+      )}
+      {accountOpen && <GlobalAccountModal onClose={() => setAccountOpen(false)} />}
       {mpHubOpen && (
         <MultiplayerHubModal
           initialTab={mpHubInitialTab}

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 
-export type PortalThemeId = 'doomsday-emerald' | 'doomsday-god-emperor';
+export type PortalThemeId = 'christmas-red' | 'winter-snow';
 
 export interface PortalThemeMeta {
   id: PortalThemeId;
@@ -13,20 +13,20 @@ export interface PortalThemeMeta {
 
 export const PORTAL_THEMES: PortalThemeMeta[] = [
   {
-    id: 'doomsday-emerald',
-    name: 'Doomsday',
-    subtitle: 'Siyah & Zümrüt',
-    badgeText: 'DOOMSDAY',
-    swatchBg: '#050807',
-    swatchAccent: '#10b981',
+    id: 'christmas-red',
+    name: 'Noel Kırmızı',
+    subtitle: 'Kırmızı & Beyaz',
+    badgeText: 'YILBAŞI 2027',
+    swatchBg: '#3a0b10',
+    swatchAccent: '#ffffff',
   },
   {
-    id: 'doomsday-god-emperor',
-    name: 'God Emperor',
-    subtitle: 'Beyaz & Altın',
-    badgeText: 'GOD EMPEROR',
-    swatchBg: '#faf7ef',
-    swatchAccent: '#d4a017',
+    id: 'winter-snow',
+    name: 'Kar Beyazı',
+    subtitle: 'Beyaz & Kırmızı',
+    badgeText: 'KIŞ ÖZEL',
+    swatchBg: '#ffffff',
+    swatchAccent: '#dc2626',
   },
 ];
 
@@ -36,13 +36,13 @@ const THEME_EVENT = 'sun-games-theme-changed';
 export function getPortalTheme(): PortalThemeId {
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved === 'doomsday-god-emperor' || saved === 'doomsday-emerald') {
+    if (saved === 'winter-snow' || saved === 'christmas-red') {
       return saved;
     }
   } catch {
     // ignore storage errors
   }
-  return 'doomsday-emerald';
+  return 'christmas-red';
 }
 
 export function applyPortalThemeToDom(theme: PortalThemeId): void {
@@ -76,7 +76,7 @@ export function usePortalTheme(): [PortalThemeId, (theme: PortalThemeId) => void
   useEffect(() => {
     const onThemeChange = (ev: Event) => {
       const detail = (ev as CustomEvent<{ theme?: PortalThemeId }>).detail;
-      if (detail?.theme === 'doomsday-emerald' || detail?.theme === 'doomsday-god-emperor') {
+      if (detail?.theme === 'christmas-red' || detail?.theme === 'winter-snow') {
         setThemeState(detail.theme);
       } else {
         setThemeState(getPortalTheme());
