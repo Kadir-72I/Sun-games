@@ -784,6 +784,49 @@ class AmongSunAudio {
     this.playWarmSynth(640, 510, 0.035, 'sine', 0.04, 0, 1800, 800, false);
   }
 
+  /** Heavy tactile breaker toggle switch snap */
+  playSwitchClack(on: boolean) {
+    this.playNoise(0.036, 'bandpass', on ? 1850 : 1250, 2.4, 0.13, 0, on ? 950 : 620);
+    this.playTone(on ? 210 : 155, on ? 118 : 82, 0.055, 'triangle', 0.14);
+    this.playTone(on ? 680 : 420, on ? 540 : 300, 0.032, 'sine', 0.06, 0.01);
+  }
+
+  /** Spring-loaded heavy mechanical lever pull / latch */
+  playLeverPull() {
+    if (!this.canPlayThrottled('lever_pull', 140)) return;
+    this.playNoise(0.075, 'bandpass', 980, 2.0, 0.12, 0, 420);
+    this.playTone(175, 92, 0.09, 'triangle', 0.13);
+  }
+
+  /** Recessed industrial keypad press tone + physical key clack */
+  playKeypadBeep(digit?: number) {
+    const pitch = digit !== undefined ? 480 + (digit % 10) * 34 : 620;
+    this.playNoise(0.016, 'highpass', 2800, 2.2, 0.055);
+    this.playTone(pitch, pitch * 1.04, 0.065, 'sine', 0.1);
+  }
+
+  /** Knurled rotary radio potentiometer micro-detent tick */
+  playKnobTick() {
+    if (!this.canPlayThrottled('knob_tick', 55)) return;
+    this.playNoise(0.014, 'bandpass', 3100, 3.2, 0.05, 0, 1800);
+    this.playTone(440, 290, 0.022, 'triangle', 0.045);
+  }
+
+  /** Hexagonal shield cell energy charge chime */
+  playShieldCell(level = 1) {
+    const base = 360 + Math.min(7, level) * 58;
+    this.playWarmSynth(base, base * 1.25, 0.16, 'triangle', 0.11, 0, 2400, 900, true);
+    this.playNoise(0.045, 'highpass', 3400, 1.8, 0.045);
+  }
+
+  /** Star-chart navigation waypoint lock chime */
+  playCourseWaypoint(step: number) {
+    const scale = [392, 493.88, 587.33, 783.99];
+    const freq = scale[Math.max(0, Math.min(scale.length - 1, step))];
+    this.playTone(freq, freq * 1.08, 0.14, 'sine', 0.13, 0, true);
+    this.playTone(freq * 1.5, freq * 1.5, 0.11, 'triangle', 0.06, 0.03, true);
+  }
+
   playVictory(won: boolean) {
     if (won) {
       // Rich warm low-pass-filtered sci-fi synth brass triumph chord (A major)

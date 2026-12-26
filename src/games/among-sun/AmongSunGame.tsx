@@ -954,6 +954,9 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
     const localActor = view.actors.find((a) => a.id === view.myId);
     if (localActor && !localActor.alive) {
       if (openSabotagePanelId) setOpenSabotagePanelId(null);
+      if (openTask && view.killEvent && view.simTime - view.killEvent.at < 1.2 && view.killEvent.victimId === localActor.id) {
+        setOpenTask(null);
+      }
       if (showCameras) {
         setShowCameras(false);
         dispatchAction({ type: 'set_cameras', active: false });
@@ -2345,6 +2348,8 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
           task={openTask}
           sabotage={openSabotagePanelId ? view.sabotage : null}
           sabotagePanelId={openSabotagePanelId}
+          playerColorId={me?.colorId ?? save.colorId}
+          playerName={me?.name ?? save.playerName}
           onCompleteTask={(taskId) => dispatchAction({ type: 'complete_task', taskId })}
           onStartMedbayScan={() => dispatchAction({ type: 'start_medbay_scan' })}
           onTriggerVisualTask={(kind) => dispatchAction({ type: 'trigger_visual_task', kind })}

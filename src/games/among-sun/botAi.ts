@@ -1143,16 +1143,15 @@ export function parseFreeChatForBots(
 
   // Hard Shapeshifter warning: real double-copy / self-disguise sighting OR explicit human shapeshifter alert
   const isHardShapeshifterWarning =
-    (!isBotSpeaker && isShapeshift) ||
-    (isBotSpeaker &&
-      (norm.includes('iki tane') ||
-        norm.includes('2 tane') ||
-        norm.includes('ayni anda iki') ||
-        norm.includes('benim kiligim') ||
-        norm.includes('benim gorunum') ||
-        norm.includes('kesin sekil degistiren') ||
-        norm.includes('koza') ||
-        norm.includes('yumurta')));
+    settings?.enableShapeshifter !== false &&
+    ((!isBotSpeaker && isShapeshift) ||
+      (isBotSpeaker &&
+        (norm.includes('iki tane') ||
+          norm.includes('2 tane') ||
+          norm.includes('ayni anda iki') ||
+          norm.includes('kesin sekil degistiren') ||
+          norm.includes('koza') ||
+          norm.includes('yumurta'))));
 
   // 0. Obvious Jester Bait Detection ("beni atın!")
   if (isJesterBait && settings?.enableJester !== false) {

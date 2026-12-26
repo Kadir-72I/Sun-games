@@ -517,7 +517,7 @@ test('Meeting shows typingActors and enters 2.6s voteRevealEndsAt breakdown befo
 test('Turkish free-text eyewitness murder claim persuades bots to vote the accused', () => {
   const sim = new AmongSunSimulation({
     humans: [{ id: 'p1', name: 'Dedektif', colorId: 'cyan', hatId: 'none' }],
-    settings: { maxPlayers: 6, impostorCount: 1, discussionSec: 2, votingSec: 15 },
+    settings: { maxPlayers: 6, impostorCount: 1, discussionSec: 2, votingSec: 15, enableShapeshifter: false },
     forcedRoleForFirstHuman: 'crewmate',
   });
   advance(sim, 4);
