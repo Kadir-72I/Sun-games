@@ -496,25 +496,6 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
 
     const prepGlb = (root: THREE.Object3D, fileName = '') => {
       const isInverter = fileName === 'item_inverter.glb';
-      const isShotgun = fileName === 'shotgun.glb' || fileName === 'shotgun_sawed.glb';
-      if (isShotgun) {
-        // Close the subtle visual seam between StockBody / Buttpad / PistolGrip and the steel Receiver
-        const stockBody = root.getObjectByName('StockBody');
-        const buttpad = root.getObjectByName('Buttpad');
-        const pistolGrip = root.getObjectByName('PistolGrip');
-        if (stockBody) {
-          stockBody.position.x += 0.036;
-          stockBody.position.y += 0.010;
-        }
-        if (buttpad) {
-          buttpad.position.x += 0.036;
-          buttpad.position.y += 0.010;
-        }
-        if (pistolGrip) {
-          pistolGrip.position.x += 0.016;
-          pistolGrip.position.y += 0.012;
-        }
-      }
       root.traverse((child) => {
         if ((child as THREE.Mesh).isMesh) {
           child.castShadow = true;
@@ -548,7 +529,7 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
 
     const loadGlb = (file: string, onLoaded: (g: THREE.Group) => void) => {
       loader.load(
-        `/models/buckshot/${file}?v=7`,
+        `/models/buckshot/${file}?v=8`,
         (gltf) => {
           if (disposed) {
             disposeObjectTree(gltf.scene);
@@ -1518,11 +1499,11 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
         camTargetLook.set(0.0, 0.36, -0.35);
         targetFov = 45;
       } else if (shotgunState === 'aim_self') {
-        // Maximum dread: shotgun turned a TRUE 180 deg so dark muzzle bore & front sight stare right into camera!
-        camTargetPos.set(0.0, 0.86, 1.58);
-        camTargetLook.set(0.01, 0.54, 0.72);
+        // Maximum dread: close ominous view of the dark bore while keeping the buttstock low below Dealer's face!
+        camTargetPos.set(0.0, 0.80, 1.56);
+        camTargetLook.set(0.02, 0.44, 0.45);
         targetFov = 42;
-        targetRoll = -0.028 + Math.sin(t * 15) * 0.005;
+        targetRoll = -0.024 + Math.sin(t * 15) * 0.004;
       } else if (shotgunState === 'aim_opponent') {
         // Reference first-person right-shoulder aiming pose toward Dealer!
         camTargetPos.set(0.08 + lanShift * 0.14, 0.91, 1.45);
@@ -1615,16 +1596,16 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
         targetGunRotY = Math.PI / 2;
         targetGunRotZ = 0.14 + recoilKick * 0.18;
       } else if (shotgunState === 'aim_self') {
-        // Dramatic TRUE 180-deg self-aim: MuzzleAnchor sits ~0.36m in front of camera lens (zero near-plane clipping!)
-        // Dark bore hole & front sight bead stare straight at player's chin/eyes with visible nervous tremor!
-        const tremorX = Math.sin(t * 22.0) * 0.0065 + Math.cos(t * 37.0) * 0.0025;
-        const tremorY = Math.cos(t * 18.5) * 0.0065;
-        targetGunX = 0.02 + tremorX;
-        targetGunY = 0.44 + tremorY;
-        targetGunZ = 0.60 - recoilKick * 0.14;
-        targetGunRotY = -Math.PI / 2 + 0.04;
-        targetGunRotZ = 0.34 + recoilKick * 0.24;
-        targetGunRotX = 0.02;
+        // Dramatic 180-deg self-aim: dark muzzle bore sits ~0.25m in front of camera while buttstock stays low & offset
+        // so it NEVER rises like a tower over the Dealer's face!
+        const tremorX = Math.sin(t * 22.0) * 0.006 + Math.cos(t * 37.0) * 0.0022;
+        const tremorY = Math.cos(t * 18.5) * 0.0055;
+        targetGunX = 0.09 + tremorX;
+        targetGunY = 0.30 + tremorY;
+        targetGunZ = 0.66 - recoilKick * 0.12;
+        targetGunRotY = -Math.PI / 2 - 0.08;
+        targetGunRotZ = 0.19 + recoilKick * 0.20;
+        targetGunRotX = 0.06;
       } else if (shotgunState === 'aim_opponent') {
         // Reference first-person right-lower shoulder aiming pose toward Dealer's chest/face!
         const swayX = Math.sin(t * 2.2) * 0.005 + Math.sin(t * 13.0) * 0.0018;

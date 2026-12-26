@@ -1147,6 +1147,12 @@ export const BuckshotGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
     setMuted(nextMuted);
   };
 
+  // Smoothly duck high-energy music to 0.18 on Victory/Defeat modal and restore when returning to lobby or rematch!
+  useEffect(() => {
+    const isMatchEnd = screen === 'table' && Boolean(view?.finished);
+    buckshotAudio.setMatchEndDuck(isMatchEnd);
+  }, [screen, view?.finished]);
+
   // Reactive 3-state hybrid MP3 music synced with lobby, normal table, and sudden-death / Double or Nothing!
   useEffect(() => {
     if (!clubDroneOn || muted) {

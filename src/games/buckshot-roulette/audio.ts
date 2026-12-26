@@ -127,9 +127,16 @@ export class BuckshotAudioEngine {
   private fallbackTimer: ReturnType<typeof setInterval> | null = null;
   private fallbackStep = 0;
 
-  // Dynamic ducking
+  // Dynamic ducking (timed one-shot ducks + named persistent channels e.g. match-end)
   private timedDucks = new Set<TimedDuckEntry>();
+  private duckChannels = new Map<string, number>();
   private currentDuckFactor = 1;
+
+  // Optional external CC0 foley sample hook (opt-in only; zero 404 fetches when unused)
+  private externalSfxRegistry = new Map<string, string>();
+  private externalSfxBuffers = new Map<string, AudioBuffer>();
+  private externalSfxPromises = new Map<string, Promise<AudioBuffer | null>>();
+  private softClipCurve: Float32Array<ArrayBuffer> | null = null;
 
   // Autoplay unlock listeners
   private unlockListenersBound = false;
@@ -247,6 +254,65 @@ export class BuckshotAudioEngine {
     }
     this.noiseBuf = buf;
     return buf;
+  }
+
+  /** Warm analog soft-clipping curve for punchy 12-gauge shotgun saturation */
+  private getSoftClipCurve(): Float32Array<ArrayBuffer> {
+    if (this.softClipCurve) return this.softClipCurve;
+    const samples = 256;
+    const curve = new Float32Array(new ArrayBuffer(samples * 4));
+    const k = 3.2;
+    for (let i = 0; i < samples; i++) {
+      const x = (i * 2) / (samples - 1) - 1;
+      curve[i] = Math.tanh(k * x) / Math.tanh(k);
+    }
+    this.softClipCurve = curve;
+    return curve;
+  }
+
+  /**
+   * Optional hook to bind external CC0 .ogg/.mp3 foley files under public/assets/buckshot/sfx/
+   * without firing unsolicited 404 requests when no custom files are registered.
+   */
+  registerExternalSfx(key: string, fileName: string): void {
+    this.externalSfxRegistry.set(key, resolvePublicAssetUrl(`assets/buckshot/sfx/${fileName}`));
+  }
+
+  private tryPlayExternalSfx(key: string, vol = 0.85, wetAmount = 0.3): boolean {
+    const url = this.externalSfxRegistry.get(key);
+    if (!url) return false;
+    const s = this.getSfxContext();
+    if (!s) return false;
+    const cached = this.externalSfxBuffers.get(key);
+    if (cached) {
+      const src = s.ctx.createBufferSource();
+      src.buffer = cached;
+      const g = s.ctx.createGain();
+      g.gain.setValueAtTime(vol, s.ctx.currentTime);
+      src.connect(g);
+      this.connectToBus(g, { dry: s.dry, wet: s.wet }, wetAmount);
+      src.start(s.ctx.currentTime);
+      return true;
+    }
+    if (!this.externalSfxPromises.has(key)) {
+      const fetchImpl =
+        this.backend.fetchFn ?? (typeof fetch === 'function' ? fetch.bind(globalThis) : null);
+      if (fetchImpl) {
+        const p = fetchImpl(url)
+          .then((r) => (r.ok ? r.arrayBuffer() : null))
+          .then((arr) => (arr ? s.ctx.decodeAudioData(arr.slice(0)) : null))
+          .then((buf) => {
+            if (buf) this.externalSfxBuffers.set(key, buf);
+            return buf;
+          })
+          .catch(() => null)
+          .finally(() => {
+            this.externalSfxPromises.delete(key);
+          });
+        this.externalSfxPromises.set(key, p);
+      }
+    }
+    return false;
   }
 
   private connectToBus(
@@ -670,11 +736,11 @@ export class BuckshotAudioEngine {
   }
 
   /** Dynamic cinematic ducking (shotgun blast, defibrillator blackout, burner phone, victory/defeat) */
-  duckMusic(factor: number, holdMs = 800, releaseMs = 500): void {
+  duckMusic(factor: number, holdMs = 800, releaseMs = 500, attackSec = 0.025): void {
     const clamped = Math.max(0.05, Math.min(1, factor));
     const entry: TimedDuckEntry = { factor: clamped, releaseMs, timer: null };
     this.timedDucks.add(entry);
-    this.applyDuckGain(0.04);
+    this.applyDuckGain(attackSec);
 
     entry.timer = setTimeout(() => {
       entry.timer = null;
@@ -683,10 +749,24 @@ export class BuckshotAudioEngine {
     }, Math.max(40, holdMs));
   }
 
+  /** Smoothly lowers music to 0.18 over 0.6s on Victory/Defeat modal and restores on lobby/rematch */
+  setMatchEndDuck(active: boolean): void {
+    if (active) {
+      this.duckChannels.set('match_end', 0.18);
+      this.applyDuckGain(0.6);
+    } else if (this.duckChannels.has('match_end')) {
+      this.duckChannels.delete('match_end');
+      this.applyDuckGain(0.55);
+    }
+  }
+
   private applyDuckGain(rampSec: number): void {
     let target = 1;
     for (const d of this.timedDucks) {
       if (d.factor < target) target = d.factor;
+    }
+    for (const factor of this.duckChannels.values()) {
+      if (factor < target) target = factor;
     }
     this.currentDuckFactor = target;
     const ctx = this.boundMusicCtx;
@@ -697,7 +777,7 @@ export class BuckshotAudioEngine {
       const cur = dg.gain.value;
       dg.gain.cancelScheduledValues(now);
       dg.gain.setValueAtTime(cur, now);
-      dg.gain.linearRampToValueAtTime(target, now + Math.max(0.02, rampSec));
+      dg.gain.linearRampToValueAtTime(target, now + Math.max(0.012, rampSec));
     } catch {
       // ignore
     }
@@ -720,6 +800,7 @@ export class BuckshotAudioEngine {
       if (d.timer !== null) clearTimeout(d.timer);
     }
     this.timedDucks.clear();
+    this.duckChannels.clear();
     this.currentDuckFactor = 1;
     this.applyDuckGain(0.02);
   }
@@ -728,59 +809,97 @@ export class BuckshotAudioEngine {
   // HEAVY INDUSTRIAL FOLEY SFX SYNTHESIS (ZERO 8-BIT BEEPS!)
   // =========================================================================
 
-  /** Heavy 12-gauge LIVE blast (sawedOff = wider, harsher, chest-shaking blast) */
+  /** Heavy 12-gauge LIVE blast with warm WaveShaper saturation & razor-sharp music ducking! */
   playLiveBlast(sawedOff = false): void {
-    this.duckMusic(0.12, 900, 550);
-    const boost = sawedOff ? 1.24 : 1.0;
+    // Slice active MP3 down instantly on trigger pull so the 12-gauge thunder owns the room!
+    this.duckMusic(0.08, 1100, 750, 0.012);
+    if (this.tryPlayExternalSfx(sawedOff ? 'shot_sawed' : 'shot_live', 0.98, 0.72)) {
+      this.playPumpRack(0.46);
+      this.playShellDrop(0.64);
+      return;
+    }
 
-    // 1. Sub-bass chest punch (95 -> 28 Hz)
-    this.playBodyTone({
-      freq: sawedOff ? 105 : 95,
-      endFreq: 26,
-      dur: sawedOff ? 0.52 : 0.42,
-      type: 'sine',
-      lowpass: 190,
-      vol: Math.min(0.85, 0.68 * boost),
-      attack: 0.002,
-      wet: 0.35,
-    });
-    // 2. Low-mid gunpowder thump
-    this.playBodyTone({
-      freq: sawedOff ? 175 : 155,
-      endFreq: 42,
-      dur: 0.24,
-      type: 'triangle',
-      lowpass: 420,
-      vol: Math.min(0.65, 0.46 * boost),
-      attack: 0.002,
-      wet: 0.45,
-    });
-    // 3. High-pressure blast shockwave noise
-    this.playNoiseBurst({
-      dur: sawedOff ? 0.62 : 0.48,
-      filterType: 'lowpass',
-      freq: sawedOff ? 3400 : 2500,
-      endFreq: 220,
-      q: 0.85,
-      vol: Math.min(0.82, 0.64 * boost),
-      attack: 0.002,
-      wet: 0.78,
-    });
-    // 4. Initial muzzle crack transient
-    this.playNoiseBurst({
-      dur: 0.085,
-      filterType: 'bandpass',
-      freq: sawedOff ? 1650 : 1350,
-      endFreq: 520,
-      q: 1.1,
-      vol: Math.min(0.62, 0.48 * boost),
-      attack: 0.001,
-      wet: 0.55,
-    });
+    const s = this.getSfxContext();
+    if (!s) return;
+    const { ctx, dry, wet } = s;
+    const t = ctx.currentTime;
+    const boost = sawedOff ? 1.28 : 1.05;
+
+    // Dedicated saturated blast bus (soft-clipping WaveShaperNode for visceral analog punch)
+    const preDrive = ctx.createGain();
+    preDrive.gain.setValueAtTime(sawedOff ? 2.15 : 1.75, t);
+    const shaper = ctx.createWaveShaper();
+    shaper.curve = this.getSoftClipCurve();
+    shaper.oversample = '2x';
+    const postGain = ctx.createGain();
+    postGain.gain.setValueAtTime(sawedOff ? 1.15 : 0.96, t);
+    preDrive.connect(shaper).connect(postGain);
+    this.connectToBus(postGain, { dry, wet }, sawedOff ? 0.95 : 0.84);
+
+    // 1. Chest-shaking sub-bass punch (90 -> 28 Hz)
+    const subOsc = ctx.createOscillator();
+    subOsc.type = 'sine';
+    subOsc.frequency.setValueAtTime(sawedOff ? 96 : 90, t);
+    subOsc.frequency.exponentialRampToValueAtTime(28, t + (sawedOff ? 0.56 : 0.44));
+    const subG = ctx.createGain();
+    subG.gain.setValueAtTime(0.001, t);
+    subG.gain.linearRampToValueAtTime(0.95 * boost, t + 0.002);
+    subG.gain.exponentialRampToValueAtTime(0.001, t + (sawedOff ? 0.60 : 0.48));
+    subOsc.connect(subG).connect(preDrive);
+    subOsc.start(t);
+    subOsc.stop(t + 0.65);
+
+    // 2. Heavy low-mid body slam (165 -> 38 Hz)
+    const bodyOsc = ctx.createOscillator();
+    bodyOsc.type = 'triangle';
+    bodyOsc.frequency.setValueAtTime(sawedOff ? 180 : 165, t);
+    bodyOsc.frequency.exponentialRampToValueAtTime(38, t + 0.25);
+    const bodyFilt = ctx.createBiquadFilter();
+    bodyFilt.type = 'lowpass';
+    bodyFilt.frequency.setValueAtTime(520, t);
+    const bodyG = ctx.createGain();
+    bodyG.gain.setValueAtTime(0.001, t);
+    bodyG.gain.linearRampToValueAtTime(0.68 * boost, t + 0.002);
+    bodyG.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
+    bodyOsc.connect(bodyFilt).connect(bodyG).connect(preDrive);
+    bodyOsc.start(t);
+    bodyOsc.stop(t + 0.32);
+
+    // 3. High-pressure wideband gunpowder shockwave
+    const shockSrc = ctx.createBufferSource();
+    shockSrc.buffer = this.getNoiseBuffer(ctx);
+    const shockFilt = ctx.createBiquadFilter();
+    shockFilt.type = 'lowpass';
+    shockFilt.frequency.setValueAtTime(sawedOff ? 4400 : 3400, t);
+    shockFilt.frequency.exponentialRampToValueAtTime(240, t + (sawedOff ? 0.68 : 0.54));
+    shockFilt.Q.setValueAtTime(0.9, t);
+    const shockG = ctx.createGain();
+    shockG.gain.setValueAtTime(0.001, t);
+    shockG.gain.linearRampToValueAtTime(0.90 * boost, t + 0.0015);
+    shockG.gain.exponentialRampToValueAtTime(0.001, t + (sawedOff ? 0.72 : 0.56));
+    shockSrc.connect(shockFilt).connect(shockG).connect(preDrive);
+    shockSrc.start(t, 0, 0.78);
+    shockSrc.stop(t + 0.80);
+
+    // 4. Razor-sharp initial muzzle crack transient
+    const crackSrc = ctx.createBufferSource();
+    crackSrc.buffer = this.getNoiseBuffer(ctx);
+    const crackFilt = ctx.createBiquadFilter();
+    crackFilt.type = 'bandpass';
+    crackFilt.frequency.setValueAtTime(sawedOff ? 1850 : 1550, t);
+    crackFilt.frequency.exponentialRampToValueAtTime(580, t + 0.09);
+    crackFilt.Q.setValueAtTime(1.0, t);
+    const crackG = ctx.createGain();
+    crackG.gain.setValueAtTime(0.001, t);
+    crackG.gain.linearRampToValueAtTime(0.75 * boost, t + 0.001);
+    crackG.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
+    crackSrc.connect(crackFilt).connect(crackG).connect(preDrive);
+    crackSrc.start(t, 0.12, 0.14);
+    crackSrc.stop(t + 0.16);
 
     // Mechanical rack + spent brass shell drop on steel table
-    this.playPumpRack(0.46);
-    this.playShellDrop(0.64);
+    this.playPumpRack(0.48);
+    this.playShellDrop(0.66);
   }
 
   playShotLive(): void {
@@ -947,54 +1066,82 @@ export class BuckshotAudioEngine {
     }
   }
 
-  /** Gritty hacksaw teeth grinding across steel barrel + heavy severed tube clang */
+  /** Coarse, heavy metal-on-metal hacksaw grinding ("cırrt-cırrt") + severed steel barrel clang */
   playSawBarrel(): void {
+    if (this.tryPlayExternalSfx('hand_saw', 0.9, 0.42)) return;
+    // 4 heavy, slow, gritty reciprocating metal hacksaw strokes
     for (let i = 0; i < 4; i++) {
-      const d = i * 0.155;
-      const forward = i % 2 === 0;
+      const d = i * 0.185;
+      const push = i % 2 === 0;
+      // Primary coarse steel grinding body
       this.playNoiseBurst({
-        dur: 0.13,
+        dur: 0.155,
         filterType: 'bandpass',
-        freq: forward ? 1850 : 2550,
-        endFreq: forward ? 2750 : 1700,
-        q: 3.4,
-        vol: 0.32,
+        freq: push ? 1350 : 1950,
+        endFreq: push ? 2350 : 1280,
+        q: 3.8,
+        vol: 0.44,
         delay: d,
-        attack: 0.015,
+        attack: 0.022,
+        wet: 0.44,
+      });
+      // High-frequency saw tooth metal scrape overtone
+      this.playNoiseBurst({
+        dur: 0.14,
+        filterType: 'bandpass',
+        freq: push ? 3400 : 4100,
+        endFreq: push ? 4450 : 3100,
+        q: 5.5,
+        vol: 0.24,
+        delay: d + 0.01,
+        attack: 0.02,
         wet: 0.36,
       });
+      // Resonant hollow barrel vibration
       this.playBodyTone({
-        freq: forward ? 290 : 340,
-        endFreq: forward ? 240 : 210,
-        dur: 0.11,
+        freq: push ? 260 : 310,
+        endFreq: push ? 215 : 195,
+        dur: 0.13,
         type: 'triangle',
-        lowpass: 720,
-        vol: 0.12,
-        delay: d,
-        wet: 0.25,
+        lowpass: 620,
+        vol: 0.14,
+        delay: d + 0.01,
+        attack: 0.02,
+        wet: 0.30,
       });
     }
-    // At ~0.72s (~78% animation): heavy severed steel barrel snaps & clangs onto table!
+    // At ~0.74s (~78% cut point): metal snap + severed steel pipe ringing onto table!
     this.playNoiseBurst({
-      dur: 0.09,
+      dur: 0.085,
       filterType: 'bandpass',
-      freq: 2950,
-      endFreq: 1200,
-      q: 5.5,
-      vol: 0.34,
-      delay: 0.68,
+      freq: 2800,
+      endFreq: 1100,
+      q: 5.2,
+      vol: 0.42,
+      delay: 0.73,
       attack: 0.002,
-      wet: 0.50,
+      wet: 0.56,
     });
     this.playBodyTone({
-      freq: 520,
-      endFreq: 295,
-      dur: 0.16,
+      freq: 495,
+      endFreq: 270,
+      dur: 0.20,
       type: 'triangle',
-      lowpass: 1200,
-      vol: 0.24,
-      delay: 0.69,
-      wet: 0.42,
+      lowpass: 1150,
+      vol: 0.30,
+      delay: 0.74,
+      wet: 0.48,
+    });
+    // Secondary table bounce clink
+    this.playNoiseBurst({
+      dur: 0.045,
+      filterType: 'bandpass',
+      freq: 3350,
+      q: 6.5,
+      vol: 0.22,
+      delay: 0.87,
+      attack: 0.001,
+      wet: 0.40,
     });
   }
 
@@ -1416,91 +1563,127 @@ export class BuckshotAudioEngine {
     });
   }
 
-  /** Classic rising defibrillator capacitor whine */
-  playDefibCharge(delay = 0, dur = 0.62): void {
+  /** Cold industrial relay click + quiet low 60Hz/120Hz capacitor hum (ZERO cartoonish "vuuip!" sweep!) */
+  playDefibCharge(delay = 0, dur = 0.55): void {
+    // Mechanical paddle relay engage click
+    this.playNoiseBurst({
+      dur: 0.025,
+      filterType: 'bandpass',
+      freq: 2200,
+      q: 3.2,
+      vol: 0.22,
+      delay,
+      attack: 0.001,
+      wet: 0.22,
+    });
+    // Cold low 60Hz / 120Hz mains transformer hum
     this.playBodyTone({
-      freq: 260,
-      endFreq: 2050,
+      freq: 60,
+      endFreq: 60,
       dur,
       type: 'sine',
-      lowpass: 2400,
-      vol: 0.15,
-      delay,
-      attack: 0.04,
-      wet: 0.34,
+      lowpass: 160,
+      vol: 0.14,
+      delay: delay + 0.02,
+      attack: 0.08,
+      wet: 0.20,
+    });
+    this.playBodyTone({
+      freq: 120,
+      endFreq: 122,
+      dur,
+      type: 'triangle',
+      lowpass: 240,
+      vol: 0.075,
+      delay: delay + 0.02,
+      attack: 0.08,
+      wet: 0.18,
     });
   }
 
-  /** Heavy 200J electrical paddle discharge + body thump + EKG recovery blip */
+  /** Realistic cold 200J electrical discharge: heavy sub-bass thump + 60/120Hz arc crackle + single dry EKG blip */
   playDefibShock(delay = 0): void {
+    if (this.tryPlayExternalSfx('defib_shock', 0.95, 0.55)) return;
+    // 1. Short heavy chest-thumping sub-bass jolt
     this.playBodyTone({
-      freq: 112,
-      endFreq: 28,
-      dur: 0.32,
+      freq: 98,
+      endFreq: 26,
+      dur: 0.28,
       type: 'sine',
-      lowpass: 220,
-      vol: 0.52,
+      lowpass: 190,
+      vol: 0.64,
       delay,
       attack: 0.002,
-      wet: 0.42,
+      wet: 0.45,
+    });
+    // 2. 60Hz / 120Hz crackling electrical arc discharge
+    this.playBodyTone({
+      freq: 120,
+      endFreq: 60,
+      dur: 0.20,
+      type: 'triangle',
+      lowpass: 340,
+      vol: 0.34,
+      delay,
+      attack: 0.002,
+      wet: 0.38,
     });
     this.playNoiseBurst({
-      dur: 0.22,
+      dur: 0.20,
       filterType: 'bandpass',
-      freq: 1550,
-      endFreq: 520,
-      q: 1.5,
-      vol: 0.40,
+      freq: 1650,
+      endFreq: 460,
+      q: 1.6,
+      vol: 0.48,
       delay,
-      attack: 0.002,
-      wet: 0.52,
+      attack: 0.001,
+      wet: 0.56,
     });
-    // Live EKG monitor recovery pulse
-    this.playBodyTone({
-      freq: 1040,
-      endFreq: 1040,
+    this.playNoiseBurst({
       dur: 0.09,
+      filterType: 'highpass',
+      freq: 3600,
+      q: 1.8,
+      vol: 0.26,
+      delay: delay + 0.015,
+      attack: 0.001,
+      wet: 0.35,
+    });
+    // 3. Single dry, damped medical EKG monitor pulse (no rising tone!)
+    this.playBodyTone({
+      freq: 920,
+      endFreq: 920,
+      dur: 0.055,
       type: 'sine',
-      vol: 0.12,
-      delay: delay + 0.24,
-      attack: 0.004,
-      wet: 0.28,
+      vol: 0.095,
+      delay: delay + 0.26,
+      attack: 0.002,
+      wet: 0.14,
     });
   }
 
-  /** Blackout ear-ringing -> capacitor charge -> 200J defibrillator shock revive */
+  /** Blackout cold silence -> relay/hum -> 200J defibrillator shock revive */
   playDefibRevive(): void {
-    this.duckMusic(0.08, 1650, 750);
-    // Faint post-blast tinnitus ring
-    this.playBodyTone({
-      freq: 3300,
-      endFreq: 3050,
-      dur: 0.85,
-      type: 'sine',
-      vol: 0.06,
-      delay: 0.05,
-      attack: 0.06,
-      wet: 0.25,
-    });
-    this.playDefibCharge(0.32, 0.56);
-    this.playDefibShock(0.92);
+    this.duckMusic(0.08, 1650, 750, 0.015);
+    this.playDefibCharge(0.32, 0.54);
+    this.playDefibShock(0.90);
   }
 
   /** Classic Round 1-2 Death -> Hospital flatline -> Doctor 200J paddle revival */
   playDoctorFlatlineRevive(): void {
-    this.duckMusic(0.08, 2800, 900);
+    this.duckMusic(0.08, 2800, 900, 0.02);
     this.playBodyTone({
-      freq: 980,
-      endFreq: 978,
-      dur: 1.15,
+      freq: 920,
+      endFreq: 918,
+      dur: 1.10,
       type: 'sine',
-      vol: 0.11,
+      vol: 0.10,
       delay: 0.05,
       attack: 0.02,
-      wet: 0.30,
+      wet: 0.25,
     });
-    this.playDefibCharge(1.22, 0.65);
-    this.playDefibShock(1.92);
+    this.playDefibCharge(1.25, 0.60);
+    this.playDefibShock(1.90);
   }
 
   /** Heavy iron cash briefcase latches + dark hinge creak */
