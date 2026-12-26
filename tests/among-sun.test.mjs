@@ -24,6 +24,12 @@ import {
 import { PetFollowerTracker } from '../src/games/among-sun/cosmeticsRenderer.ts';
 import { reconcileDropshipActors } from '../src/games/among-sun/dropshipState.ts';
 import { computeAmongCameraZoom, screenToWorldAmong } from '../src/games/among-sun/renderer.ts';
+import {
+  drawDynamicShipDetails,
+  drawRoomCeilingLights,
+  getStaticShipCanvas,
+  resetStaticShipCache,
+} from '../src/games/among-sun/shipArt.ts';
 import { AmongSunSimulation } from '../src/games/among-sun/simulation.ts';
 import { parseClientMessage } from '../server/mpCommon.ts';
 
@@ -1217,4 +1223,78 @@ test('Dropship initial mount and filler bots do NOT burst join beam sounds; only
   );
   assert.equal(withHuman.newlyArrivedName, 'Kuzey');
   assert.equal(withHuman.actors.find((a) => a.id === 'p_new')?.beamSoundPlayed, false);
+});
+
+test('2.5D static ship canvas bakes ONCE (2400x1400) and dynamic frustum-culled layers render cleanly across all 11 rooms', () => {
+  const prevDoc = globalThis.document;
+  let createCount = 0;
+  const noopGrad = () => ({ addColorStop() {} });
+  const mockCtx = {
+    clearRect() {},
+    fillRect() {},
+    strokeRect() {},
+    beginPath() {},
+    closePath() {},
+    moveTo() {},
+    lineTo() {},
+    quadraticCurveTo() {},
+    arc() {},
+    ellipse() {},
+    roundRect() {},
+    rect() {},
+    fill() {},
+    stroke() {},
+    clip() {},
+    save() {},
+    restore() {},
+    translate() {},
+    rotate() {},
+    scale() {},
+    setLineDash() {},
+    fillText() {},
+    createLinearGradient: noopGrad,
+    createRadialGradient: noopGrad,
+  };
+  globalThis.document = {
+    createElement(tag) {
+      assert.equal(tag, 'canvas');
+      createCount++;
+      return {
+        width: 0,
+        height: 0,
+        getContext(kind) {
+          assert.equal(kind, '2d');
+          return mockCtx;
+        },
+      };
+    },
+  };
+
+  try {
+    resetStaticShipCache();
+    const first = getStaticShipCanvas();
+    const second = getStaticShipCanvas();
+    assert.ok(first);
+    assert.equal(first, second, 'getStaticShipCanvas must return the same cached canvas instance');
+    assert.equal(createCount, 1, 'Static 2.5D ship must be baked exactly ONCE');
+    assert.equal(first.width, 2400);
+    assert.equal(first.height, 1400);
+
+    // Run dynamic layer + room lights over full ship bounds with lights sabotage active
+    const sim = new AmongSunSimulation({
+      humans: [{ id: 'p1', name: 'Kaptan', colorId: 'red', hatId: 'none' }],
+      settings: { maxPlayers: 5, impostorCount: 1 },
+      forcedRoleForFirstHuman: 'impostor',
+    });
+    advance(sim, 4);
+    sim.sabotageCooldownUntil = 0;
+    sim.applyAction('p1', { type: 'sabotage', kind: 'lights' });
+    const view = sim.buildViewForPlayer('p1', false);
+    const fullBounds = { minX: 0, minY: 0, maxX: 2400, maxY: 1400 };
+    drawRoomCeilingLights(mockCtx, view, fullBounds);
+    drawDynamicShipDetails(mockCtx, view, fullBounds);
+  } finally {
+    resetStaticShipCache();
+    globalThis.document = prevDoc;
+  }
 });

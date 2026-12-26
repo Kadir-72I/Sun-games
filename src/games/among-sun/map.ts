@@ -78,17 +78,17 @@ export interface WaypointNode {
 }
 
 export const ROOMS: RoomDef[] = [
-  { id: 'reactor', name: 'Reaktör', rect: { x: 80, y: 490, w: 280, h: 420 }, floorColor: '#15202b', accentColor: '#38bdf8' },
-  { id: 'upper_engine', name: 'Üst Motor', rect: { x: 340, y: 120, w: 320, h: 280 }, floorColor: '#1c1f29', accentColor: '#f59e0b' },
-  { id: 'lower_engine', name: 'Alt Motor', rect: { x: 340, y: 1000, w: 320, h: 280 }, floorColor: '#1c1f29', accentColor: '#f59e0b' },
-  { id: 'security', name: 'Güvenlik', rect: { x: 470, y: 530, w: 240, h: 340 }, floorColor: '#171c26', accentColor: '#38bdf8' },
-  { id: 'medbay', name: 'Revir', rect: { x: 760, y: 150, w: 280, h: 310 }, floorColor: '#142628', accentColor: '#2dd4bf' },
-  { id: 'electrical', name: 'Elektrik', rect: { x: 760, y: 940, w: 280, h: 300 }, floorColor: '#1e1d18', accentColor: '#facc15' },
-  { id: 'cafeteria', name: 'Kafeterya', rect: { x: 1080, y: 120, w: 500, h: 440 }, floorColor: '#1b222c', accentColor: '#34d399' },
-  { id: 'storage', name: 'Depo', rect: { x: 1120, y: 860, w: 420, h: 420 }, floorColor: '#211c1a', accentColor: '#fb923c' },
-  { id: 'admin', name: 'Yönetim', rect: { x: 1580, y: 580, w: 300, h: 280 }, floorColor: '#172322', accentColor: '#4ade80' },
-  { id: 'weapons_o2', name: 'Silah & O₂', rect: { x: 1700, y: 140, w: 360, h: 320 }, floorColor: '#192229', accentColor: '#a78bfa' },
-  { id: 'navigation', name: 'Köprü', rect: { x: 2040, y: 500, w: 280, h: 400 }, floorColor: '#141f2e', accentColor: '#60a5fa' },
+  { id: 'reactor', name: 'Reaktör', rect: { x: 80, y: 490, w: 280, h: 420 }, floorColor: '#4A535E', accentColor: '#38bdf8' },
+  { id: 'upper_engine', name: 'Üst Motor', rect: { x: 340, y: 120, w: 320, h: 280 }, floorColor: '#58626E', accentColor: '#f59e0b' },
+  { id: 'lower_engine', name: 'Alt Motor', rect: { x: 340, y: 1000, w: 320, h: 280 }, floorColor: '#58626E', accentColor: '#f59e0b' },
+  { id: 'security', name: 'Güvenlik', rect: { x: 470, y: 530, w: 240, h: 340 }, floorColor: '#54606E', accentColor: '#38bdf8' },
+  { id: 'medbay', name: 'Revir', rect: { x: 760, y: 150, w: 280, h: 310 }, floorColor: '#D8EEE7', accentColor: '#2dd4bf' },
+  { id: 'electrical', name: 'Elektrik', rect: { x: 760, y: 940, w: 280, h: 300 }, floorColor: '#645654', accentColor: '#facc15' },
+  { id: 'cafeteria', name: 'Kafeterya', rect: { x: 1080, y: 120, w: 500, h: 440 }, floorColor: '#8EA0B2', accentColor: '#34d399' },
+  { id: 'storage', name: 'Depo', rect: { x: 1120, y: 860, w: 420, h: 420 }, floorColor: '#877868', accentColor: '#fb923c' },
+  { id: 'admin', name: 'Yönetim', rect: { x: 1580, y: 580, w: 300, h: 280 }, floorColor: '#54606E', accentColor: '#4ade80' },
+  { id: 'weapons_o2', name: 'Silah & O₂', rect: { x: 1700, y: 140, w: 360, h: 320 }, floorColor: '#637382', accentColor: '#a78bfa' },
+  { id: 'navigation', name: 'Köprü', rect: { x: 2040, y: 500, w: 280, h: 400 }, floorColor: '#5C6D80', accentColor: '#60a5fa' },
 ];
 
 export const ROOM_BY_ID: Record<RoomId, RoomDef> = Object.fromEntries(

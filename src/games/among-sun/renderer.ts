@@ -339,12 +339,16 @@ export function drawAstronaut(
     }
   }
 
-  // Soft layered ground shadow
+  // Soft layered ground shadow (crisp readability even on bright MedBay / Cafeteria decks)
   if (opts.alive) {
     const shScale = 1 - Math.abs(bounceY) * 0.025;
-    ctx.fillStyle = 'rgba(0,0,0,0.48)';
+    ctx.fillStyle = 'rgba(10, 15, 24, 0.28)';
     ctx.beginPath();
-    ctx.ellipse(0, 18.5, 17.5 * shScale, 6.4 * shScale, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, 19, 19.5 * shScale, 7.6 * shScale, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(8, 12, 20, 0.46)';
+    ctx.beginPath();
+    ctx.ellipse(0, 18.2, 15.5 * shScale, 5.6 * shScale, 0, 0, Math.PI * 2);
     ctx.fill();
   }
 
@@ -516,9 +520,9 @@ export function drawAstronaut(
     ctx.textAlign = 'center';
     const label = opts.name;
     const tw = ctx.measureText(label).width;
-    ctx.fillStyle = 'rgba(3, 7, 14, 0.8)';
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.28)';
-    ctx.lineWidth = 1;
+    ctx.fillStyle = 'rgba(8, 13, 24, 0.88)';
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.36)';
+    ctx.lineWidth = 1.2;
     ctx.beginPath();
     ctx.roundRect(-tw / 2 - 7, -45, tw + 14, 18, 6);
     ctx.fill();
@@ -945,26 +949,57 @@ export function renderAmongWorld(
   drawRoomCeilingLights(ctx, view, bounds);
   drawDynamicShipDetails(ctx, view, bounds);
 
-  // Highlight player's uncompleted task stations (hidden while Comms are sabotaged!)
+  // Highlight player's uncompleted task stations (crisp glowing frame + ring aligned on 2.5D consoles; hidden while Comms out!)
   if (!cameraOverride && !view.isSpectator && !view.commsSabotaged) {
     const pulse = 0.65 + 0.35 * Math.sin(view.simTime * 5);
     for (const t of view.myTasks) {
       if (t.completed) continue;
-      if (t.x < bounds.minX - 40 || t.x > bounds.maxX + 40 || t.y < bounds.minY - 40 || t.y > bounds.maxY + 40) {
+      if (t.x < bounds.minX - 48 || t.x > bounds.maxX + 48 || t.y < bounds.minY - 48 || t.y > bounds.maxY + 48) {
         continue;
       }
       ctx.save();
-      ctx.strokeStyle =
-        view.myTeam === 'crew'
-          ? `rgba(250, 204, 21, ${pulse})`
-          : `rgba(148, 163, 184, 0.35)`;
-      ctx.fillStyle =
-        view.myTeam === 'crew' ? `rgba(250, 204, 21, ${0.12 * pulse})` : 'transparent';
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.arc(t.x, t.y, 24 + pulse * 4, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
+      if (view.myTeam === 'crew') {
+        const isCircularPad = t.kind === 'medbay_scan' || t.kind === 'clear_asteroids';
+        const rad = isCircularPad ? 34 + pulse * 3 : 24 + pulse * 3;
+        // Soft warm amber halo
+        const halo = ctx.createRadialGradient(t.x, t.y, rad * 0.35, t.x, t.y, rad + 10);
+        halo.addColorStop(0, `rgba(250, 204, 21, ${(0.24 * pulse).toFixed(2)})`);
+        halo.addColorStop(1, 'rgba(250, 204, 21, 0)');
+        ctx.fillStyle = halo;
+        ctx.beginPath();
+        ctx.arc(t.x, t.y, rad + 10, 0, Math.PI * 2);
+        ctx.fill();
+
+        if (isCircularPad) {
+          // Dark contrast outline + bright golden ring aligned on circular scanner/radar
+          ctx.strokeStyle = 'rgba(18, 24, 34, 0.72)';
+          ctx.lineWidth = 5.4;
+          ctx.beginPath();
+          ctx.arc(t.x, t.y, rad, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.strokeStyle = `rgba(253, 224, 71, ${(0.82 + 0.18 * pulse).toFixed(2)})`;
+          ctx.lineWidth = 2.8;
+          ctx.stroke();
+        } else {
+          // Sleek rounded console highlight frame aligned cleanly over 2.5D terminals
+          const fw = 38 + pulse * 4;
+          const fh = 30 + pulse * 4;
+          ctx.strokeStyle = 'rgba(18, 24, 34, 0.72)';
+          ctx.lineWidth = 5;
+          ctx.beginPath();
+          ctx.roundRect(t.x - fw / 2, t.y - fh / 2, fw, fh, 8);
+          ctx.stroke();
+          ctx.strokeStyle = `rgba(253, 224, 71, ${(0.85 + 0.15 * pulse).toFixed(2)})`;
+          ctx.lineWidth = 2.6;
+          ctx.stroke();
+        }
+      } else {
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(t.x, t.y, 24 + pulse * 3, 0, Math.PI * 2);
+        ctx.stroke();
+      }
       ctx.restore();
     }
   }
@@ -1240,20 +1275,24 @@ export function renderAmongWorld(
       }
       ctx.closePath();
       ctx.fillStyle = lightsOut
-        ? `rgba(2, 4, 8, ${(0.94 + flicker).toFixed(2)})`
-        : 'rgba(3, 6, 12, 0.78)';
+        ? `rgba(4, 7, 14, ${(0.93 + flicker).toFixed(2)})`
+        : 'rgba(8, 13, 24, 0.72)';
       ctx.fill('evenodd');
 
+      // Keep the visible area crisp and brightly lit; feather only the outermost rim of visionRadius
       const grad = ctx.createRadialGradient(
         me.x,
         me.y,
-        visionRadius * 0.58,
+        visionRadius * (lightsOut ? 0.62 : 0.82),
         me.x,
         me.y,
         visionRadius,
       );
-      grad.addColorStop(0, 'rgba(3, 6, 12, 0)');
-      grad.addColorStop(1, lightsOut ? 'rgba(2, 4, 8, 0.9)' : 'rgba(3, 6, 12, 0.68)');
+      grad.addColorStop(0, 'rgba(8, 13, 24, 0)');
+      grad.addColorStop(
+        1,
+        lightsOut ? 'rgba(4, 7, 14, 0.88)' : 'rgba(8, 13, 24, 0.44)',
+      );
       ctx.fillStyle = grad;
       ctx.beginPath();
       ctx.arc(me.x, me.y, visionRadius, 0, Math.PI * 2);

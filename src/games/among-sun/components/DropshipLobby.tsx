@@ -684,8 +684,8 @@ export const DropshipLobby: React.FC<DropshipLobbyProps> = ({
         draw25DCabinCrate(ctx, 144, ty - 33, 42, 66, '#475569', '#1e293b', '#94a3b8');
       }
 
-      // 2.5D Outer Dropship Armor Silhouette with dark drop shadow
-      ctx.fillStyle = '#090e18';
+      // 2.5D Outer Dropship Armor Silhouette with crisp #141A22 border (harmonized with Skeld hull)
+      ctx.fillStyle = '#141A22';
       ctx.beginPath();
       ctx.moveTo(170, 88);
       ctx.lineTo(715, 88);
@@ -696,9 +696,9 @@ export const DropshipLobby: React.FC<DropshipLobbyProps> = ({
       ctx.closePath();
       ctx.fill();
 
-      ctx.fillStyle = '#2b3a4f';
-      ctx.strokeStyle = '#475569';
-      ctx.lineWidth = 3;
+      ctx.fillStyle = '#2B3440';
+      ctx.strokeStyle = '#536275';
+      ctx.lineWidth = 2.6;
       ctx.beginPath();
       ctx.moveTo(175, 92);
       ctx.lineTo(710, 92);
@@ -713,34 +713,41 @@ export const DropshipLobby: React.FC<DropshipLobbyProps> = ({
       // Side Glass Space Viewport Windows (North & South hull bays!)
       for (const wy of [99, 449]) {
         for (const wx of [340, 515]) {
-          ctx.fillStyle = '#030812';
-          ctx.strokeStyle = '#64748b';
+          ctx.fillStyle = '#050c18';
+          ctx.strokeStyle = '#6C7D90';
           ctx.lineWidth = 2;
           ctx.beginPath();
           ctx.roundRect(wx, wy, 92, 12, 4);
           ctx.fill();
           ctx.stroke();
           // Tiny rushing star streaks inside viewport glass
-          ctx.fillStyle = 'rgba(186, 230, 253, 0.72)';
+          ctx.fillStyle = 'rgba(186, 230, 253, 0.78)';
           const gx = wx + 8 + (((simTime * 120 + wx) % 72));
           ctx.fillRect(gx, wy + 5, 10, 1.8);
-          ctx.fillStyle = 'rgba(125, 211, 252, 0.18)';
+          ctx.fillStyle = 'rgba(125, 211, 252, 0.16)';
           ctx.fillRect(wx + 2, wy + 2, 88, 8);
         }
       }
 
-      // Cabin Interior Steel Deck Floor
+      // Cabin Interior Steel Deck Floor (Bright Skeld 2.5D Steel Palette!)
       ctx.save();
       ctx.beginPath();
       ctx.roundRect(CABIN.x, CABIN.y, CABIN.w, CABIN.h, 14);
       ctx.clip();
 
-      ctx.fillStyle = '#141d2b';
+      ctx.fillStyle = '#7A8B9C';
       ctx.fillRect(CABIN.x, CABIN.y, CABIN.w, CABIN.h);
 
-      // Brushed metal deck plates
-      ctx.strokeStyle = 'rgba(148, 163, 184, 0.08)';
-      ctx.lineWidth = 1.2;
+      // Alternating brushed steel deck plates
+      for (let gx = CABIN.x; gx < CABIN.x + CABIN.w; gx += 44) {
+        for (let gy = CABIN.y; gy < CABIN.y + CABIN.h; gy += 44) {
+          const alt = ((Math.floor((gx - CABIN.x) / 44) + Math.floor((gy - CABIN.y) / 44)) & 1) === 1;
+          ctx.fillStyle = alt ? '#6E7F90' : '#7A8B9C';
+          ctx.fillRect(gx, gy, 44, 44);
+        }
+      }
+      ctx.strokeStyle = '#576676';
+      ctx.lineWidth = 1.3;
       for (let gx = CABIN.x + 44; gx < CABIN.x + CABIN.w; gx += 44) {
         ctx.beginPath();
         ctx.moveTo(gx, CABIN.y);
@@ -754,49 +761,83 @@ export const DropshipLobby: React.FC<DropshipLobbyProps> = ({
         ctx.stroke();
       }
 
+      // Center Riveted Metal Grating Walkway Runner
+      ctx.fillStyle = '#586574';
+      ctx.fillRect(CABIN.x + 24, 248, CABIN.w - 48, 64);
+      ctx.strokeStyle = '#3F4A56';
+      ctx.lineWidth = 1.5;
+      for (let sx = CABIN.x + 32; sx < CABIN.x + CABIN.w - 28; sx += 11) {
+        ctx.beginPath();
+        ctx.moveTo(sx, 252);
+        ctx.lineTo(sx, 308);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = '#18202B';
+      ctx.lineWidth = 1.4;
+      ctx.strokeRect(CABIN.x + 24, 248, CABIN.w - 48, 64);
+
       // Center Yellow-Black Landing Bay Hazard Stripes
-      ctx.strokeStyle = 'rgba(250, 204, 21, 0.28)';
-      ctx.lineWidth = 4;
-      ctx.setLineDash([14, 12]);
+      ctx.strokeStyle = 'rgba(216, 166, 46, 0.55)';
+      ctx.lineWidth = 3.5;
+      ctx.setLineDash([14, 10]);
       ctx.strokeRect(CABIN.x + 90, CABIN.y + 82, CABIN.w - 180, CABIN.h - 150);
       ctx.setLineDash([]);
 
-      // 2.5D Top Interior Bevel Wall + Ambient Occlusion Shadow
-      ctx.fillStyle = '#2d3d54';
-      ctx.fillRect(CABIN.x, CABIN.y, CABIN.w, 20);
-      ctx.fillStyle = '#1e293b';
-      ctx.fillRect(CABIN.x, CABIN.y + 17, CABIN.w, 5);
-      const aoTop = ctx.createLinearGradient(CABIN.x, CABIN.y + 22, CABIN.x, CABIN.y + 48);
-      aoTop.addColorStop(0, 'rgba(0,0,0,0.45)');
-      aoTop.addColorStop(1, 'rgba(0,0,0,0)');
+      // 2.5D Thick North Front-Facing Wall (#4B5868 -> #3C4756) + Accent Stripe + Ambient Occlusion Shadow
+      const wallGrad = ctx.createLinearGradient(CABIN.x, CABIN.y, CABIN.x, CABIN.y + 30);
+      wallGrad.addColorStop(0, '#4B5868');
+      wallGrad.addColorStop(1, '#3C4756');
+      ctx.fillStyle = wallGrad;
+      ctx.fillRect(CABIN.x, CABIN.y, CABIN.w, 30);
+      ctx.fillStyle = '#38BDF8';
+      ctx.globalAlpha = 0.72;
+      ctx.fillRect(CABIN.x, CABIN.y + 22, CABIN.w, 3);
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = '#252E3A';
+      ctx.fillRect(CABIN.x, CABIN.y + 26, CABIN.w, 4);
+      // Warm wall sconce lamps on Dropship north wall
+      for (const lx of [315, 460, 605]) {
+        const cone = ctx.createRadialGradient(lx, CABIN.y + 34, 4, lx, CABIN.y + 52, 52);
+        cone.addColorStop(0, 'rgba(254, 243, 199, 0.30)');
+        cone.addColorStop(1, 'rgba(254, 243, 199, 0)');
+        ctx.fillStyle = cone;
+        ctx.beginPath();
+        ctx.arc(lx, CABIN.y + 44, 52, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#FEF3C7';
+        ctx.fillRect(lx - 9, CABIN.y + 10, 18, 4);
+      }
+      const aoTop = ctx.createLinearGradient(CABIN.x, CABIN.y + 30, CABIN.x, CABIN.y + 48);
+      aoTop.addColorStop(0, 'rgba(12, 18, 28, 0.42)');
+      aoTop.addColorStop(1, 'rgba(12, 18, 28, 0)');
       ctx.fillStyle = aoTop;
-      ctx.fillRect(CABIN.x, CABIN.y + 22, CABIN.w, 26);
+      ctx.fillRect(CABIN.x, CABIN.y + 30, CABIN.w, 18);
 
       // Subtle Floor Emblem Watermark
-      ctx.fillStyle = 'rgba(148, 163, 184, 0.13)';
-      ctx.font = '900 20px "Space Grotesk", Inter, sans-serif';
+      ctx.fillStyle = 'rgba(24, 34, 48, 0.28)';
+      ctx.font = '900 18px "Space Grotesk", Inter, sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText('SUN-01 DROPSHIP • KALKIŞ KABİNİ', 460, 294);
+      ctx.fillText('SUN-01 DROPSHIP • KALKIŞ KABİNİ', 460, 288);
       ctx.restore();
 
       // Cabin Crisp Inner Rim Border
-      ctx.strokeStyle = '#475569';
-      ctx.lineWidth = 3.5;
+      ctx.strokeStyle = '#18202B';
+      ctx.lineWidth = 3.2;
       ctx.beginPath();
       ctx.roundRect(CABIN.x, CABIN.y, CABIN.w, CABIN.h, 14);
       ctx.stroke();
 
       // 2.5D Passenger Bench Seats (Top & Bottom)
-      for (const by of [CABIN.y + 16, CABIN.y + CABIN.h - 36]) {
+      for (const by of [CABIN.y + 18, CABIN.y + CABIN.h - 36]) {
         for (const bx of [215, 595]) {
-          draw25DCabinCrate(ctx, bx, by, 108, 22, '#334155', '#1e293b', '#64748b');
+          draw25DCabinCrate(ctx, bx, by, 108, 22, '#6284A6', '#3E5773', '#8AB0D4');
         }
       }
 
-      // 2.5D Cargo Crates in Corners
-      draw25DCabinCrate(ctx, 200, 245, 44, 46, '#64748b', '#334155', '#94a3b8');
-      draw25DCabinCrate(ctx, 678, 205, 44, 44, '#78350f', '#451a03', '#fb923c');
-      draw25DCabinCrate(ctx, 678, 326, 44, 44, '#334155', '#0f172a', '#38bdf8');
+      // 2.5D Cargo Crates in Corners (matching Storage steel & wood crates)
+      draw25DCabinCrate(ctx, 200, 245, 44, 46, '#7E8E9E', '#576472', '#A6B6C6');
+      draw25DCabinCrate(ctx, 678, 205, 44, 44, '#B8834B', '#8C5F34', '#D9A773');
+      draw25DCabinCrate(ctx, 678, 326, 44, 44, '#53779C', '#36506C', '#7DD3FC');
 
       // === CENTRAL HOLOGRAPHIC CUSTOMIZE & SETTINGS LAPTOP STATION ===
       const nearPulse = nearLaptopRef.current ? 0.68 + 0.32 * Math.sin(simTime * 7) : 0.28;
