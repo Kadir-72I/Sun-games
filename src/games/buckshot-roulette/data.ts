@@ -176,6 +176,36 @@ export const BUCKSHOT_ACHIEVEMENTS = [
     name: 'Masadan Çal',
     desc: 'Adrenalin kullanarak rakibin tepsisinden eşya çal.',
   },
+  {
+    id: 'first_blood',
+    name: 'İlk Kan',
+    desc: 'Herhangi bir maçta rakibe ilk Dolu fişek isabetini kaydet.',
+  },
+  {
+    id: 'doctor_visit',
+    name: '200J Yeniden Doğuş',
+    desc: 'Klasik 1. veya 2. Turda düşüp Doktorun defibrilatörüyle masaya geri dön.',
+  },
+  {
+    id: 'russian_nerves',
+    name: 'Rus Siniri',
+    desc: 'Tek bir şarjörde arka arkaya 2 kez kendine Boş fişek sık.',
+  },
+  {
+    id: 'gambler_luck',
+    name: 'Kumarbaz Şansı',
+    desc: 'Süresi Geçmiş İlaç içip zehirlenmeden +2 Şarj iyileş.',
+  },
+  {
+    id: 'saboteur',
+    name: 'Ters Köşe',
+    desc: 'Polarite Çevirici kullandıktan hemen sonraki atışta rakibi Dolu fişekle vur.',
+  },
+  {
+    id: 'table_survivor',
+    name: 'Masa Sağ Kalanı',
+    desc: 'Ya Hep Ya Hiç modunda en az 2. Seti tamamlayıp hayatta kal.',
+  },
 ];
 
 export const DEALER_QUIPS = {

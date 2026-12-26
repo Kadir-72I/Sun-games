@@ -43,6 +43,7 @@ interface TableSceneProps {
   mpConnected?: boolean;
   mpRoom?: BuckshotRoomState | null;
   mpPlayerId?: string;
+  isLanGuest?: boolean;
   mpChat?: MpChatMessage[];
   emoteToast?: string | null;
   turnSecondsLeft?: number | null;
@@ -86,6 +87,7 @@ export const TableScene: React.FC<TableSceneProps> = ({
   mpConnected = true,
   mpRoom,
   mpPlayerId = '',
+  isLanGuest = false,
   mpChat = [],
   emoteToast,
   turnSecondsLeft,
@@ -153,6 +155,31 @@ export const TableScene: React.FC<TableSceneProps> = ({
     }
   }, [activeAimMode]);
 
+  // Immediately clear sticky hoveredItem / hoverLabel whenever turn shifts, aim opens, item resolves, or player gets hit!
+  useEffect(() => {
+    if (
+      !isMyTurn ||
+      activeAimMode ||
+      crateOpen ||
+      revivePhase !== 'none' ||
+      doctorRevivePhase !== 'none' ||
+      view.finished ||
+      view.showRackReveal
+    ) {
+      setHoveredItem(null);
+      setHoverLabel(null);
+    }
+  }, [
+    isMyTurn,
+    activeAimMode,
+    crateOpen,
+    revivePhase,
+    doctorRevivePhase,
+    view.finished,
+    view.showRackReveal,
+    view.animSeq,
+  ]);
+
   // Auto-fade private intel strip after ~4.8s (while keeping it hidden if already dismissed)
   const intelId = view.myIntel?.id ?? null;
   useEffect(() => {
@@ -210,6 +237,7 @@ export const TableScene: React.FC<TableSceneProps> = ({
         localAimDirection={localAimDirection}
         aimSelectMode={activeAimMode}
         aimPreviewTarget={activeAimMode ? aimPreviewTarget : 'none'}
+        busyAnimating={busyAnimating}
         ps1Mode={ps1Mode}
         flashKind={flashKind}
         ejectedShell={ejectedShell}
@@ -221,10 +249,14 @@ export const TableScene: React.FC<TableSceneProps> = ({
         onToggleAimMode={() => onSetAimSelectMode(!activeAimMode)}
         onShootTarget={fireAt}
         onUseItem={(idx) => {
+          setHoveredItem(null);
+          setHoverLabel(null);
           onSetAimSelectMode(false);
           onAction({ type: 'use_item', itemIndex: idx, targetSeat: oppSeat });
         }}
         onStealItem={(oppIdx) => {
+          setHoveredItem(null);
+          setHoverLabel(null);
           onSetAimSelectMode(false);
           onAction({ type: 'steal_item', opponentItemIndex: oppIdx, targetSeat: oppSeat });
         }}
@@ -506,13 +538,17 @@ export const TableScene: React.FC<TableSceneProps> = ({
           <span className="text-[#d8d4c8]/30">•</span>
           <span className="text-[#9cb8cf] font-bold">● {view.revealedLoadout.blank} BOŞ</span>
           <span className="text-[#d8d4c8]/25">|</span>
-          <button
-            type="button"
-            onClick={onDismissRack}
-            className="px-2.5 py-0.5 border border-[#c88a3b]/60 text-[#f3dfb8] hover:bg-[#c88a3b]/20 transition cursor-pointer"
-          >
-            [ NAMLUYA SÜR — BOŞLUK ]
-          </button>
+          {isLanGuest || isSpectator ? (
+            <span className="text-[#c88a3b]/85 tracking-[0.14em]">HOST ŞARJÖRÜ SÜRÜYOR...</span>
+          ) : (
+            <button
+              type="button"
+              onClick={onDismissRack}
+              className="px-2.5 py-0.5 border border-[#c88a3b]/60 text-[#f3dfb8] hover:bg-[#c88a3b]/20 transition cursor-pointer"
+            >
+              [ NAMLUYA SÜR — BOŞLUK ]
+            </button>
+          )}
         </div>
       )}
 

@@ -25,6 +25,8 @@ export interface BuckshotMpCallbacks {
   onChat?: (msg: MpChatMessage) => void;
   onEmote?: (ev: MpEmoteEvent) => void;
   onClientAction?: (fromId: string, action: BuckshotPlayerAction) => void;
+  onCrateReady?: (fromId: string) => void;
+  onRequestSync?: (targetPlayerId: string, seat?: SeatIndex) => void;
   onHostView?: (view: PublicBuckshotView) => void;
   onOpponentLeft?: (msg: string) => void;
   onPing?: (ms: number) => void;
@@ -39,6 +41,12 @@ export class BuckshotMpClient {
   private reconnectTimer: number | null = null;
   private closed = false;
   private pendingJoin: {
+    code: string;
+    name: string;
+    password?: string;
+    spectator?: boolean;
+  } | null = null;
+  private lastRoomJoin: {
     code: string;
     name: string;
     password?: string;
@@ -115,6 +123,7 @@ export class BuckshotMpClient {
       (norm === localHost && !this.customHost);
     const upperCode = code.trim().toUpperCase();
     this.lastJoinName = name;
+    this.lastRoomJoin = { code: upperCode, name, password, spectator };
     this.pendingJoin = { code: upperCode, name, password, spectator };
     if (same && this.ws?.readyState === WebSocket.OPEN) {
       this.pendingJoin = null;
@@ -156,6 +165,9 @@ export class BuckshotMpClient {
       this.cleanup();
       this.cb.onClose?.();
       if (!this.closed) {
+        if (this.lastRoomJoin) {
+          this.pendingJoin = { ...this.lastRoomJoin };
+        }
         this.reconnectTimer = window.setTimeout(() => this.openSocket(), 1800);
       }
     };
@@ -210,11 +222,27 @@ export class BuckshotMpClient {
         );
       } else if (t === 'spectator_joined' && msg.room) {
         this.pendingJoin = null;
-        this.cb.onSpectatorJoined?.(msg.room as BuckshotRoomState);
+        const room = msg.room as BuckshotRoomState;
+        this.lastRoomJoin = {
+          code: room.code,
+          name: this.lastRoomJoin?.name ?? this.lastJoinName,
+          password: this.lastRoomJoin?.password ?? '',
+          spectator: true,
+        };
+        this.cb.onSpectatorJoined?.(room);
       } else if (t === 'room_state' && msg.room) {
         this.pendingJoin = null;
         const room = msg.room as BuckshotRoomState;
         this.hostId = room.hostId;
+        const me = room.players.find((p) => p.id === this.playerId);
+        if (me) {
+          this.lastRoomJoin = {
+            code: room.code,
+            name: me.name,
+            password: this.lastRoomJoin?.password ?? '',
+            spectator: false,
+          };
+        }
         this.expectedPeers = Math.max(0, room.players.filter((p) => p.id !== this.playerId && p.connected).length);
         this.cb.onRoomState?.(room);
       } else if (t === 'match_start' && msg.room) {
@@ -232,6 +260,8 @@ export class BuckshotMpClient {
       } else if (t === 'rtc_signal' && typeof msg.fromId === 'string' && msg.signal) {
         void this.p2p.handleSignal(msg.fromId, msg.signal as P2PSignalPayload);
       } else if (t === 'kicked' || t === 'room_closed') {
+        this.lastRoomJoin = null;
+        this.pendingJoin = null;
         this.cb.onKicked?.(String(msg.message ?? 'Masadan çıkarıldın.'));
       } else if (t === 'chat') {
         this.cb.onChat?.({
@@ -250,6 +280,11 @@ export class BuckshotMpClient {
         });
       } else if (t === 'client_action' && typeof msg.fromId === 'string') {
         this.cb.onClientAction?.(msg.fromId, msg.action as BuckshotPlayerAction);
+      } else if (t === 'crate_ready' && typeof msg.fromId === 'string') {
+        this.cb.onCrateReady?.(msg.fromId);
+      } else if (t === 'request_sync' && typeof msg.targetPlayerId === 'string') {
+        const seat = typeof msg.seat === 'number' ? (msg.seat as SeatIndex) : undefined;
+        this.cb.onRequestSync?.(msg.targetPlayerId, seat);
       } else if (t === 'host_view' && msg.view) {
         this.cb.onHostView?.(msg.view as PublicBuckshotView);
       } else if (t === 'opponent_left') {
@@ -297,6 +332,7 @@ export class BuckshotMpClient {
   joinRoom(code: string, name: string, password = '', spectator = false): void {
     const upper = code.trim().toUpperCase();
     this.lastJoinName = name;
+    this.lastRoomJoin = { code: upper, name, password, spectator };
     this.pendingJoin = { code: upper, name, password, spectator };
     this.send({
       type: spectator ? 'join_spectator' : 'join_room',
@@ -354,6 +390,10 @@ export class BuckshotMpClient {
     this.send({ type: 'client_action', action });
   }
 
+  sendCrateReady(): void {
+    this.send({ type: 'crate_ready' });
+  }
+
   sendHostView(view: PublicBuckshotView, targetPlayerId?: string): void {
     const raw = JSON.stringify({ type: 'host_view', view });
     if (targetPlayerId && targetPlayerId !== '__SPECTATORS__') {
@@ -370,6 +410,7 @@ export class BuckshotMpClient {
 
   leaveRoom(): void {
     this.pendingJoin = null;
+    this.lastRoomJoin = null;
     this.p2p.closeAll();
     this.hostId = '';
     this.expectedPeers = 0;
@@ -408,6 +449,7 @@ export class BuckshotMpClient {
   disconnect(): void {
     this.closed = true;
     this.pendingJoin = null;
+    this.lastRoomJoin = null;
     this.p2p.closeAll();
     this.cleanup();
   }

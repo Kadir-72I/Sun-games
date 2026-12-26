@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { coreAudio } from '../../engine/audio';
 import { consumePendingInvite, type MpChatMessage } from '../../engine/mpUtils';
 import type { GameComponentProps } from '../../engine/types';
 import { useParty } from '../../portal/PartyContext';
@@ -48,7 +49,7 @@ export const BuckshotGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
     itemId: ItemId;
   } | null>(null);
   const [muted, setMuted] = useState(buckshotAudio.muted);
-  const [clubDroneOn, setClubDroneOn] = useState(false);
+  const [clubDroneOn, setClubDroneOn] = useState(true);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [newlyUnlockedAchievements, setNewlyUnlockedAchievements] = useState<string[]>([]);
 
@@ -78,6 +79,21 @@ export const BuckshotGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
   const crateSeqRef = useRef(1);
   const crateQueueRef = useRef<CrateQueueEntry[]>([]);
   const aimSelectModeRef = useRef(false);
+  const guestCrateReadyRef = useRef<Set<string>>(new Set());
+  const rackOpenedAtRef = useRef<number>(0);
+  const [guestReadyTick, setGuestReadyTick] = useState(0);
+  const localMatchStatsRef = useRef({
+    liveHits: 0,
+    selfBlanks: 0,
+    consecutiveSelfBlanks: 0,
+    maxConsecutiveSelfBlanks: 0,
+    sawedDoubleHit: false,
+    usedAdrenalineSteal: false,
+    doctorRevived: false,
+    expiredMedicineHealed: false,
+    inverterArmedForShot: false,
+    saboteurHit: false,
+  });
   const timersRef = useRef<number[]>([]);
 
   mpRoomRef.current = mpRoom;
@@ -119,13 +135,51 @@ export const BuckshotGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
     [scheduleTimer],
   );
 
+  const resetLocalMatchStats = useCallback(() => {
+    localMatchStatsRef.current = {
+      liveHits: 0,
+      selfBlanks: 0,
+      consecutiveSelfBlanks: 0,
+      maxConsecutiveSelfBlanks: 0,
+      sawedDoubleHit: false,
+      usedAdrenalineSteal: false,
+      doctorRevived: false,
+      expiredMedicineHealed: false,
+      inverterArmedForShot: false,
+      saboteurHit: false,
+    };
+  }, []);
+
+  // Keep Buckshot audio mute button & cloud saves synced with portal events!
+  useEffect(() => {
+    const unsubAudio = coreAudio.subscribe((s) => {
+      setMuted(s.muted);
+    });
+    const onSaveUpdated = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ gameId?: string }>).detail;
+      if (!detail?.gameId || detail.gameId === '*' || detail.gameId === 'buckshot-roulette') {
+        setSave(loadBuckshotSave());
+      }
+    };
+    window.addEventListener('sun-games-save-updated', onSaveUpdated);
+    return () => {
+      unsubAudio();
+      window.removeEventListener('sun-games-save-updated', onSaveUpdated);
+    };
+  }, []);
+
   // Trigger audio + visual effects when a PublicBuckshotView updates (works identically for Solo, Host, and LAN Guest!)
   const playViewDeltaEffects = useCallback(
     (prev: PublicBuckshotView | null, next: PublicBuckshotView, sawedBefore = false) => {
       if (next.animSeq === prevAnimSeqRef.current) return;
       prevAnimSeqRef.current = next.animSeq;
 
+      const stats = localMatchStatsRef.current;
+
       if (next.anim === 'doctor_revive') {
+        setLocalAimDirection('neutral');
+        setAimSelectMode(false);
+        stats.doctorRevived = true;
         buckshotAudio.playDoctorFlatlineRevive();
         setDoctorRevivePhase('flatline');
         scheduleTimer(() => setDoctorRevivePhase('shock'), 1250);
@@ -135,17 +189,26 @@ export const BuckshotGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
       }
 
       if (next.anim === 'stage_clear' || next.awaitingCashOutChoice) {
+        setLocalAimDirection('neutral');
+        setAimSelectMode(false);
         buckshotAudio.playBriefcaseOpen();
       }
 
       // New shell rack revealed -> check if new items arrived for mySeat so we open the 3D Item Crate!
       if (next.showRackReveal && (!prev || !prev.showRackReveal || next.anim === 'rack_reveal')) {
+        setLocalAimDirection('neutral');
+        setAimSelectMode(false);
+        stats.consecutiveSelfBlanks = 0;
+        stats.inverterArmedForShot = false;
+        guestCrateReadyRef.current.clear();
+        rackOpenedAtRef.current = Date.now();
+
         const myItemsNow = next.seats[next.mySeat].items;
         const sameStage =
           prev && prev.stage === next.stage && prev.setNumber === next.setNumber;
         const prevCount = sameStage ? prev.seats[next.mySeat].items.length : 0;
 
-        if (myItemsNow.length > prevCount) {
+        if (myItemsNow.length > prevCount && !next.isSpectator) {
           const incoming: CrateQueueEntry[] = [];
           for (let idx = prevCount; idx < myItemsNow.length; idx++) {
             incoming.push({ slotIndex: idx, itemId: myItemsNow[idx] });
@@ -153,6 +216,9 @@ export const BuckshotGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
           setCrateQueue(incoming);
           buckshotAudio.playCrateOpen();
         } else {
+          if (next.mode === 'pvp_lan' && !engineRef.current && !next.isSpectator) {
+            mpClientRef.current?.sendCrateReady();
+          }
           const count = Math.min(8, next.revealedLoadout.live + next.revealedLoadout.blank);
           for (let i = 0; i < count; i++) {
             buckshotAudio.playShellInsert(i);
@@ -162,6 +228,8 @@ export const BuckshotGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
       }
 
       if (next.anim === 'loading_shells') {
+        setLocalAimDirection('neutral');
+        setAimSelectMode(false);
         const count = Math.min(8, next.revealedLoadout.live + next.revealedLoadout.blank);
         for (let i = 0; i < count; i++) {
           buckshotAudio.playShellInsert(i);
@@ -171,21 +239,25 @@ export const BuckshotGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
       }
 
       if (next.anim === 'saw_barrel') {
+        setLocalAimDirection('neutral');
         buckshotAudio.playSawBarrel();
         return;
       }
 
       if (next.anim === 'cuff_target') {
+        setLocalAimDirection('neutral');
         buckshotAudio.playHandcuffs();
         return;
       }
 
       if (next.anim === 'life_support_cut') {
+        setLocalAimDirection('neutral');
         buckshotAudio.playDefibCut();
         return;
       }
 
       if (next.anim === 'eject_shell') {
+        setLocalAimDirection('neutral');
         buckshotAudio.playBeerOpen();
         const latestEj = next.ejectedHistory[next.ejectedHistory.length - 1];
         setFlashKind('eject');
@@ -198,7 +270,16 @@ export const BuckshotGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
       }
 
       if (next.anim === 'use_item') {
+        setLocalAimDirection('neutral');
         const fx = next.lastItemFx;
+        if (fx && fx.actorSeat === next.mySeat) {
+          if (fx.stolenFromSeat !== undefined) stats.usedAdrenalineSteal = true;
+          if (fx.itemId === 'inverter') stats.inverterArmedForShot = true;
+          if (fx.itemId === 'expired_medicine' && fx.outcome === 'heal') {
+            const prevHp = prev?.seats[next.mySeat]?.hp ?? 0;
+            if (next.seats[next.mySeat].hp - prevHp >= 2) stats.expiredMedicineHealed = true;
+          }
+        }
         if (fx?.itemId === 'magnifying_glass') {
           buckshotAudio.playMagnifier(fx.outcome === 'live');
         } else if (fx?.itemId === 'burner_phone') {
@@ -225,13 +306,26 @@ export const BuckshotGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
       }
 
       if (next.anim === 'fire_live' && next.lastShotOutcome) {
-        const aimDir = next.lastShotOutcome.target === next.mySeat ? 'self' : 'opponent';
+        const outcome = next.lastShotOutcome;
+        if (outcome.shooter === next.mySeat) {
+          stats.consecutiveSelfBlanks = 0;
+          if (outcome.target !== next.mySeat) {
+            stats.liveHits += 1;
+            if ((sawedBefore || outcome.damage >= 2) && outcome.damage >= 2) {
+              stats.sawedDoubleHit = true;
+            }
+            if (stats.inverterArmedForShot) stats.saboteurHit = true;
+          }
+          stats.inverterArmedForShot = false;
+        }
+
+        const aimDir = outcome.target === next.mySeat ? 'self' : 'opponent';
         setLocalAimDirection(aimDir);
         setFlashKind('live');
         setEjectedShell('live');
         setScreenShake(true);
-        const hitMe = next.lastShotOutcome.target === next.mySeat;
-        buckshotAudio.playLiveBlast(sawedBefore || next.lastShotOutcome.damage >= 2);
+        const hitMe = outcome.target === next.mySeat;
+        buckshotAudio.playLiveBlast(sawedBefore || outcome.damage >= 2);
 
         // Signature Buckshot Roulette 80ms Impact Flash -> CRT Static Tear -> EKG -> 200J Defibrillator Shock -> Eyelid Recovery!
         if (hitMe) {
@@ -249,10 +343,8 @@ export const BuckshotGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
         }
 
         // If Stage 3 wire cut triggered simultaneously, layer a defib cut spark right after!
-        const prevCut =
-          (prev?.seats[0].lifeSupportCut ? 1 : 0) + (prev?.seats[1].lifeSupportCut ? 1 : 0);
-        const nextCut =
-          (next.seats[0].lifeSupportCut ? 1 : 0) + (next.seats[1].lifeSupportCut ? 1 : 0);
+        const prevCut = prev ? prev.seats.filter((s) => s.lifeSupportCut).length : 0;
+        const nextCut = next.seats.filter((s) => s.lifeSupportCut).length;
         if (nextCut > prevCut) {
           scheduleTimer(() => buckshotAudio.playDefibCut(), 360);
         }
@@ -269,7 +361,22 @@ export const BuckshotGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
       }
 
       if (next.anim === 'fire_blank' && next.lastShotOutcome) {
-        const aimDir = next.lastShotOutcome.target === next.mySeat ? 'self' : 'opponent';
+        const outcome = next.lastShotOutcome;
+        if (outcome.shooter === next.mySeat) {
+          stats.inverterArmedForShot = false;
+          if (outcome.target === next.mySeat) {
+            stats.selfBlanks += 1;
+            stats.consecutiveSelfBlanks += 1;
+            stats.maxConsecutiveSelfBlanks = Math.max(
+              stats.maxConsecutiveSelfBlanks,
+              stats.consecutiveSelfBlanks,
+            );
+          } else {
+            stats.consecutiveSelfBlanks = 0;
+          }
+        }
+
+        const aimDir = outcome.target === next.mySeat ? 'self' : 'opponent';
         setLocalAimDirection(aimDir);
         setFlashKind('blank');
         setEjectedShell('blank');
@@ -284,65 +391,88 @@ export const BuckshotGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
     [scheduleTimer],
   );
 
-  // Persist stats & unlock achievements when a match concludes
-  const recordMatchCompletion = useCallback(
-    (finalView: PublicBuckshotView) => {
-      if (matchRecordedRef.current) return;
-      matchRecordedRef.current = true;
+  // Persist stats & unlock all 12 achievements when a match concludes (works for Solo, Host, AND LAN Guest!)
+  const recordMatchCompletion = useCallback((finalView: PublicBuckshotView) => {
+    if (matchRecordedRef.current) return;
+    matchRecordedRef.current = true;
 
-      const eng = engineRef.current;
-      const won = finalView.winnerSeat === finalView.mySeat;
-      buckshotAudio.playVictory(won);
+    const eng = engineRef.current;
+    const localStats = localMatchStatsRef.current;
+    const won = finalView.winnerSeat === finalView.mySeat;
+    buckshotAudio.playVictory(won);
 
-      setSave((prev) => {
-        const next: BuckshotSaveData = {
-          ...prev,
-          matchesPlayed: prev.matchesPlayed + 1,
-          classicWins:
-            prev.classicWins + (finalView.mode === 'classic' && won ? 1 : 0),
-          bestCashOut:
-            finalView.mode === 'double_or_nothing' && won
-              ? Math.max(prev.bestCashOut, finalView.cashPot)
-              : prev.bestCashOut,
-          highestDoubleSet:
-            finalView.mode === 'double_or_nothing'
-              ? Math.max(prev.highestDoubleSet, finalView.setNumber)
-              : prev.highestDoubleSet,
-          totalLiveHits: prev.totalLiveHits + (eng?.statsTracker.liveHitsThisMatch ?? 0),
-          totalSelfBlanks: prev.totalSelfBlanks + (eng?.statsTracker.selfBlanksThisMatch ?? 0),
-          unlockedAchievements: [...prev.unlockedAchievements],
-        };
+    const liveHits = Math.max(eng?.statsTracker.liveHitsThisMatch ?? 0, localStats.liveHits);
+    const selfBlanks = Math.max(eng?.statsTracker.selfBlanksThisMatch ?? 0, localStats.selfBlanks);
+    const maxConsecSelfBlanks = Math.max(
+      eng?.statsTracker.maxConsecutiveSelfBlanks ?? 0,
+      localStats.maxConsecutiveSelfBlanks,
+    );
+    const sawedDouble = Boolean(eng?.statsTracker.sawedDoubleHit || localStats.sawedDoubleHit);
+    const stoleItem = Boolean(eng?.statsTracker.usedAdrenalineSteal || localStats.usedAdrenalineSteal);
+    const doctorRevived = Boolean(
+      eng?.statsTracker.doctorRevived || localStats.doctorRevived || (finalView.revivalCount ?? 0) > 0,
+    );
+    const expHealed = Boolean(
+      eng?.statsTracker.expiredMedicineHealed || localStats.expiredMedicineHealed,
+    );
+    const saboteurHit = Boolean(eng?.statsTracker.saboteurHit || localStats.saboteurHit);
 
-        const unlockedNow: string[] = [];
-        const tryUnlock = (id: string, cond: boolean) => {
-          if (cond && !next.unlockedAchievements.includes(id)) {
-            next.unlockedAchievements.push(id);
-            unlockedNow.push(id);
-          }
-        };
+    setSave((prev) => {
+      const next: BuckshotSaveData = {
+        ...prev,
+        matchesPlayed: prev.matchesPlayed + 1,
+        classicWins: prev.classicWins + (finalView.mode === 'classic' && won ? 1 : 0),
+        bestCashOut:
+          finalView.mode === 'double_or_nothing' && won
+            ? Math.max(prev.bestCashOut, finalView.cashPot)
+            : prev.bestCashOut,
+        highestDoubleSet:
+          finalView.mode === 'double_or_nothing'
+            ? Math.max(prev.highestDoubleSet, finalView.setNumber)
+            : prev.highestDoubleSet,
+        totalLiveHits: prev.totalLiveHits + liveHits,
+        totalSelfBlanks: prev.totalSelfBlanks + selfBlanks,
+        unlockedAchievements: [...prev.unlockedAchievements],
+      };
 
-        tryUnlock('beat_dealer', finalView.mode === 'classic' && won);
-        tryUnlock('cold_nerves', (eng?.statsTracker.selfBlanksThisMatch ?? 0) >= 4);
-        tryUnlock('sawed_execution', Boolean(eng?.statsTracker.sawedDoubleHit));
-        tryUnlock(
-          'high_roller',
-          finalView.mode === 'double_or_nothing' && finalView.cashedOut && finalView.cashPot >= 140_000,
-        );
-        tryUnlock(
-          'millionaire',
-          finalView.mode === 'double_or_nothing' && finalView.cashedOut && finalView.cashPot >= 500_000,
-        );
-        tryUnlock('thief', Boolean(eng?.statsTracker.usedAdrenalineSteal));
-
-        if (unlockedNow.length > 0) {
-          setNewlyUnlockedAchievements(unlockedNow);
+      const unlockedNow: string[] = [];
+      const tryUnlock = (id: string, cond: boolean) => {
+        if (cond && !next.unlockedAchievements.includes(id)) {
+          next.unlockedAchievements.push(id);
+          unlockedNow.push(id);
         }
-        saveBuckshotData(next);
-        return next;
-      });
-    },
-    [],
-  );
+      };
+
+      tryUnlock('beat_dealer', finalView.mode === 'classic' && won);
+      tryUnlock('cold_nerves', selfBlanks >= 4);
+      tryUnlock('sawed_execution', sawedDouble);
+      tryUnlock(
+        'high_roller',
+        finalView.mode === 'double_or_nothing' && finalView.cashedOut && finalView.cashPot >= 140_000,
+      );
+      tryUnlock(
+        'millionaire',
+        finalView.mode === 'double_or_nothing' && finalView.cashedOut && finalView.cashPot >= 500_000,
+      );
+      tryUnlock('thief', stoleItem);
+      tryUnlock('first_blood', liveHits >= 1);
+      tryUnlock('doctor_visit', doctorRevived);
+      tryUnlock('russian_nerves', maxConsecSelfBlanks >= 2);
+      tryUnlock('gambler_luck', expHealed);
+      tryUnlock('saboteur', saboteurHit);
+      tryUnlock(
+        'table_survivor',
+        finalView.mode === 'double_or_nothing' &&
+          (finalView.setNumber >= 2 && (won || finalView.cashedOut || finalView.setNumber >= 3)),
+      );
+
+      if (unlockedNow.length > 0) {
+        setNewlyUnlockedAchievements(unlockedNow);
+      }
+      saveBuckshotData(next);
+      return next;
+    });
+  }, []);
 
   // Broadcast seat-masked PublicBuckshotView to every non-host player + spectators
   const broadcastMpViews = useCallback((eng: BuckshotEngine) => {
@@ -389,13 +519,6 @@ export const BuckshotGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
       const eng = engineRef.current;
       if (!eng || eng.state.finished) return;
 
-      // Play specific item SFX for items that don't have a distinct anim enum
-      if (action.type === 'use_item') {
-        const itemId: ItemId | undefined = eng.state.seats[actorSeat].items[action.itemIndex];
-        if (itemId === 'inverter') buckshotAudio.playInverter();
-        if (itemId === 'adrenaline') buckshotAudio.playAdrenaline();
-      }
-
       if (action.type === 'shoot') {
         setBusyAnimating(true);
         const mySeat: SeatIndex = 0;
@@ -417,7 +540,10 @@ export const BuckshotGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
             showNotice(res.msg);
           }
           syncFromEngine(prevSnap, sawedBefore);
-          scheduleTimer(() => setBusyAnimating(false), 680);
+          scheduleTimer(() => {
+            setBusyAnimating(false);
+            setLocalAimDirection('neutral');
+          }, 680);
         }, 380);
         return;
       }
@@ -506,6 +632,8 @@ export const BuckshotGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
         matchRecordedRef.current = false;
         matchEndNotifiedRef.current = false;
         prevAnimSeqRef.current = 0;
+        resetLocalMatchStats();
+        guestCrateReadyRef.current.clear();
         setNewlyUnlockedAchievements([]);
         setLocalAimDirection('neutral');
         setAimSelectMode(false);
@@ -546,6 +674,25 @@ export const BuckshotGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
           if (sender) {
             runAuthoritativeAction(sender.seat, action);
           }
+        }
+      },
+      onCrateReady: (fromId) => {
+        guestCrateReadyRef.current.add(fromId);
+        setGuestReadyTick((n) => n + 1);
+      },
+      onRequestSync: (targetPlayerId, seat) => {
+        const eng = engineRef.current;
+        if (!eng || eng.state.mode !== 'pvp_lan' || !mpClientRef.current) return;
+        if (targetPlayerId === '__SPECTATORS__') {
+          mpClientRef.current.sendHostView(eng.toPublicView(0, true), '__SPECTATORS__');
+          return;
+        }
+        const targetSeat =
+          seat ?? mpRoomRef.current?.players.find((p) => p.id === targetPlayerId)?.seat;
+        if (targetSeat !== undefined) {
+          mpClientRef.current.sendHostView(eng.toPublicView(targetSeat), targetPlayerId);
+        } else {
+          broadcastMpViews(eng);
         }
       },
       onHostView: (guestView) => {
@@ -600,10 +747,10 @@ export const BuckshotGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
 
     return () => {
       clearTimers();
-      buckshotAudio.stopClubDrone();
+      buckshotAudio.dispose();
       client.disconnect();
     };
-  }, [clearTimers, playViewDeltaEffects, recordMatchCompletion, runAuthoritativeAction, scheduleTimer, syncFromEngine]);
+  }, [broadcastMpViews, clearTimers, playViewDeltaEffects, recordMatchCompletion, resetLocalMatchStats, runAuthoritativeAction, scheduleTimer, syncFromEngine]);
 
   // Keep focusedOppSeat pointed at a living opponent whenever seats update
   useEffect(() => {
@@ -666,6 +813,7 @@ export const BuckshotGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
       clearTimers();
       matchRecordedRef.current = false;
       prevAnimSeqRef.current = 0;
+      resetLocalMatchStats();
       setNewlyUnlockedAchievements([]);
       setLocalAimDirection('neutral');
       setAimSelectMode(false);
@@ -701,6 +849,10 @@ export const BuckshotGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
         itemId: pulled.itemId,
       });
       if (rest.length === 0) {
+        // Notify LAN Host when Guest finishes unpacking crate!
+        if (!engineRef.current) {
+          mpClientRef.current?.sendCrateReady();
+        }
         // Once the last item is placed, play shell insert sounds as the shell rack opens!
         scheduleTimer(() => {
           const eng = engineRef.current;
@@ -740,16 +892,32 @@ export const BuckshotGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
     }
     // Only authoritative engine owner auto-dismisses the rack
     if (!engineRef.current) return;
+
+    // In LAN PvP, wait for connected guests to unpack their crates (or fall back safely after 8s!)
+    const connectedGuests =
+      view.mode === 'pvp_lan' && mpRoom
+        ? mpRoom.players.filter((p) => p.id !== mpPlayerId && p.connected)
+        : [];
+    const allGuestsReady =
+      connectedGuests.length === 0 ||
+      connectedGuests.every((g) => guestCrateReadyRef.current.has(g.id));
+
+    const elapsed = Date.now() - rackOpenedAtRef.current;
+    const delayMs = allGuestsReady ? 2800 : Math.max(1200, 8000 - elapsed);
     const t = window.setTimeout(() => {
       handleDismissRack();
-    }, 2800);
+    }, delayMs);
     return () => window.clearTimeout(t);
   }, [
     screen,
+    view?.mode,
     view?.showRackReveal,
     view?.animSeq,
     crateQueue.length,
     doctorRevivePhase,
+    mpRoom,
+    mpPlayerId,
+    guestReadyTick,
     handleDismissRack,
   ]);
 
@@ -908,6 +1076,7 @@ export const BuckshotGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
         if (aimSelectModeRef.current) {
           ev.preventDefault();
           setAimSelectMode(false);
+          setLocalAimDirection('neutral');
           return;
         }
         if (view.awaitingStealTarget) {
@@ -976,25 +1145,23 @@ export const BuckshotGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
   const handleToggleMute = () => {
     const nextMuted = buckshotAudio.toggleMute();
     setMuted(nextMuted);
-    if (nextMuted) setClubDroneOn(false);
   };
 
-  // Reactive dynamic club music mood synced with game stage & sudden-death wire cut!
+  // Reactive 3-state hybrid MP3 music synced with lobby, normal table, and sudden-death / Double or Nothing!
   useEffect(() => {
-    if (!clubDroneOn || muted) return;
+    if (!clubDroneOn || muted) {
+      buckshotAudio.setMusicMood('off');
+      return;
+    }
     if (screen !== 'table' || !view) {
       buckshotAudio.setMusicMood('lobby');
       return;
     }
     const anyCut = view.seats.some((s) => s.lifeSupportCut);
-    if (anyCut) {
+    if (anyCut || view.mode === 'double_or_nothing') {
       buckshotAudio.setMusicMood('sudden_death');
-    } else if (view.stage >= 3 || view.mode === 'double_or_nothing') {
-      buckshotAudio.setMusicMood('round3');
-    } else if (view.stage === 2) {
-      buckshotAudio.setMusicMood('round2');
     } else {
-      buckshotAudio.setMusicMood('round1');
+      buckshotAudio.setMusicMood('table');
     }
   }, [clubDroneOn, muted, screen, view?.stage, view?.mode, view?.seats]);
 
@@ -1004,11 +1171,10 @@ export const BuckshotGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
       setClubDroneOn(false);
     } else {
       if (buckshotAudio.muted) {
-        buckshotAudio.toggleMute();
-        setMuted(false);
+        const nextMuted = buckshotAudio.toggleMute();
+        setMuted(nextMuted);
       }
       setClubDroneOn(true);
-      buckshotAudio.setMusicMood(screen === 'table' ? 'round2' : 'lobby');
     }
   };
 
@@ -1064,6 +1230,7 @@ export const BuckshotGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
         mpConnected={mpConnected}
         mpRoom={mpRoom}
         mpPlayerId={mpPlayerId}
+        isLanGuest={view.mode === 'pvp_lan' && !engineRef.current}
         mpChat={mpChat}
         emoteToast={emoteToast}
         turnSecondsLeft={turnSecondsLeft}
@@ -1073,6 +1240,7 @@ export const BuckshotGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
         onSetAimSelectMode={(next) => {
           setAimSelectMode(next);
           if (next) buckshotAudio.playAimCock();
+          else setLocalAimDirection('neutral');
         }}
         onPullFromCrate={handlePullFromCrate}
         onPullAllFromCrate={handlePullAllFromCrate}

@@ -28,11 +28,18 @@ export class BuckshotEngine {
   private nextSeq = 1;
   // Dealer AI private memory of shells learned via Magnifying Glass / Burner Phone / Inverter
   private aiKnownShells = new Map<number, ShellType>();
+  private aiUsedPhoneThisTurn = false;
   public statsTracker = {
     selfBlanksThisMatch: 0,
+    consecutiveSelfBlanks: 0,
+    maxConsecutiveSelfBlanks: 0,
     liveHitsThisMatch: 0,
     sawedDoubleHit: false,
     usedAdrenalineSteal: false,
+    doctorRevived: false,
+    expiredMedicineHealed: false,
+    inverterArmedForShot: false,
+    saboteurHit: false,
   };
   private pvpBestOf3 = true;
   private stageWins: number[] = [0, 0];
@@ -168,6 +175,9 @@ export class BuckshotEngine {
     this.state.lastShotOutcome = null;
     this.state.lastItemFx = null;
     this.state.dealerMood = stageNum === 3 ? 'grin' : 'calm';
+    this.aiUsedPhoneThisTurn = false;
+    this.statsTracker.consecutiveSelfBlanks = 0;
+    this.statsTracker.inverterArmedForShot = false;
     this.pushLog(`${cfg.title} başladı (${cfg.maxHp} Şarj).`, 'warn');
     this.loadNewRack(cfg.itemsPerReload, cfg.minShells, cfg.maxShells, cfg.title, cfg.subtitle);
   }
@@ -221,6 +231,9 @@ export class BuckshotEngine {
     this.state.privateIntel = null;
     this.state.awaitingStealTarget = false;
     this.aiKnownShells.clear();
+    this.aiUsedPhoneThisTurn = false;
+    this.statsTracker.consecutiveSelfBlanks = 0;
+    this.statsTracker.inverterArmedForShot = false;
 
     // Deal new tactical items into 8-slot table trays (Classic: 5 iconic items; DoN/LAN: all 9 items!)
     const itemPool = this.state.mode === 'classic' ? CLASSIC_ITEM_IDS : ALL_ITEM_IDS;
@@ -267,6 +280,59 @@ export class BuckshotEngine {
       if (this.state.seats[idx] && this.state.seats[idx].hp > 0) return idx;
     }
     return fromSeat;
+  }
+
+  /**
+   * Advances turn clockwise from `fromSeat` to the next living uncuffed seat,
+   * safely handling 3-4P consecutive handcuff chains and consistently resetting cuffedImmunity.
+   */
+  private advanceTurnFrom(
+    fromSeat: SeatIndex,
+    fallbackHeadline?: string,
+  ): { nextSeat: SeatIndex; skippedNames: string[] } {
+    const st = this.state;
+    const fromPlayer = st.seats[fromSeat];
+    if (fromPlayer) fromPlayer.cuffedImmunity = false;
+    this.aiUsedPhoneThisTurn = false;
+
+    const skippedNames: string[] = [];
+    const maxChecks = st.seats.length;
+    let cursor = fromSeat;
+    let chosenSeat: SeatIndex | null = null;
+
+    for (let i = 0; i < maxChecks; i++) {
+      const candidate = this.getNextAliveSeat(cursor);
+      const candState = st.seats[candidate];
+      if (!candState || candState.hp <= 0) break;
+
+      if (candState.handcuffed) {
+        candState.handcuffed = false;
+        candState.cuffedImmunity = true;
+        skippedNames.push(candState.name);
+        this.pushLog(`⛓ ${candState.name} kelepçeli olduğu için sırasını kaybetti!`, 'warn');
+        cursor = candidate;
+        continue;
+      }
+
+      chosenSeat = candidate;
+      break;
+    }
+
+    if (chosenSeat === null) {
+      chosenSeat = this.getNextAliveSeat(fromSeat);
+    }
+
+    st.turnSeat = chosenSeat;
+    const nextOwner = st.seats[chosenSeat];
+    if (skippedNames.length > 0) {
+      st.statusHeadline = `KELEPÇE KİLİDİ! ${skippedNames.join(', ')} PAS GEÇTİ!`;
+      st.statusSubline = `Sıra ${nextOwner.name} oyuncusuna geçti!`;
+    } else if (fallbackHeadline) {
+      st.statusHeadline = `${fallbackHeadline} SIRA: ${nextOwner.name}`;
+      st.statusSubline =
+        st.turnSeat === 0 ? DEALER_QUIPS.yourTurn : DEALER_QUIPS.dealerTurn;
+    }
+    return { nextSeat: chosenSeat, skippedNames };
   }
 
   private resolveOpponentSeat(actorSeat: SeatIndex, preferred?: SeatIndex): SeatIndex {
@@ -529,6 +595,9 @@ export class BuckshotEngine {
       if (me.isAi && this.aiKnownShells.has(0)) {
         this.aiKnownShells.set(0, flipped);
       }
+      if (actorSeat === 0) {
+        this.statsTracker.inverterArmedForShot = true;
+      }
       if (st.privateIntel && st.privateIntel.seat === actorSeat && st.privateIntel.shellOffset === 0) {
         st.privateIntel = {
           seat: actorSeat,
@@ -550,6 +619,7 @@ export class BuckshotEngine {
     }
 
     if (itemId === 'burner_phone') {
+      if (me.isAi) this.aiUsedPhoneThisTurn = true;
       if (st.chamber.length <= 1) {
         setItemFx();
         st.privateIntel = {
@@ -599,6 +669,9 @@ export class BuckshotEngine {
         } else {
           const prev = me.hp;
           me.hp = Math.min(me.maxHp, me.hp + 2);
+          if (actorSeat === 0 && me.hp - prev >= 2) {
+            this.statsTracker.expiredMedicineHealed = true;
+          }
           st.statusHeadline = `ŞANSLI HAP! +${me.hp - prev} ŞARJ!`;
           st.statusSubline = `${me.name} Süresi Geçmiş İlaçtan sağ çıktı (${me.hp}/${me.maxHp}).`;
           this.pushLog(`${me.name} Süresi Geçmiş İlaç ile +${me.hp - prev} Şarj kazandı!`, 'item');
@@ -613,7 +686,16 @@ export class BuckshotEngine {
         this.pushLog(`${me.name} Süresi Geçmiş İlaçtan zehirlendi (-1 Şarj)!`, 'live');
         this.checkSuddenDeathWires();
         if (me.hp <= 0) {
-          this.handleSeatZeroHp(actorSeat);
+          const stageEnded = this.handleSeatZeroHp(actorSeat);
+          if (!stageEnded) {
+            // 3-4P LAN: dead player eliminated by poison -> pass turn cleanly to next living uncuffed seat!
+            this.advanceTurnFrom(actorSeat, `${me.name} ZEHİRDEN ELENDİ!`);
+            if (st.chamber.length === 0) {
+              this.loadNewRack();
+              return { ok: true, reloaded: true };
+            }
+            this.bumpAnim('use_item');
+          }
           return { ok: true };
         }
         this.bumpAnim('use_item');
@@ -663,9 +745,14 @@ export class BuckshotEngine {
 
     if (shell === 'live') {
       target.hp = Math.max(0, target.hp - damage);
-      if (shooterSeat === 0 && targetSeat === 1) {
-        this.statsTracker.liveHitsThisMatch += 1;
-        if (wasSawed && damage >= 2) this.statsTracker.sawedDoubleHit = true;
+      if (shooterSeat === 0) {
+        this.statsTracker.consecutiveSelfBlanks = 0;
+        if (targetSeat !== 0) {
+          this.statsTracker.liveHitsThisMatch += 1;
+          if (wasSawed && damage >= 2) this.statsTracker.sawedDoubleHit = true;
+          if (this.statsTracker.inverterArmedForShot) this.statsTracker.saboteurHit = true;
+        }
+        this.statsTracker.inverterArmedForShot = false;
       }
       st.dealerMood = targetSeat === 1 ? 'hurt' : 'grin';
       this.bumpAnim('fire_live');
@@ -675,8 +762,18 @@ export class BuckshotEngine {
       );
       this.checkSuddenDeathWires();
     } else {
-      if (shooterSeat === 0 && isSelf) {
-        this.statsTracker.selfBlanksThisMatch += 1;
+      if (shooterSeat === 0) {
+        this.statsTracker.inverterArmedForShot = false;
+        if (isSelf) {
+          this.statsTracker.selfBlanksThisMatch += 1;
+          this.statsTracker.consecutiveSelfBlanks += 1;
+          this.statsTracker.maxConsecutiveSelfBlanks = Math.max(
+            this.statsTracker.maxConsecutiveSelfBlanks,
+            this.statsTracker.consecutiveSelfBlanks,
+          );
+        } else {
+          this.statsTracker.consecutiveSelfBlanks = 0;
+        }
       }
       st.dealerMood = isSelf && shooterSeat === 0 ? 'angry' : 'calm';
       this.bumpAnim('fire_blank');
@@ -704,31 +801,17 @@ export class BuckshotEngine {
       // 3-4 player table continues with remaining survivors!
     }
 
-    // Determine next living turn seat clockwise (handling Self-Blank & Handcuffs!)
-    const nextSeat = this.getNextAliveSeat(shooterSeat);
-    const nextPlayer = st.seats[nextSeat];
-
+    // Determine next living turn seat clockwise (handling Self-Blank & 3-4P Handcuff chains cleanly!)
     if (keptTurnOnSelfBlank && shooter.hp > 0) {
+      shooter.cuffedImmunity = false;
+      this.aiUsedPhoneThisTurn = false;
       st.turnSeat = shooterSeat;
       st.statusHeadline = `BOŞ FİŞEK! ${shooter.name} DEVAM EDİYOR!`;
       st.statusSubline = 'Kendine boş sıktığın için sıra hala sende!';
-    } else if (nextPlayer.handcuffed) {
-      nextPlayer.handcuffed = false;
-      nextPlayer.cuffedImmunity = true;
-      const afterSkipped = this.getNextAliveSeat(nextSeat);
-      st.turnSeat = afterSkipped;
-      st.statusHeadline = `KELEPÇE KİLİDİ! ${nextPlayer.name} PAS GEÇTİ!`;
-      st.statusSubline = `Sıra ${st.seats[afterSkipped].name} oyuncusuna geçti!`;
-      this.pushLog(`⛓ ${nextPlayer.name} kelepçeli olduğu için sırasını kaybetti!`, 'warn');
     } else {
-      shooter.cuffedImmunity = false;
-      st.turnSeat = nextSeat;
-      st.statusHeadline =
-        shell === 'live'
-          ? `DOLU VURUŞ (-${damage})! SIRA: ${nextPlayer.name}`
-          : `BOŞ FİŞEK! SIRA: ${nextPlayer.name}`;
-      st.statusSubline =
-        st.turnSeat === 0 ? DEALER_QUIPS.yourTurn : DEALER_QUIPS.dealerTurn;
+      const headlinePrefix =
+        shell === 'live' ? `DOLU VURUŞ (-${damage})!` : 'BOŞ FİŞEK!';
+      this.advanceTurnFrom(shooterSeat, headlinePrefix);
     }
 
     // Reload if chamber is now empty!
@@ -803,6 +886,7 @@ export class BuckshotEngine {
     if (fallenSeat === 0) {
       if (st.stage < 3) {
         st.revivalCount += 1;
+        this.statsTracker.doctorRevived = true;
         this.pushLog(`⚡ ${st.stage}. Turda düştün — Doktor seni defibrilatörle canlandırdı!`, 'warn');
         this.setupStage(st.stage, true);
         st.statusHeadline = 'DOKTOR SENİ GERİ GETİRDİ!';
@@ -896,8 +980,8 @@ export class BuckshotEngine {
       }
     }
 
-    // 2. Use Burner Phone early if >= 2 shells remain and future unknown
-    if (!knownCurrent && totalLeft >= 2) {
+    // 2. Use Burner Phone at most ONCE per turn if >= 2 shells remain and future unknown (never waste 2 phones in one turn!)
+    if (!knownCurrent && totalLeft >= 2 && !this.aiUsedPhoneThisTurn) {
       const phoneIdx = findItem('burner_phone');
       if (phoneIdx >= 0) return { type: 'use_item', itemIndex: phoneIdx };
     }
@@ -971,7 +1055,7 @@ export class BuckshotEngine {
     return { type: 'shoot', targetSeat: Math.random() < 0.6 ? 0 : 1 };
   }
 
-  /** Produces a player-specific view that NEVER leaks secret chamber order or opponent's private intel! */
+  /** Produces a player-specific view that NEVER leaks secret chamber order or opponent/spectator private intel! */
   public toPublicView(forSeat: SeatIndex, isSpectator = false): PublicBuckshotView {
     const st = this.state;
     const maskedItemFx = st.lastItemFx
@@ -980,8 +1064,7 @@ export class BuckshotEngine {
           outcome:
             (st.lastItemFx.itemId === 'magnifying_glass' ||
               st.lastItemFx.itemId === 'burner_phone') &&
-            st.lastItemFx.actorSeat !== forSeat &&
-            !isSpectator
+            (isSpectator || st.lastItemFx.actorSeat !== forSeat)
               ? undefined
               : st.lastItemFx.outcome,
         }

@@ -325,13 +325,13 @@ export const AtmosphereOverlay: React.FC<AtmosphereOverlayProps> = ({
         />
       )}
 
-      {/* Room-wide warm amber muzzle blast flash */}
+      {/* Subtle warm amber muzzle blast flash (never washes out the dark cellar!) */}
       {muzzleFlash && !hitImpactFlash && (
         <div
-          className="pointer-events-none absolute inset-0 z-40 bg-amber-100/22 transition-opacity duration-100"
+          className="pointer-events-none absolute inset-0 z-40 bg-amber-100/10 transition-opacity duration-100"
           style={{
             boxShadow:
-              'inset 10px 0 32px rgba(200,138,59,0.38), inset -10px 0 32px rgba(184,51,42,0.34)',
+              'inset 10px 0 28px rgba(200,138,59,0.28), inset -10px 0 28px rgba(184,51,42,0.24)',
           }}
         />
       )}

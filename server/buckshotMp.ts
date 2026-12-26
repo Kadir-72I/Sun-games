@@ -396,6 +396,10 @@ export function attachBuckshotRoomServer(
           broadcastRoom(room);
           if (room.inGame) {
             sendJson(ws, { type: 'match_start', room: serializeRoom(room), spectator: true });
+            const host = room.players.find((p) => p.id === room.hostId && p.connected);
+            if (host) {
+              sendJson(host.ws, { type: 'request_sync', targetPlayerId: '__SPECTATORS__' });
+            }
           }
           return;
         }
@@ -413,6 +417,14 @@ export function attachBuckshotRoomServer(
             socketToRoom.set(ws, { room, playerId: disc.id, isSpectator: false });
             sendJson(ws, { type: 'welcome', playerId: disc.id, localHost: lanDiscovery.getLocalHostAddress() });
             sendJson(ws, { type: 'match_start', room: serializeRoom(room), reconnected: true });
+            const host = room.players.find((p) => p.id === room.hostId && p.connected);
+            if (host && host.id !== disc.id) {
+              sendJson(host.ws, {
+                type: 'request_sync',
+                targetPlayerId: disc.id,
+                seat: disc.seat,
+              });
+            }
             broadcastRoom(room);
             return;
           }
@@ -590,6 +602,14 @@ export function attachBuckshotRoomServer(
         const host = room.players.find((p) => p.id === room.hostId && p.connected);
         if (host && host.id !== curId) {
           sendJson(host.ws, { type: 'client_action', fromId: curId, action: msg.action });
+        }
+        return;
+      }
+
+      if (type === 'crate_ready') {
+        const host = room.players.find((p) => p.id === room.hostId && p.connected);
+        if (host && host.id !== curId) {
+          sendJson(host.ws, { type: 'crate_ready', fromId: curId });
         }
         return;
       }

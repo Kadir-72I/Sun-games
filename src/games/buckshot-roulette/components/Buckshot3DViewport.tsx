@@ -23,6 +23,7 @@ interface Buckshot3DViewportProps {
   localAimDirection: 'neutral' | 'opponent' | 'self';
   aimSelectMode: boolean;
   aimPreviewTarget?: 'none' | 'opponent' | 'self';
+  busyAnimating?: boolean;
   ps1Mode?: boolean;
   flashKind: 'none' | 'live' | 'blank' | 'eject';
   ejectedShell: ShellType | null;
@@ -98,6 +99,7 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
   localAimDirection,
   aimSelectMode,
   aimPreviewTarget = 'none',
+  busyAnimating = false,
   ps1Mode = false,
   flashKind,
   ejectedShell,
@@ -122,6 +124,7 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
     localAimDirection,
     aimSelectMode,
     aimPreviewTarget,
+    busyAnimating,
     ps1Mode,
     flashKind,
     ejectedShell,
@@ -142,6 +145,7 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
     localAimDirection,
     aimSelectMode,
     aimPreviewTarget,
+    busyAnimating,
     ps1Mode,
     flashKind,
     ejectedShell,
@@ -358,9 +362,14 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
     crateSpot.position.set(0, 0.44, 0.22);
     scene.add(crateSpot);
 
-    const muzzleLight = new THREE.PointLight(0xff8c24, 0, 5.5, 1.3);
+    const muzzleLight = new THREE.PointLight(0xff8c24, 0, 3.4, 1.8);
     muzzleLight.position.set(0, 0.22, 0);
     scene.add(muzzleLight);
+
+    // Local short-range spark light strictly beside the severed defibrillator cables (never washes out the room!)
+    const wireSparkLight = new THREE.PointLight(0x38d389, 0, 1.1, 2.2);
+    wireSparkLight.position.set(0.79, 0.20, -0.20);
+    scene.add(wireSparkLight);
 
     // ================= LIVE CRT MONOCHROME CANVAS TEXTURE =================
     const crtCanvas = document.createElement('canvas');
@@ -434,6 +443,7 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
     const activeFlyingItems: FlyingItemAnim[] = [];
     let activeItemAnim: ActiveItemChoreography | null = null;
     let wireCutCloseupTimer = 0;
+    let wireSparkTimer = 0;
 
     // 3D shell revealed physically inside the open shotgun bolt during Magnifying Glass inspection!
     const peekShellGroup = new THREE.Group();
@@ -486,6 +496,25 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
 
     const prepGlb = (root: THREE.Object3D, fileName = '') => {
       const isInverter = fileName === 'item_inverter.glb';
+      const isShotgun = fileName === 'shotgun.glb' || fileName === 'shotgun_sawed.glb';
+      if (isShotgun) {
+        // Close the subtle visual seam between StockBody / Buttpad / PistolGrip and the steel Receiver
+        const stockBody = root.getObjectByName('StockBody');
+        const buttpad = root.getObjectByName('Buttpad');
+        const pistolGrip = root.getObjectByName('PistolGrip');
+        if (stockBody) {
+          stockBody.position.x += 0.036;
+          stockBody.position.y += 0.010;
+        }
+        if (buttpad) {
+          buttpad.position.x += 0.036;
+          buttpad.position.y += 0.010;
+        }
+        if (pistolGrip) {
+          pistolGrip.position.x += 0.016;
+          pistolGrip.position.y += 0.012;
+        }
+      }
       root.traverse((child) => {
         if ((child as THREE.Mesh).isMesh) {
           child.castShadow = true;
@@ -738,11 +767,17 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
       if ((cutMask & 1) && !(prevCutMaskRef.current & 1)) {
         vfx.spawnSparks(new THREE.Vector3(0.76, 0.18, -0.20), 0x34d399, 24, 2.2);
         vfx.spawnSparks(new THREE.Vector3(0.76, 0.18, -0.20), 0xfef08a, 16, 1.8);
+        wireSparkLight.color.setHex(0x38d389);
+        wireSparkLight.position.set(0.76, 0.20, -0.20);
+        wireSparkTimer = 0.65;
         wireCutCloseupTimer = 1.25;
       }
       if ((cutMask & 2) && !(prevCutMaskRef.current & 2)) {
         vfx.spawnSparks(new THREE.Vector3(0.83, 0.18, -0.20), 0xf87171, 24, 2.2);
         vfx.spawnSparks(new THREE.Vector3(0.83, 0.18, -0.20), 0xfef08a, 16, 1.8);
+        wireSparkLight.color.setHex(0xf59e0b);
+        wireSparkLight.position.set(0.83, 0.20, -0.20);
+        wireSparkTimer = 0.65;
         wireCutCloseupTimer = 1.25;
       }
       prevCutMaskRef.current = cutMask;
@@ -1053,6 +1088,13 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
       pointerNormY = pointer.y;
 
       const p = propsRef.current;
+      if (!p.canInteract && p.crateQueue.length === 0) {
+        hoveredTag = null;
+        renderer.domElement.style.cursor = 'default';
+        p.onHoverItem(null);
+        p.onHoverLabel(null);
+        return;
+      }
       const hit = findInteractiveHit();
       hoveredTag = hit;
 
@@ -1133,8 +1175,16 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
       }
     };
 
+    const onPointerLeave = () => {
+      hoveredTag = null;
+      renderer.domElement.style.cursor = 'default';
+      propsRef.current.onHoverItem(null);
+      propsRef.current.onHoverLabel(null);
+    };
+
     renderer.domElement.addEventListener('pointermove', onPointerMove);
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
+    renderer.domElement.addEventListener('pointerleave', onPointerLeave);
 
     const onResize = () => {
       if (!container) return;
@@ -1202,6 +1252,13 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
       const isDealerTurn = v.turnSeat === oppSeat && !v.finished && !v.showRackReveal;
 
       if (wireCutCloseupTimer > 0) wireCutCloseupTimer = Math.max(0, wireCutCloseupTimer - dt);
+      if (wireSparkTimer > 0) {
+        wireSparkTimer = Math.max(0, wireSparkTimer - dt);
+        const burst = (wireSparkTimer / 0.65) * (0.5 + Math.random() * 0.8);
+        wireSparkLight.intensity = burst * 3.1;
+      } else if (wireSparkLight.intensity > 0.01) {
+        wireSparkLight.intensity = 0;
+      }
 
       // Periodic CRT hazard blink redraw when cables are cut
       const blinkNow = Math.floor(t * 2.5) % 2 === 0;
@@ -1233,8 +1290,8 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
 
       muzzleLight.intensity = THREE.MathUtils.lerp(
         muzzleLight.intensity,
-        p.flashKind === 'live' ? 24.0 : 0.0,
-        p.flashKind === 'live' ? 0.75 : 0.22,
+        p.flashKind === 'live' && wireCutCloseupTimer <= 0 ? 11.5 : 0.0,
+        p.flashKind === 'live' ? 0.72 : 0.28,
       );
       recoilKick = Math.max(0, recoilKick - dt * 3.6);
 
@@ -1361,15 +1418,67 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
         }
       }
 
-      // === RESOLVE EFFECTIVE AIM STATE (Player Aiming, Self-Aim Dread, or Dealer Aiming) ===
-      const dealerAimingAtPlayer = isDealerTurn && p.localAimDirection === 'self';
-      const dealerAimingAtSelf = isDealerTurn && p.localAimDirection === 'opponent';
-      const playerAimSelf =
-        (!isDealerTurn && p.localAimDirection === 'self') ||
-        (p.aimSelectMode && p.aimPreviewTarget === 'self');
-      const playerAimOpponent =
-        (!isDealerTurn && p.localAimDirection === 'opponent') ||
-        (p.aimSelectMode && p.aimPreviewTarget !== 'self');
+      // === SINGLE-SOURCE-OF-TRUTH SHOTGUN POSE STATE MACHINE ===
+      // Guarantees the shotgun ALWAYS returns to table_rest/table_back whenever player is not actively aiming or firing!
+      type ShotgunPoseState =
+        | 'table_rest'
+        | 'table_back'
+        | 'loading'
+        | 'magnifier_peek'
+        | 'aim_opponent'
+        | 'aim_self'
+        | 'dealer_hold_player'
+        | 'dealer_hold_self';
+
+      const isPlayerHoldingGun =
+        !crateOpen &&
+        !showBriefcase &&
+        !v.showRackReveal &&
+        !shellLoadState.active &&
+        !isMagnifierPeek &&
+        !v.finished &&
+        !v.awaitingStealTarget &&
+        p.canInteract &&
+        p.aimSelectMode;
+
+      const isPlayerFiringShot =
+        !crateOpen &&
+        !showBriefcase &&
+        !v.showRackReveal &&
+        !shellLoadState.active &&
+        !isDealerTurn &&
+        Boolean(p.busyAnimating) &&
+        p.localAimDirection !== 'neutral';
+
+      const isPlayerAiming = isPlayerHoldingGun || isPlayerFiringShot;
+
+      const dealerAimingAtPlayer =
+        isDealerTurn && !crateOpen && !v.showRackReveal && p.localAimDirection === 'self';
+      const dealerAimingAtSelf =
+        isDealerTurn && !crateOpen && !v.showRackReveal && p.localAimDirection === 'opponent';
+
+      let shotgunState: ShotgunPoseState = 'table_rest';
+      if (showBriefcase || crateOpen || v.showRackReveal) {
+        shotgunState = 'table_back';
+      } else if (isMagnifierPeek) {
+        shotgunState = 'magnifier_peek';
+      } else if (shellLoadState.active) {
+        shotgunState = 'loading';
+      } else if (dealerAimingAtPlayer) {
+        shotgunState = 'dealer_hold_player';
+      } else if (dealerAimingAtSelf) {
+        shotgunState = 'dealer_hold_self';
+      } else if (isPlayerAiming) {
+        const aimingSelf = isPlayerFiringShot
+          ? p.localAimDirection === 'self'
+          : p.aimPreviewTarget === 'self';
+        shotgunState = aimingSelf ? 'aim_self' : 'aim_opponent';
+      } else {
+        shotgunState = 'table_rest';
+      }
+
+      const playerAimSelf = shotgunState === 'aim_self';
+      const playerAimOpponent = shotgunState === 'aim_opponent';
 
       // 3-4 Player LAN horizontal seat camera shift (-1 / 0 / +1)
       let lanShift = 0;
@@ -1390,7 +1499,7 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
         camTargetPos.set(0.46, 0.62, 0.72);
         camTargetLook.set(0.84, 0.20, -0.22);
         targetFov = 40;
-      } else if (isMagnifierPeek && activeItemAnim?.isPlayer) {
+      } else if (shotgunState === 'magnifier_peek' && activeItemAnim?.isPlayer) {
         // Close-up straight into shotgun ejection port so red/blue shell is physically readable in 3D!
         camTargetPos.set(0.02, 0.44, 0.56);
         camTargetLook.set(shotgunPivot.position.x - 0.01, shotgunPivot.position.y + 0.11, shotgunPivot.position.z);
@@ -1403,18 +1512,18 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
         camTargetPos.set(-0.14, 0.88, 1.44);
         camTargetLook.set(-0.08, 0.34, 0.15);
         targetFov = 46;
-      } else if (dealerAimingAtPlayer) {
+      } else if (shotgunState === 'dealer_hold_player') {
         // Dealer pointing dark shotgun bore directly into your face!
         camTargetPos.set(0.0, 0.96, 1.72);
         camTargetLook.set(0.0, 0.36, -0.35);
         targetFov = 45;
-      } else if (playerAimSelf) {
-        // Maximum dread: shotgun turned 180 deg straight at your own face/chin!
-        camTargetPos.set(0.0, 0.90, 1.56);
-        camTargetLook.set(0.01, 0.42, 0.56);
+      } else if (shotgunState === 'aim_self') {
+        // Maximum dread: shotgun turned a TRUE 180 deg so dark muzzle bore & front sight stare right into camera!
+        camTargetPos.set(0.0, 0.86, 1.58);
+        camTargetLook.set(0.01, 0.54, 0.72);
         targetFov = 42;
-        targetRoll = -0.025 + Math.sin(t * 14) * 0.004;
-      } else if (playerAimOpponent) {
+        targetRoll = -0.028 + Math.sin(t * 15) * 0.005;
+      } else if (shotgunState === 'aim_opponent') {
         // Reference first-person right-shoulder aiming pose toward Dealer!
         camTargetPos.set(0.08 + lanShift * 0.14, 0.91, 1.45);
         camTargetLook.set(0.0 + lanShift * 0.12, 0.44, -0.78);
@@ -1470,7 +1579,7 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
         camera.rotateZ(camCurRoll);
       }
 
-      // 7. REALISTIC FIRST-PERSON SHOTGUN POSES & HEAVY RECOIL!
+      // 7. SINGLE-SOURCE SHOTGUN POSES & HEAVY RECOIL!
       let targetGunX = 0.0;
       let targetGunY = 0.003;
       let targetGunZ = -0.32;
@@ -1478,45 +1587,45 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
       let targetGunRotY = 0;
       let targetGunRotZ = 0;
 
-      if (showBriefcase || crateOpen || v.showRackReveal) {
+      if (shotgunState === 'table_back') {
         targetGunZ = -0.34;
         targetGunY = 0.004;
-      } else if (isMagnifierPeek) {
-        // Hold shotgun tilted slightly toward player camera so open bolt + 3D shell gleam clearly!
+      } else if (shotgunState === 'magnifier_peek') {
         targetGunX = 0.0;
         targetGunY = 0.09;
         targetGunZ = -0.18;
         targetGunRotX = 0.24;
         targetGunRotY = 0.08;
-      } else if (shellLoadState.active) {
+      } else if (shotgunState === 'loading') {
         targetGunY = 0.22 + loadHandPulse * 0.015;
         targetGunZ = -0.22;
         targetGunRotY = 0.18;
-      } else if (dealerAimingAtPlayer) {
+      } else if (shotgunState === 'dealer_hold_player') {
         // Dealer points dark bore straight up toward player camera!
         targetGunX = -0.02;
         targetGunY = 0.36;
         targetGunZ = -0.24 - recoilKick * 0.14;
         targetGunRotY = -Math.PI / 2;
         targetGunRotZ = 0.18 + recoilKick * 0.20;
-      } else if (dealerAimingAtSelf) {
+      } else if (shotgunState === 'dealer_hold_self') {
         // Dealer turns barrel toward himself!
         targetGunX = 0.02;
         targetGunY = 0.36;
         targetGunZ = -0.38 + recoilKick * 0.12;
         targetGunRotY = Math.PI / 2;
         targetGunRotZ = 0.14 + recoilKick * 0.18;
-      } else if (playerAimSelf) {
-        // Dramatic 180-deg self-aim: dark muzzle bore tilted upward straight into player's face/chin with nervous tremor!
-        const tremorX = Math.sin(t * 21.0) * 0.0045;
-        const tremorY = Math.cos(t * 17.5) * 0.0045;
+      } else if (shotgunState === 'aim_self') {
+        // Dramatic TRUE 180-deg self-aim: MuzzleAnchor sits ~0.36m in front of camera lens (zero near-plane clipping!)
+        // Dark bore hole & front sight bead stare straight at player's chin/eyes with visible nervous tremor!
+        const tremorX = Math.sin(t * 22.0) * 0.0065 + Math.cos(t * 37.0) * 0.0025;
+        const tremorY = Math.cos(t * 18.5) * 0.0065;
         targetGunX = 0.02 + tremorX;
-        targetGunY = 0.48 + tremorY;
-        targetGunZ = 0.92 - recoilKick * 0.16;
-        targetGunRotY = -Math.PI / 2 + 0.05;
-        targetGunRotZ = 0.38 + recoilKick * 0.24;
-        targetGunRotX = 0.03;
-      } else if (playerAimOpponent) {
+        targetGunY = 0.44 + tremorY;
+        targetGunZ = 0.60 - recoilKick * 0.14;
+        targetGunRotY = -Math.PI / 2 + 0.04;
+        targetGunRotZ = 0.34 + recoilKick * 0.24;
+        targetGunRotX = 0.02;
+      } else if (shotgunState === 'aim_opponent') {
         // Reference first-person right-lower shoulder aiming pose toward Dealer's chest/face!
         const swayX = Math.sin(t * 2.2) * 0.005 + Math.sin(t * 13.0) * 0.0018;
         const swayY = Math.cos(t * 1.9) * 0.0045;
@@ -1526,12 +1635,15 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
         targetGunRotY = Math.PI / 2 + 0.17;
         targetGunRotZ = 0.06 + recoilKick * 0.24;
         targetGunRotX = -0.04;
-      } else if (hoveredTag?.kind === 'shotgun' && p.canInteract) {
-        targetGunY = 0.045;
-        targetGunZ = -0.24;
+      } else {
+        // table_rest: cleanly grounded on the table mat (subtle hover lift only when directly hovered & interactive)
+        if (hoveredTag?.kind === 'shotgun' && p.canInteract) {
+          targetGunY = 0.042;
+          targetGunZ = -0.24;
+        }
       }
 
-      const gunDamp = 1 - Math.exp(-10.5 * dt);
+      const gunDamp = 1 - Math.exp(-(shotgunState === 'aim_self' ? 8.5 : 10.5) * dt);
       shotgunPivot.position.x = THREE.MathUtils.lerp(shotgunPivot.position.x, targetGunX, gunDamp);
       shotgunPivot.position.y = THREE.MathUtils.lerp(shotgunPivot.position.y, targetGunY, gunDamp);
       shotgunPivot.position.z = THREE.MathUtils.lerp(shotgunPivot.position.z, targetGunZ, gunDamp);
@@ -1751,6 +1863,7 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
       resizeObs.disconnect();
       renderer.domElement.removeEventListener('pointermove', onPointerMove);
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
+      renderer.domElement.removeEventListener('pointerleave', onPointerLeave);
       vfx.dispose();
       crtTexture.dispose();
       crtScreenMat.dispose();

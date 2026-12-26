@@ -18,6 +18,7 @@ export const CLIENT_MESSAGE_TYPES = new Set([
   'host_state',
   'host_snapshot',
   'client_action',
+  'crate_ready',
   'host_view',
   'host_checkpoint',
   'dropship_pose',
