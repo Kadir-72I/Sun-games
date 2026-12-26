@@ -2,14 +2,22 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   ACTOR_RADIUS,
+  CAFETERIA_TABLE,
   findWaypointPath,
   getCafeteriaSpawnPositions,
   isPositionWalkable,
+  LOCKABLE_ROOMS,
+  MAP_HEIGHT,
+  MAP_WIDTH,
   ROOM_BY_ID,
   ROOMS,
   SABOTAGE_PANELS,
+  SECURITY_CAMERAS,
   TASK_STATIONS,
+  VENT_BY_ID,
   VENTS,
+  WAYPOINT_BY_ID,
+  WAYPOINTS,
 } from '../src/games/among-sun/map.ts';
 import { computeVisibilityPolygon, hasLineOfSight } from '../src/games/among-sun/visibility.ts';
 import { AMONG_PETS, AMONG_SKINS } from '../src/games/among-sun/constants.ts';
@@ -33,26 +41,153 @@ import {
 import { AmongSunSimulation } from '../src/games/among-sun/simulation.ts';
 import { parseClientMessage } from '../server/mpCommon.ts';
 
-test('AMONG SUN map has 11 rooms, walkable spawns, valid vents, and waypoint navigation', () => {
-  assert.equal(ROOMS.length, 11);
+test('AMONG SUN 14-room chamfered Skeld map integrity: walkability, BFS connectivity, 14 symmetric vents, and 4 corridor cameras', () => {
+  // 1) All 14 authentic Skeld rooms defined
+  assert.equal(ROOMS.length, 14);
+  for (const id of [
+    'cafeteria',
+    'weapons',
+    'o2',
+    'navigation',
+    'shields',
+    'communications',
+    'storage',
+    'admin',
+    'electrical',
+    'lower_engine',
+    'reactor',
+    'security',
+    'upper_engine',
+    'medbay',
+  ]) {
+    assert.ok(ROOM_BY_ID[id], `Missing Skeld room: ${id}`);
+  }
+  assert.equal(LOCKABLE_ROOMS.length, 7);
+
+  // Every room center is walkable
+  for (const r of ROOMS) {
+    assert.equal(
+      isPositionWalkable(r.center.x, r.center.y, ACTOR_RADIUS),
+      true,
+      `Room center not walkable for ${r.id} (${r.center.x}, ${r.center.y})`,
+    );
+  }
+
+  // Cafeteria spawns (10 players) are all walkable
   const spawns = getCafeteriaSpawnPositions(10);
   for (const sp of spawns) {
-    assert.equal(isPositionWalkable(sp.x, sp.y, ACTOR_RADIUS), true);
+    assert.equal(
+      isPositionWalkable(sp.x, sp.y, ACTOR_RADIUS),
+      true,
+      `Spawn not walkable (${sp.x}, ${sp.y})`,
+    );
   }
-  assert.ok(VENTS.length >= 9);
+
+  // Chamfered 45-degree corner outside Cafeteria octagon must NOT be walkable
+  assert.equal(isPositionWalkable(1135, 85, ACTOR_RADIUS), false);
+
+  // All 12 task kinds present and every task station walkable
+  const taskKinds = new Set(TASK_STATIONS.map((t) => t.kind));
+  assert.equal(taskKinds.size, 12, 'All 12 Skeld task kinds must be present');
+  for (const st of TASK_STATIONS) {
+    assert.equal(
+      isPositionWalkable(st.x, st.y, ACTOR_RADIUS),
+      true,
+      `Task station ${st.id} (${st.x}, ${st.y}) not walkable`,
+    );
+  }
+
+  // All 4 sabotage kinds present and every sabotage panel walkable
+  const sabKinds = new Set(SABOTAGE_PANELS.map((p) => p.kind));
+  assert.equal(sabKinds.size, 4, 'All 4 sabotage kinds must be present');
+  for (const sp of SABOTAGE_PANELS) {
+    assert.equal(
+      isPositionWalkable(sp.x, sp.y, ACTOR_RADIUS),
+      true,
+      `Sabotage panel ${sp.id} (${sp.x}, ${sp.y}) not walkable`,
+    );
+  }
+
+  // 14 symmetric Skeld vents (4 networks: two 3-way triangles + four 2-way pairs), all walkable
+  assert.equal(VENTS.length, 14);
   for (const v of VENTS) {
-    assert.ok(v.links.length >= 2);
+    assert.equal(
+      isPositionWalkable(v.x, v.y, ACTOR_RADIUS),
+      true,
+      `Vent ${v.id} (${v.x}, ${v.y}) not walkable`,
+    );
+    assert.ok(v.links.length >= 1, `Vent ${v.id} must have >=1 link`);
+    for (const targetId of v.links) {
+      const target = VENT_BY_ID[targetId];
+      assert.ok(target, `Vent ${v.id} links to unknown vent ${targetId}`);
+      assert.equal(
+        target.links.includes(v.id),
+        true,
+        `Vent link ${v.id} <-> ${targetId} must be symmetric`,
+      );
+    }
   }
-  const path = findWaypointPath(250, 700, 2170, 700); // Reactor -> Navigation
-  assert.ok(path.length >= 4);
+
+  // 4 authentic corridor CCTV cameras at valid walkable corridor coordinates
+  assert.equal(SECURITY_CAMERAS.length, 4);
+  for (const cam of SECURITY_CAMERAS) {
+    assert.equal(
+      isPositionWalkable(cam.x, cam.y, ACTOR_RADIUS),
+      true,
+      `Camera ${cam.id} (${cam.x}, ${cam.y}) not in walkable corridor`,
+    );
+  }
+
+  // All WAYPOINTS walkable & 100% connected graph via BFS from Cafeteria!
+  for (const wp of WAYPOINTS) {
+    assert.equal(
+      isPositionWalkable(wp.x, wp.y, ACTOR_RADIUS),
+      true,
+      `Waypoint ${wp.id} (${wp.x}, ${wp.y}) not walkable`,
+    );
+    for (const nId of wp.neighbors) {
+      assert.ok(WAYPOINT_BY_ID[nId], `Waypoint ${wp.id} references missing neighbor ${nId}`);
+    }
+  }
+  const visited = new Set(['wp_cafe_n']);
+  const queue = ['wp_cafe_n'];
+  while (queue.length > 0) {
+    const cur = queue.shift();
+    for (const next of WAYPOINT_BY_ID[cur].neighbors) {
+      if (!visited.has(next)) {
+        visited.add(next);
+        queue.push(next);
+      }
+    }
+  }
+  assert.equal(visited.size, WAYPOINTS.length, 'WAYPOINTS graph must be 100% connected');
+
+  // BFS from Cafeteria reaches all 14 rooms, all task stations, and all sabotage panels
+  const cafe = ROOM_BY_ID.cafeteria.center;
+  for (const r of ROOMS) {
+    const path = findWaypointPath(cafe.x, cafe.y, r.center.x, r.center.y);
+    assert.ok(path.length >= 1, `No waypoint path from Cafeteria to ${r.id}`);
+  }
+  for (const st of TASK_STATIONS) {
+    const path = findWaypointPath(cafe.x, cafe.y, st.x, st.y);
+    assert.ok(path.length >= 1, `No waypoint path to task ${st.id}`);
+  }
+  for (const sp of SABOTAGE_PANELS) {
+    const path = findWaypointPath(cafe.x, cafe.y, sp.x, sp.y);
+    assert.ok(path.length >= 1, `No waypoint path to sabotage panel ${sp.id}`);
+  }
+  const crossPath = findWaypointPath(265, 765, 2560, 692); // Reactor -> Navigation
+  assert.ok(crossPath.length >= 6);
 });
 
-test('Raycast visibility polygon and wall line-of-sight occlusion work accurately', () => {
-  // Security (590, 700) to MedBay (900, 310) is separated by walls -> blocked
-  assert.equal(hasLineOfSight(590, 700, 900, 310, 600), false);
-  // Same room Cafeteria open sight -> unobstructed
-  assert.equal(hasLineOfSight(1180, 220, 1480, 220, 400), true);
-  const poly = computeVisibilityPolygon(1330, 215, 340);
+test('Raycast visibility polygon, Electrical blind divider occlusion, and wall line-of-sight work accurately', () => {
+  // Security (695, 772) to MedBay (968, 680) is separated by walls -> blocked
+  assert.equal(hasLineOfSight(695, 772, 968, 680, 600), false);
+  // Electrical entry (952, 1210) to Electrical back alcove (1088, 955) is blocked by interior blind divider!
+  assert.equal(hasLineOfSight(952, 1210, 1088, 955, 450), false);
+  // Same room Cafeteria open sight across north walkway -> unobstructed
+  assert.equal(hasLineOfSight(1290, 235, 1520, 235, 400), true);
+  const poly = computeVisibilityPolygon(CAFETERIA_TABLE.x, CAFETERIA_TABLE.y - 110, 340);
   assert.ok(poly.length >= 96);
 });
 
@@ -105,13 +240,13 @@ test('Kill, eyewitness bot memory, meeting vote, and Crew win flow work end-to-e
   const witness = crewBots[1];
 
   // Place killer, victim, and witness in open Cafeteria top area
-  killer.x = 1220;
-  killer.y = 200;
+  killer.x = 1310;
+  killer.y = 235;
   killer.killCooldown = 0;
-  victim.x = 1250;
-  victim.y = 200;
-  witness.x = 1360;
-  witness.y = 200;
+  victim.x = 1340;
+  victim.y = 235;
+  witness.x = 1440;
+  witness.y = 235;
 
   sim.applyAction(killer.id, { type: 'kill', targetId: victim.id });
   assert.equal(victim.alive, false);
@@ -220,12 +355,12 @@ test('Shapeshifter killing in front of witness frames the disguised crewmate, ne
   assert.equal(shifter.disguise?.targetId, framed.id);
 
   // Kill victim right in front of witness in open Cafeteria!
-  shifter.x = 1220;
-  shifter.y = 200;
-  victim.x = 1250;
-  victim.y = 200;
-  witness.x = 1350;
-  witness.y = 200;
+  shifter.x = 1310;
+  shifter.y = 235;
+  victim.x = 1340;
+  victim.y = 235;
+  witness.x = 1440;
+  witness.y = 235;
   sim.applyAction(shifter.id, { type: 'kill', targetId: victim.id });
 
   const witnessBrain = sim.getBrain(witness.id);
@@ -260,8 +395,8 @@ test('Accused bot defends itself in meeting chat with a reply', () => {
 
   // Trigger emergency meeting
   sim.emergencyCooldownUntil = 0;
-  human.x = 1330;
-  human.y = 215;
+  human.x = CAFETERIA_TABLE.x;
+  human.y = CAFETERIA_TABLE.y - 110;
   sim.applyAction(human.id, { type: 'call_emergency' });
   assert.equal(sim.phase, 'meeting');
 
@@ -352,8 +487,8 @@ test('Meeting shows typingActors and enters 2.6s voteRevealEndsAt breakdown befo
   advance(sim, 4);
   const human = sim.getActor('p1');
   sim.emergencyCooldownUntil = 0;
-  human.x = 1330;
-  human.y = 215;
+  human.x = CAFETERIA_TABLE.x;
+  human.y = CAFETERIA_TABLE.y - 110;
   sim.applyAction(human.id, { type: 'call_emergency' });
   assert.equal(sim.phase, 'meeting');
 
@@ -391,8 +526,8 @@ test('Turkish free-text eyewitness murder claim persuades bots to vote the accus
   assert.ok(accused);
 
   sim.emergencyCooldownUntil = 0;
-  human.x = 1330;
-  human.y = 215;
+  human.x = CAFETERIA_TABLE.x;
+  human.y = CAFETERIA_TABLE.y - 110;
   sim.applyAction(human.id, { type: 'call_emergency' });
   assert.equal(sim.phase, 'meeting');
 
@@ -435,8 +570,8 @@ test('Turkish negated accusation ("katil değil, temiz!") lowers suspicion inste
   assert.ok(clearedBot);
 
   sim.emergencyCooldownUntil = 0;
-  human.x = 1330;
-  human.y = 215;
+  human.x = CAFETERIA_TABLE.x;
+  human.y = CAFETERIA_TABLE.y - 110;
   sim.applyAction(human.id, { type: 'call_emergency' });
 
   sim.applyAction(human.id, {
@@ -461,11 +596,11 @@ test('Kill populates full KillCutscene metadata (killerId, victimId, animation)'
   const killer = sim.getActor('p1');
   const victim = sim.actors.find((a) => a.team === 'crew' && a.alive);
   assert.ok(victim);
-  killer.x = 1220;
-  killer.y = 200;
+  killer.x = 1310;
+  killer.y = 235;
   killer.killCooldown = 0;
-  victim.x = 1245;
-  victim.y = 200;
+  victim.x = 1340;
+  victim.y = 235;
 
   sim.applyAction(killer.id, { type: 'kill', targetId: victim.id });
   assert.ok(sim.killEvent);
@@ -619,8 +754,8 @@ test('Jester fake tasks do not count and ejecting Jester triggers solo neutral v
 
   // Trigger meeting and vote Jester out by majority
   sim.emergencyCooldownUntil = 0;
-  jester.x = 1330;
-  jester.y = 215;
+  jester.x = CAFETERIA_TABLE.x;
+  jester.y = CAFETERIA_TABLE.y - 110;
   sim.applyAction(jester.id, { type: 'call_emergency' });
   advance(sim, 2.2);
 
@@ -656,21 +791,21 @@ test('Guardian Angel awakens on first Crew murder, casts invisible shield, and b
   assert.ok(imp && firstVictim && secondCrew);
 
   // First murder awakens victim as Guardian Angel!
-  imp.x = 1220;
-  imp.y = 200;
+  imp.x = 1310;
+  imp.y = 235;
   imp.killCooldown = 0;
-  firstVictim.x = 1245;
-  firstVictim.y = 200;
+  firstVictim.x = 1340;
+  firstVictim.y = 235;
   sim.applyAction(imp.id, { type: 'kill', targetId: firstVictim.id });
   assert.equal(firstVictim.alive, false);
   assert.equal(firstVictim.role, 'guardian_angel');
 
   // Guardian Angel protects secondCrew
   firstVictim.protectCooldown = 0;
-  firstVictim.x = 1400;
-  firstVictim.y = 210;
-  secondCrew.x = 1430;
-  secondCrew.y = 210;
+  firstVictim.x = 1420;
+  firstVictim.y = 235;
+  secondCrew.x = 1450;
+  secondCrew.y = 235;
   sim.applyAction(firstVictim.id, { type: 'guardian_protect', targetId: secondCrew.id });
   assert.ok(secondCrew.protectedUntil > sim.simTime);
 
@@ -682,8 +817,8 @@ test('Guardian Angel awakens on first Crew murder, casts invisible shield, and b
 
   // Impostor attempts kill -> BLOCKED by shield, victim survives, kill CD halved!
   imp.killCooldown = 0;
-  imp.x = 1410;
-  imp.y = 210;
+  imp.x = 1430;
+  imp.y = 235;
   sim.applyAction(imp.id, { type: 'kill', targetId: secondCrew.id });
   assert.equal(secondCrew.alive, true);
   assert.equal(secondCrew.protectedUntil, 0);
@@ -773,10 +908,10 @@ test('All 4 visual tasks clear player for nearby witness bots when visualTasksEn
   const human = sim.getActor('p1');
   const witness = sim.actors.find((a) => a.isBot && a.team === 'crew');
   assert.ok(human && witness);
-  human.x = 1280;
-  human.y = 200;
-  witness.x = 1350;
-  witness.y = 200;
+  human.x = 1350;
+  human.y = 235;
+  witness.x = 1420;
+  witness.y = 235;
 
   sim.applyAction(human.id, { type: 'trigger_visual_task', kind: 'clear_asteroids' });
   const brain = sim.getBrain(witness.id);
@@ -835,13 +970,13 @@ test('Guest netEvents mask secret killer identity and detective bots resist Jest
   assert.ok(imp && crew && botVictim);
 
   // Kill far from h_crew -> h_crew's view.events must NOT leak killer actorId!
-  imp.x = 1220;
-  imp.y = 200;
+  imp.x = 1310;
+  imp.y = 235;
   imp.killCooldown = 0;
-  botVictim.x = 1245;
-  botVictim.y = 200;
-  crew.x = 2150;
-  crew.y = 700;
+  botVictim.x = 1340;
+  botVictim.y = 235;
+  crew.x = 2560;
+  crew.y = 692;
   sim.applyAction(imp.id, { type: 'kill', targetId: botVictim.id });
 
   const crewView = sim.buildViewForPlayer(crew.id, false);
@@ -851,8 +986,8 @@ test('Guest netEvents mask secret killer identity and detective bots resist Jest
 
   // Detective bots resist obvious Jester bait in meeting chat!
   sim.emergencyCooldownUntil = 0;
-  crew.x = 1330;
-  crew.y = 215;
+  crew.x = CAFETERIA_TABLE.x;
+  crew.y = CAFETERIA_TABLE.y - 110;
   sim.applyAction(crew.id, { type: 'call_emergency' });
   sim.applyAction(crew.id, { type: 'meeting_chat', text: 'Beni atın! Oylar bana!' });
 
@@ -927,10 +1062,10 @@ test('8 Skins & 6 Pets serialize through Shapeshifter disguise, DeadBody, PetFol
   const rShifter = restored.getActor('h_shift');
   const rTarget = restored.getActor('h_target');
   rShifter.killCooldown = 0;
-  rShifter.x = 1220;
-  rShifter.y = 200;
-  rTarget.x = 1245;
-  rTarget.y = 200;
+  rShifter.x = 1310;
+  rShifter.y = 235;
+  rTarget.x = 1340;
+  rTarget.y = 235;
   restored.applyAction(rShifter.id, { type: 'kill', targetId: rTarget.id });
 
   const body = restored.bodies.find((b) => b.victimId === rTarget.id);
@@ -1152,8 +1287,8 @@ test('Shapeshifter double-copy warning slashes cloned innocent suspicion by 60% 
 
   // Start emergency meeting
   sim.emergencyCooldownUntil = 0;
-  human.x = 1330;
-  human.y = 215;
+  human.x = CAFETERIA_TABLE.x;
+  human.y = CAFETERIA_TABLE.y - 110;
   sim.applyAction(human.id, { type: 'call_emergency' });
   assert.equal(sim.phase, 'meeting');
 
@@ -1225,7 +1360,7 @@ test('Dropship initial mount and filler bots do NOT burst join beam sounds; only
   assert.equal(withHuman.actors.find((a) => a.id === 'p_new')?.beamSoundPlayed, false);
 });
 
-test('2.5D static ship canvas bakes ONCE (2400x1400) and dynamic frustum-culled layers render cleanly across all 11 rooms', () => {
+test('2.5D static ship canvas bakes ONCE (2800x1600) and dynamic frustum-culled layers render cleanly across all 14 rooms', () => {
   const prevDoc = globalThis.document;
   let createCount = 0;
   const noopGrad = () => ({ addColorStop() {} });
@@ -1277,8 +1412,8 @@ test('2.5D static ship canvas bakes ONCE (2400x1400) and dynamic frustum-culled 
     assert.ok(first);
     assert.equal(first, second, 'getStaticShipCanvas must return the same cached canvas instance');
     assert.equal(createCount, 1, 'Static 2.5D ship must be baked exactly ONCE');
-    assert.equal(first.width, 2400);
-    assert.equal(first.height, 1400);
+    assert.equal(first.width, MAP_WIDTH);
+    assert.equal(first.height, MAP_HEIGHT);
 
     // Run dynamic layer + room lights over full ship bounds with lights sabotage active
     const sim = new AmongSunSimulation({
@@ -1290,7 +1425,7 @@ test('2.5D static ship canvas bakes ONCE (2400x1400) and dynamic frustum-culled 
     sim.sabotageCooldownUntil = 0;
     sim.applyAction('p1', { type: 'sabotage', kind: 'lights' });
     const view = sim.buildViewForPlayer('p1', false);
-    const fullBounds = { minX: 0, minY: 0, maxX: 2400, maxY: 1400 };
+    const fullBounds = { minX: 0, minY: 0, maxX: MAP_WIDTH, maxY: MAP_HEIGHT };
     drawRoomCeilingLights(mockCtx, view, fullBounds);
     drawDynamicShipDetails(mockCtx, view, fullBounds);
   } finally {

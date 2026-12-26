@@ -66,7 +66,7 @@ import {
   VENTS,
 } from './map';
 import { AmongMpClient } from './multiplayer';
-import { renderAmongWorld } from './renderer';
+import { renderAmongWorld, screenToWorldAmong } from './renderer';
 import { loadAmongSave, saveAmongData, unlockAmongAchievements } from './save';
 import { AmongSunSimulation } from './simulation';
 import type {
@@ -82,7 +82,15 @@ import type {
   TaskInstance,
 } from './types';
 
-const SOFT_FLOOR_ROOMS = new Set(['cafeteria', 'medbay', 'admin', 'security', 'bridge']);
+const SOFT_FLOOR_ROOMS = new Set([
+  'cafeteria',
+  'medbay',
+  'admin',
+  'security',
+  'navigation',
+  'o2',
+  'communications',
+]);
 function getFloorSurface(x: number, y: number): FootstepSurface {
   const room = getRoomAt(x, y);
   return room && SOFT_FLOOR_ROOMS.has(room.id) ? 'soft' : 'metal';
@@ -1700,7 +1708,7 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
     ? view.sabotage.kind === 'lights'
       ? '⚡ IŞIKLAR KESİLDİ — ELEKTRİK'
       : view.sabotage.kind === 'comms'
-        ? '📡 İLETİŞİM KESİLDİ — YÖNETİM'
+        ? '📡 İLETİŞİM KESİLDİ — İLETİŞİM'
         : view.sabotage.kind === 'reactor'
           ? `☢️ REAKTÖR ERİMESİ: ${Math.max(0, Math.ceil((view.sabotage.deadlineAt ?? 0) - view.simTime))}s`
           : `🫧 OKSİJEN KRİZİ: ${Math.max(0, Math.ceil((view.sabotage.deadlineAt ?? 0) - view.simTime))}s`
@@ -1709,10 +1717,10 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
     ? view.sabotage.kind === 'lights'
       ? '⚡ Işıkları Tamir Et — Elektrik'
       : view.sabotage.kind === 'comms'
-        ? '📡 Radyoyu Hizala — Yönetim'
+        ? '📡 Radyoyu Hizala — İletişim'
         : view.sabotage.kind === 'reactor'
           ? '☢️ Üst & Alt Paneli Eşzamanlı Tut — Reaktör'
-          : '🫧 Acil Kodu Gir — Silah & Yönetim'
+          : '🫧 Acil Kodu Gir — O₂ & Yönetim'
     : null;
 
   // Dramatic 2-stage Role Reveal: 0..1.05s = "ŞŞŞT!", 1.05s+ = Role + Squad Lineup
@@ -1724,8 +1732,37 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
 
   return (
     <div className="relative h-full w-full overflow-hidden bg-[#03060a] text-white select-none">
-      {/* Main 60 FPS Game Canvas */}
-      <canvas ref={canvasRef} className="block h-full w-full" />
+      {/* Main 60 FPS Game Canvas (supports direct clicks on on-canvas Vent travel arrows!) */}
+      <canvas
+        ref={canvasRef}
+        onClick={(e) => {
+          if (!curVent || !me) return;
+          const canvas = canvasRef.current;
+          if (!canvas) return;
+          const rect = canvas.getBoundingClientRect();
+          const cam = smoothCamRef.current ?? { x: me.x, y: me.y };
+          const world = screenToWorldAmong(
+            e.clientX - rect.left,
+            e.clientY - rect.top,
+            rect.width,
+            rect.height,
+            cam.x,
+            cam.y,
+          );
+          for (const linkId of curVent.links) {
+            const dest = VENT_BY_ID[linkId];
+            if (!dest) continue;
+            const ang = Math.atan2(dest.y - curVent.y, dest.x - curVent.x);
+            const ax = curVent.x + Math.cos(ang) * 62;
+            const ay = curVent.y + Math.sin(ang) * 62;
+            if (Math.hypot(world.x - ax, world.y - ay) <= 26) {
+              dispatchAction({ type: 'vent_move', ventId: linkId });
+              return;
+            }
+          }
+        }}
+        className="block h-full w-full"
+      />
 
       {/* Brief Crimson Kill Vignette Flash */}
       {showKillFlash && (
@@ -1989,7 +2026,7 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
           {curVent.links.map((linkId, idx) => {
             const dest = VENT_BY_ID[linkId];
             if (!dest) return null;
-            const rName = ROOMS.find((r) => r.id === dest.roomId)?.name ?? linkId;
+            const rName = dest.label ?? (ROOMS.find((r) => r.id === dest.roomId)?.name ?? linkId);
             return (
               <button
                 key={linkId}
@@ -2203,22 +2240,19 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
               ))}
               {ROOMS.map((r) => (
                 <g key={r.id}>
-                  <rect
-                    x={r.rect.x}
-                    y={r.rect.y}
-                    width={r.rect.w}
-                    height={r.rect.h}
-                    rx={16}
+                  <polygon
+                    points={r.polygon.map((p) => `${p.x},${p.y}`).join(' ')}
                     fill="#0f2336"
                     stroke="#2a577f"
                     strokeWidth={8}
+                    strokeLinejoin="round"
                   />
                   <text
                     x={r.rect.x + r.rect.w / 2}
                     y={r.rect.y + r.rect.h / 2 + 12}
                     textAnchor="middle"
                     fill="#e0f2fe"
-                    fontSize={36}
+                    fontSize={34}
                     fontWeight="bold"
                   >
                     {r.name}

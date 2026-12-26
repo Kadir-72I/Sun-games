@@ -1,6 +1,7 @@
 import { BOT_PERSONALITIES, COLOR_BY_ID } from './constants.ts';
 import {
   ADMIN_CONSOLE,
+  CAFETERIA_TABLE,
   findWaypointPath,
   getRoomAt,
   getRoomNameAt,
@@ -157,7 +158,7 @@ function getTaskSpeedFactor(settings: AmongMatchSettings): number {
   return 1.0;
 }
 
-/** Natural Turkish locative suffix for ship room names (e.g. "Kafeterya'da", "Elektrik'te") */
+/** Natural Turkish locative suffix for ship room names (e.g. "Kafeterya'da", "Kalkanlar'da", "İletişim'de") */
 function roomIn(roomName: string): string {
   const map: Record<string, string> = {
     Kafeterya: "Kafeterya'da",
@@ -169,8 +170,11 @@ function roomIn(roomName: string): string {
     Elektrik: "Elektrik'te",
     Depo: "Depo'da",
     Yönetim: "Yönetim'de",
-    'Silah & O₂': "Silah & O₂'de",
+    Silahlar: "Silahlar'da",
+    'O₂': "O₂'de",
     Köprü: "Köprü'de",
+    Kalkanlar: "Kalkanlar'da",
+    İletişim: "İletişim'de",
     Koridor: 'koridorda',
   };
   return map[roomName] ?? `${roomName} bölgesinde`;
@@ -187,8 +191,11 @@ function roomWasIn(roomName: string): string {
     Elektrik: "Elektrik'teydim",
     Depo: "Depo'daydım",
     Yönetim: "Yönetim'deydim",
-    'Silah & O₂': "Silah & O₂'deydim",
+    Silahlar: "Silahlar'daydım",
+    'O₂': "O₂'deydim",
     Köprü: "Köprü'deydim",
+    Kalkanlar: "Kalkanlar'daydım",
+    İletişim: "İletişim'deydim",
     Koridor: 'koridordaydım',
   };
   return map[roomName] ?? `${roomName} tarafındaydım`;
@@ -205,8 +212,11 @@ function roomFrom(roomName: string): string {
     Elektrik: "Elektrik'ten",
     Depo: "Depo'dan",
     Yönetim: "Yönetim'den",
-    'Silah & O₂': "Silah & O₂'den",
+    Silahlar: "Silahlar'dan",
+    'O₂': "O₂'den",
     Köprü: "Köprü'den",
+    Kalkanlar: "Kalkanlar'dan",
+    İletişim: "İletişim'den",
     Koridor: 'koridordan',
   };
   return map[roomName] ?? `${roomName} bölgesinden`;
@@ -276,8 +286,8 @@ export function createBotBrain(simTime: number, seedIndex = 0): BotBrain {
     habitMode: 'task',
     hasGoal: false,
     path: [],
-    goalX: 1330,
-    goalY: 215,
+    goalX: CAFETERIA_TABLE.x,
+    goalY: CAFETERIA_TABLE.y - 130,
     goalTaskId: null,
     goalSabotagePanelId: null,
     holdingReactorPanelId: null,
@@ -740,7 +750,10 @@ function detectMentionedRoom(normText: string): string | null {
   if (normText.includes('yonetim') || normText.includes('admin') || normText.includes('kart')) return 'Yönetim';
   if (normText.includes('depo') || normText.includes('storage')) return 'Depo';
   if (normText.includes('kopru') || normText.includes('navigasyon') || normText.includes('nav')) return 'Köprü';
-  if (normText.includes('silah') || normText.includes('o2') || normText.includes('oksijen') || normText.includes('weapon')) return 'Silah & O₂';
+  if (normText.includes('silah') || normText.includes('weapon') || normText.includes('lazer')) return 'Silahlar';
+  if (normText.includes('o2') || normText.includes('oksijen')) return 'O₂';
+  if (normText.includes('kalkan') || normText.includes('shield')) return 'Kalkanlar';
+  if (normText.includes('iletisim') || normText.includes('comms') || normText.includes('radyo')) return 'İletişim';
   if (normText.includes('ust motor') || normText.includes('upper')) return 'Üst Motor';
   if (normText.includes('alt motor') || normText.includes('lower')) return 'Alt Motor';
   return null;
@@ -1628,8 +1641,8 @@ function pickBotDestination(
 
     const randRoom = ROOMS[Math.floor(Math.random() * ROOMS.length)];
     brain.habitMode = 'patrol';
-    brain.goalX = randRoom.rect.x + randRoom.rect.w * (0.3 + Math.random() * 0.4);
-    brain.goalY = randRoom.rect.y + randRoom.rect.h * (0.3 + Math.random() * 0.4);
+    brain.goalX = randRoom.center.x;
+    brain.goalY = randRoom.center.y;
     brain.path = findWaypointPath(bot.x, bot.y, brain.goalX, brain.goalY);
     return;
   }

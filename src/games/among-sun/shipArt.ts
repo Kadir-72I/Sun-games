@@ -11,6 +11,7 @@ import {
   SHADOW_WALLS,
   TASK_STATIONS,
   VENTS,
+  type Point2D,
 } from './map.ts';
 import type { PublicAmongView, RoomId } from './types';
 
@@ -22,16 +23,17 @@ export interface ViewportBounds {
 }
 
 const INK = '#18202B';
-const HULL_OUTLINE = '#141A22';
+const HULL_VOID_EDGE = '#0A0E14';
+const HULL_SHELL = '#1F2733';
 const HULL_CAP = '#2B3440';
-const WALL_FACE_TOP = '#4B5868';
+const WALL_FACE_TOP = '#4D5B6C';
 const WALL_FACE_BOT = '#3C4756';
 const HAZARD_YELLOW = '#D8A62E';
 const HAZARD_DARK = '#1E242B';
 
 // Deterministic multi-depth deep-space starfield
-const SPACE_STARS = Array.from({ length: 220 }, (_, i) => ({
-  x: ((i * 7919) % 2600) / 2600,
+const SPACE_STARS = Array.from({ length: 240 }, (_, i) => ({
+  x: ((i * 7919) % 2800) / 2800,
   y: ((i * 4253) % 1600) / 1600,
   depth: 0.14 + (i % 4) * 0.14,
   r: 0.7 + ((i * 37) % 10) * 0.16,
@@ -46,7 +48,7 @@ const SPACE_STARS = Array.from({ length: 220 }, (_, i) => ({
           : '#f1f5f9',
 }));
 
-/** Panoramic angled-frame exterior glass windows carved into the hull */
+/** Panoramic exterior glass observation windows carved into the Skeld hull */
 const SPACE_WINDOWS: {
   x: number;
   y: number;
@@ -55,78 +57,96 @@ const SPACE_WINDOWS: {
   vertical?: boolean;
   mullions?: number;
 }[] = [
-  // Cafeteria grand panoramic observation windows (center + angled wings)
-  { x: 1110, y: 100, w: 92, h: 18 },
-  { x: 1216, y: 98, w: 228, h: 20, mullions: 1 },
-  { x: 1458, y: 100, w: 92, h: 18 },
-  // Upper Engine & MedBay northern observation bays
-  { x: 425, y: 100, w: 135, h: 18 },
-  { x: 830, y: 130, w: 140, h: 18 },
-  // Upper corridor glass viewport
-  { x: 676, y: 227, w: 68, h: 16 },
-  { x: 1606, y: 227, w: 68, h: 16 },
-  // Weapons starboard glass bay
-  { x: 1840, y: 120, w: 175, h: 18, mullions: 1 },
-  { x: 2062, y: 182, w: 18, h: 160, vertical: true, mullions: 1 },
-  // Navigation / Bridge grand bow panoramic windshield
-  { x: 2322, y: 536, w: 20, h: 328, vertical: true, mullions: 2 },
-  // Lower Engine & Storage bottom hull windows
-  { x: 425, y: 1282, w: 135, h: 18 },
-  { x: 1245, y: 1282, w: 170, h: 18, mullions: 1 },
+  // Cafeteria grand northern panoramic observation bay
+  { x: 1245, y: 46, w: 330, h: 20, mullions: 2 },
+  // Upper Engine & Upper Corridor northern viewports
+  { x: 420, y: 106, w: 175, h: 18, mullions: 1 },
+  { x: 720, y: 233, w: 125, h: 16 },
+  { x: 1765, y: 233, w: 115, h: 16 },
+  // Weapons starboard & north glass bays
+  { x: 1965, y: 116, w: 165, h: 18, mullions: 1 },
+  { x: 2234, y: 232, w: 18, h: 165, vertical: true, mullions: 1 },
+  // Navigation / Bridge grand curved bow panoramic windshield
+  { x: 2714, y: 610, w: 20, h: 200, vertical: true, mullions: 2 },
+  // Shields starboard exterior glass + shield lamp bay
+  { x: 2299, y: 1165, w: 18, h: 165, vertical: true, mullions: 1 },
+  // Storage & Communications & Lower Engine bottom observation glass
+  { x: 1295, y: 1504, w: 195, h: 18, mullions: 1 },
+  { x: 1745, y: 1559, w: 145, h: 16 },
+  { x: 420, y: 1424, w: 175, h: 18, mullions: 1 },
   // Reactor portside outer glass
-  { x: 60, y: 575, w: 18, h: 250, vertical: true, mullions: 1 },
+  { x: 66, y: 645, w: 18, h: 240, vertical: true, mullions: 1 },
 ];
 
-/** Exact non-overlapping horizontal corridor spans that need a 2.5D north wall face */
+/** Exact non-overlapping horizontal corridor spans that get a 2.5D north wall face */
 const CORRIDOR_NORTH_WALLS: { x: number; y: number; w: number; hasLamp?: boolean }[] = [
-  { x: 660, y: 245, w: 100, hasLamp: true },
-  { x: 1040, y: 245, w: 40 },
-  { x: 1580, y: 245, w: 120, hasLamp: true },
-  { x: 660, y: 1045, w: 100, hasLamp: true },
-  { x: 1040, y: 1045, w: 80 },
-  { x: 1385, y: 665, w: 195, hasLamp: true },
-  { x: 1540, y: 1045, w: 375, hasLamp: true },
-  { x: 2020, y: 640, w: 20 },
+  { x: 640, y: 255, w: 480, hasLamp: true },
+  { x: 1700, y: 255, w: 230, hasLamp: true },
+  { x: 370, y: 715, w: 40 },
+  { x: 525, y: 715, w: 65 },
+  { x: 1468, y: 755, w: 172, hasLamp: true },
+  { x: 2010, y: 535, w: 45 },
+  { x: 2170, y: 635, w: 260, hasLamp: true },
+  { x: 640, y: 1270, w: 255, hasLamp: true },
+  { x: 1010, y: 1270, w: 170, hasLamp: true },
+  { x: 1600, y: 1210, w: 395, hasLamp: true },
 ];
 
-/** Yellow-black diagonal hazard thresholds at every room doorway */
+/** Yellow-black diagonal hazard thresholds at every single room doorway across all 14 rooms */
 const DOOR_THRESHOLDS: { x: number; y: number; w: number; h: number }[] = [
-  // Horizontal thresholds (north/south room entries)
-  { x: 355, y: 393, w: 105, h: 14 },
-  { x: 355, y: 993, w: 105, h: 14 },
-  { x: 1275, y: 553, w: 110, h: 14 },
-  { x: 1275, y: 853, w: 110, h: 14 },
-  { x: 1915, y: 453, w: 105, h: 14 },
-  // Vertical thresholds (west/east room entries)
-  { x: 353, y: 635, w: 14, h: 130 },
-  { x: 463, y: 640, w: 14, h: 120 },
-  { x: 653, y: 245, w: 14, h: 100 },
-  { x: 753, y: 245, w: 14, h: 100 },
-  { x: 1033, y: 245, w: 14, h: 100 },
-  { x: 1073, y: 245, w: 14, h: 100 },
-  { x: 1573, y: 245, w: 14, h: 100 },
-  { x: 1693, y: 245, w: 14, h: 100 },
-  { x: 653, y: 1045, w: 14, h: 100 },
-  { x: 753, y: 1045, w: 14, h: 100 },
-  { x: 1033, y: 1045, w: 14, h: 100 },
-  { x: 1113, y: 1045, w: 14, h: 100 },
-  { x: 1533, y: 1045, w: 14, h: 100 },
-  { x: 1573, y: 665, w: 14, h: 105 },
-  { x: 2033, y: 640, w: 14, h: 120 },
+  // Cafeteria (west, east, south)
+  { x: 1113, y: 255, w: 14, h: 115 },
+  { x: 1693, y: 255, w: 14, h: 115 },
+  { x: 1352, y: 613, w: 116, h: 14 },
+  // Weapons (west, south)
+  { x: 1923, y: 255, w: 14, h: 115 },
+  { x: 2055, y: 433, w: 115, h: 14 },
+  // O2 (east)
+  { x: 2003, y: 535, w: 14, h: 115 },
+  // Navigation (west)
+  { x: 2423, y: 635, w: 14, h: 115 },
+  // Shields (north, west)
+  { x: 2055, y: 1113, w: 115, h: 14 },
+  { x: 1988, y: 1210, w: 14, h: 115 },
+  // Communications (north)
+  { x: 1755, y: 1358, w: 115, h: 14 },
+  // Storage (north, west, east)
+  { x: 1352, y: 953, w: 116, h: 14 },
+  { x: 1173, y: 1270, w: 14, h: 115 },
+  { x: 1593, y: 1210, w: 14, h: 115 },
+  // Admin (west)
+  { x: 1633, y: 755, w: 14, h: 115 },
+  // Electrical (south)
+  { x: 895, y: 1243, w: 115, h: 14 },
+  // Lower Engine (north, east)
+  { x: 410, y: 1113, w: 115, h: 14 },
+  { x: 633, y: 1270, w: 14, h: 115 },
+  // Reactor (east)
+  { x: 363, y: 715, w: 14, h: 115 },
+  // Security (west)
+  { x: 583, y: 715, w: 14, h: 115 },
+  // Upper Engine (south, east)
+  { x: 410, y: 423, w: 115, h: 14 },
+  { x: 633, y: 255, w: 14, h: 115 },
+  // MedBay (north)
+  { x: 905, y: 433, w: 115, h: 14 },
 ];
 
 const ROOM_WALL_STRIPE: Record<RoomId, string> = {
   cafeteria: '#B85D6D',
-  medbay: '#45A39B',
-  reactor: '#38BDF8',
-  electrical: '#D8A62E',
-  upper_engine: '#D97B38',
-  lower_engine: '#D97B38',
-  storage: '#B5835A',
-  security: '#4E8AB8',
-  admin: '#4E8AB8',
-  weapons_o2: '#47A678',
+  weapons: '#4ADE80',
+  o2: '#45A37B',
   navigation: '#4E8CE0',
+  shields: '#D8A62E',
+  communications: '#38BDF8',
+  storage: '#B5835A',
+  admin: '#B5667B',
+  electrical: '#D8A62E',
+  lower_engine: '#D97B38',
+  reactor: '#38BDF8',
+  security: '#4E8AB8',
+  upper_engine: '#D97B38',
+  medbay: '#45A39B',
 };
 
 let cachedShipCanvas: HTMLCanvasElement | null = null;
@@ -142,7 +162,7 @@ function inBounds(bounds: ViewportBounds, x: number, y: number, pad = 90): boole
 
 /**
  * LAYER 0: Live animated deep-space nebula, curved sunlit planet horizon & parallax stars.
- * Drawn in screen space behind the cached transparent-windowed starship hull.
+ * Drawn in screen space behind the thick black-framed transparent-windowed Skeld hull!
  */
 export function drawDynamicSpaceBackdrop(
   ctx: CanvasRenderingContext2D,
@@ -160,34 +180,33 @@ export function drawDynamicSpaceBackdrop(
     height * 0.5,
     Math.max(width, height) * 0.9,
   );
-  bg.addColorStop(0, '#0c1a30');
-  bg.addColorStop(0.55, '#050b17');
-  bg.addColorStop(1, '#02040a');
+  bg.addColorStop(0, '#0D1728');
+  bg.addColorStop(0.55, '#070B13');
+  bg.addColorStop(1, '#04060A');
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, width, height);
 
-  // Cosmic nebula clouds with gentle parallax
-  const neb1X = width * 0.25 - camX * 0.035;
-  const neb1Y = height * 0.24 - camY * 0.035;
+  const neb1X = width * 0.25 - camX * 0.032;
+  const neb1Y = height * 0.24 - camY * 0.032;
   const neb1 = ctx.createRadialGradient(neb1X, neb1Y, 15, neb1X, neb1Y, width * 0.44);
-  neb1.addColorStop(0, 'rgba(56, 189, 248, 0.14)');
-  neb1.addColorStop(0.55, 'rgba(99, 102, 241, 0.06)');
+  neb1.addColorStop(0, 'rgba(56, 189, 248, 0.13)');
+  neb1.addColorStop(0.55, 'rgba(99, 102, 241, 0.05)');
   neb1.addColorStop(1, 'rgba(0,0,0,0)');
   ctx.fillStyle = neb1;
   ctx.fillRect(0, 0, width, height);
 
-  const neb2X = width * 0.8 - camX * 0.028;
-  const neb2Y = height * 0.72 - camY * 0.028;
+  const neb2X = width * 0.8 - camX * 0.025;
+  const neb2Y = height * 0.74 - camY * 0.025;
   const neb2 = ctx.createRadialGradient(neb2X, neb2Y, 10, neb2X, neb2Y, width * 0.36);
-  neb2.addColorStop(0, 'rgba(249, 115, 22, 0.11)');
-  neb2.addColorStop(0.6, 'rgba(192, 132, 252, 0.05)');
+  neb2.addColorStop(0, 'rgba(249, 115, 22, 0.10)');
+  neb2.addColorStop(0.6, 'rgba(192, 132, 252, 0.04)');
   neb2.addColorStop(1, 'rgba(0,0,0,0)');
   ctx.fillStyle = neb2;
   ctx.fillRect(0, 0, width, height);
 
-  // Curved glowing planet horizon (echoing Reference Image 1 behind observation glass!)
-  const planetX = width * 0.78 - (camX - MAP_WIDTH * 0.5) * 0.045;
-  const planetY = height * 0.28 - (camY - MAP_HEIGHT * 0.5) * 0.045;
+  // Curved glowing sunlit planet horizon (seen through Cafeteria, Weapons, Bridge & Shields windows!)
+  const planetX = width * 0.78 - (camX - MAP_WIDTH * 0.5) * 0.04;
+  const planetY = height * 0.28 - (camY - MAP_HEIGHT * 0.5) * 0.04;
   const planetR = Math.max(105, Math.min(width, height) * 0.22);
 
   const atmo = ctx.createRadialGradient(
@@ -199,7 +218,7 @@ export function drawDynamicSpaceBackdrop(
     planetR * 1.38,
   );
   atmo.addColorStop(0, 'rgba(125, 211, 252, 0.42)');
-  atmo.addColorStop(0.45, 'rgba(56, 189, 248, 0.16)');
+  atmo.addColorStop(0.45, 'rgba(56, 189, 248, 0.15)');
   atmo.addColorStop(1, 'rgba(56, 189, 248, 0)');
   ctx.fillStyle = atmo;
   ctx.beginPath();
@@ -222,25 +241,27 @@ export function drawDynamicSpaceBackdrop(
   pGrad.addColorStop(1, '#0b1324');
   ctx.fillStyle = pGrad;
   ctx.fillRect(planetX - planetR, planetY - planetR, planetR * 2, planetR * 2);
-  // Subtle atmospheric cloud bands
   ctx.fillStyle = 'rgba(254, 243, 199, 0.22)';
   ctx.beginPath();
-  ctx.ellipse(planetX - planetR * 0.18, planetY - planetR * 0.26, planetR * 0.75, planetR * 0.12, -0.35, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = 'rgba(186, 230, 253, 0.18)';
-  ctx.beginPath();
-  ctx.ellipse(planetX + planetR * 0.12, planetY + planetR * 0.06, planetR * 0.8, planetR * 0.1, -0.35, 0, Math.PI * 2);
+  ctx.ellipse(
+    planetX - planetR * 0.18,
+    planetY - planetR * 0.26,
+    planetR * 0.75,
+    planetR * 0.12,
+    -0.35,
+    0,
+    Math.PI * 2,
+  );
   ctx.fill();
   ctx.restore();
 
-  // Crisp luminous atmosphere arc
   ctx.strokeStyle = 'rgba(186, 230, 253, 0.72)';
   ctx.lineWidth = 2.6;
   ctx.beginPath();
   ctx.arc(planetX, planetY, planetR, -Math.PI * 0.92, -Math.PI * 0.08);
   ctx.stroke();
 
-  // Multi-depth parallax twinkling stars
+  // Twinkling parallax stars
   for (const s of SPACE_STARS) {
     const sx =
       (((s.x * width - camX * s.depth * 0.18 + simTime * s.depth * 4) % width) + width) % width;
@@ -256,9 +277,7 @@ export function drawDynamicSpaceBackdrop(
 }
 
 /**
- * LAYER 1 (OFFSCREEN CACHE): Bakes the entire 2.5D Skeld-grade starship floor, thick
- * front-facing walls, hazard thresholds, ambient occlusion shadows, panoramic windows,
- * and rich room-specific 2.5D furniture ONCE at startup!
+ * LAYER 1 (OFFSCREEN CACHE): Bakes the entire 14-room chamfered 2.5D Skeld starship ONCE!
  */
 export function getStaticShipCanvas(): HTMLCanvasElement | null {
   if (typeof document === 'undefined') return null;
@@ -275,14 +294,69 @@ export function getStaticShipCanvas(): HTMLCanvasElement | null {
   return canvas;
 }
 
-/** Allows tests or hot-reload to clear cached ship texture */
 export function resetStaticShipCache(): void {
   cachedShipCanvas = null;
 }
 
 /* =========================================================================
- * SHARED 2.5D ARCHITECTURAL & FURNITURE PRIMITIVES (BAKED ONCE)
+ * SHARED 2.5D POLYGON & FURNITURE HELPERS (BAKED ONCE)
  * ========================================================================= */
+
+function tracePolygon(ctx: CanvasRenderingContext2D, poly: Point2D[]): void {
+  if (poly.length === 0) return;
+  ctx.beginPath();
+  ctx.moveTo(poly[0].x, poly[0].y);
+  for (let i = 1; i < poly.length; i++) {
+    ctx.lineTo(poly[i].x, poly[i].y);
+  }
+  ctx.closePath();
+}
+
+/** Outwards-inflated chamfered polygon for thick Skeld black outer hull casing */
+function inflatePolygon(poly: Point2D[], pad: number): Point2D[] {
+  let cx = 0;
+  let cy = 0;
+  for (const p of poly) {
+    cx += p.x;
+    cy += p.y;
+  }
+  cx /= poly.length;
+  cy /= poly.length;
+
+  return poly.map((p, i) => {
+    const prev = poly[(i - 1 + poly.length) % poly.length];
+    const next = poly[(i + 1) % poly.length];
+    // Compute outward edge normals for both adjacent edges
+    const e1x = p.x - prev.x;
+    const e1y = p.y - prev.y;
+    const l1 = Math.hypot(e1x, e1y) || 1;
+    let n1x = e1y / l1;
+    let n1y = -e1x / l1;
+    if (n1x * (p.x - cx) + n1y * (p.y - cy) < 0) {
+      n1x = -n1x;
+      n1y = -n1y;
+    }
+
+    const e2x = next.x - p.x;
+    const e2y = next.y - p.y;
+    const l2 = Math.hypot(e2x, e2y) || 1;
+    let n2x = e2y / l2;
+    let n2y = -e2x / l2;
+    if (n2x * (p.x - cx) + n2y * (p.y - cy) < 0) {
+      n2x = -n2x;
+      n2y = -n2y;
+    }
+
+    const bx = n1x + n2x;
+    const by = n1y + n2y;
+    const bl = Math.hypot(bx, by) || 1;
+    const ux = bx / bl;
+    const uy = by / bl;
+    const dot = Math.max(0.55, ux * n1x + uy * n1y);
+    const dist = pad / dot;
+    return { x: p.x + ux * dist, y: p.y + uy * dist };
+  });
+}
 
 function drawHazardRect(
   ctx: CanvasRenderingContext2D,
@@ -348,7 +422,6 @@ function drawNorthWallFacade(
   wallH: number,
   stripeColor: string,
   opts?: {
-    topCap?: boolean;
     warmLamps?: number[];
     vents?: number[];
     pipes?: number[];
@@ -357,26 +430,22 @@ function drawNorthWallFacade(
   },
 ): void {
   if (w < 8) return;
-  const capH = opts?.topCap === false ? 0 : 7;
+  const capH = 7;
   const faceY = y + capH;
   const faceH = wallH - capH;
 
   ctx.save();
-  // Top dark steel cap
-  if (capH > 0) {
-    ctx.fillStyle = HULL_CAP;
-    ctx.fillRect(x, y, w, capH);
-    ctx.strokeStyle = HULL_OUTLINE;
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.moveTo(x, y + 0.8);
-    ctx.lineTo(x + w, y + 0.8);
-    ctx.moveTo(x, faceY);
-    ctx.lineTo(x + w, faceY);
-    ctx.stroke();
-  }
+  ctx.fillStyle = HULL_CAP;
+  ctx.fillRect(x, y, w, capH);
+  ctx.strokeStyle = HULL_VOID_EDGE;
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(x, y + 0.8);
+  ctx.lineTo(x + w, y + 0.8);
+  ctx.moveTo(x, faceY);
+  ctx.lineTo(x + w, faceY);
+  ctx.stroke();
 
-  // Brushed slate vertical metal wall face gradient
   const grad = ctx.createLinearGradient(x, faceY, x, y + wallH);
   if (opts?.lightWall) {
     grad.addColorStop(0, '#8FA5AA');
@@ -388,17 +457,17 @@ function drawNorthWallFacade(
   ctx.fillStyle = grad;
   ctx.fillRect(x, faceY, w, faceH);
 
-  // Subtle horizontal theme stripe near bottom third of wall
+  // Room theme stripe
   ctx.fillStyle = stripeColor;
-  ctx.globalAlpha = 0.72;
+  ctx.globalAlpha = 0.74;
   ctx.fillRect(x, y + wallH - 9, w, 3.2);
   ctx.globalAlpha = 1;
 
-  // Baseboard steel kickplate
+  // Baseboard steel trim
   ctx.fillStyle = '#28313D';
   ctx.fillRect(x, y + wallH - 4, w, 4);
 
-  // Vertical metal panel seams + corner rivets
+  // Panel seams & rivets
   const panelStep = w >= 180 ? 64 : 46;
   ctx.strokeStyle = 'rgba(20, 26, 34, 0.55)';
   ctx.lineWidth = 1.4;
@@ -419,7 +488,6 @@ function drawNorthWallFacade(
     drawRivet(ctx, px + 5, y + wallH - 12, 1.3);
   }
 
-  // Crisp bottom wall border line
   ctx.strokeStyle = INK;
   ctx.lineWidth = 1.8;
   ctx.beginPath();
@@ -427,14 +495,13 @@ function drawNorthWallFacade(
   ctx.lineTo(x + w, y + wallH);
   ctx.stroke();
 
-  // Wall-foot Ambient Occlusion gradient onto floor below!
+  // 16px Wall-Foot Ambient Occlusion onto floor
   const ao = ctx.createLinearGradient(x, y + wallH, x, y + wallH + 17);
   ao.addColorStop(0, 'rgba(10, 15, 24, 0.42)');
   ao.addColorStop(1, 'rgba(10, 15, 24, 0)');
   ctx.fillStyle = ao;
   ctx.fillRect(x, y + wallH, w, 17);
 
-  // Wall vent louvers
   if (opts?.vents) {
     for (const vx of opts.vents) {
       if (vx < x + 12 || vx > x + w - 28) continue;
@@ -446,7 +513,6 @@ function drawNorthWallFacade(
       ctx.fill();
       ctx.stroke();
       ctx.strokeStyle = '#18202B';
-      ctx.lineWidth = 1.3;
       for (let sy = faceY + 9; sy < faceY + Math.min(20, faceH - 6); sy += 3.5) {
         ctx.beginPath();
         ctx.moveTo(vx + 3, sy);
@@ -456,7 +522,6 @@ function drawNorthWallFacade(
     }
   }
 
-  // Wall metal/copper pipes
   if (opts?.pipes) {
     for (const px of opts.pipes) {
       if (px < x + 8 || px > x + w - 16) continue;
@@ -472,16 +537,9 @@ function drawNorthWallFacade(
       ctx.strokeStyle = '#8F7B68';
       ctx.lineWidth = 3.6;
       ctx.stroke();
-      ctx.strokeStyle = 'rgba(255,255,255,0.28)';
-      ctx.lineWidth = 1.1;
-      ctx.beginPath();
-      ctx.moveTo(px - 1, faceY + 2);
-      ctx.lineTo(px - 1, y + wallH - 5);
-      ctx.stroke();
     }
   }
 
-  // Small glowing wall monitors
   if (opts?.monitors) {
     for (const mx of opts.monitors) {
       if (mx < x + 10 || mx > x + w - 26) continue;
@@ -500,12 +558,10 @@ function drawNorthWallFacade(
     }
   }
 
-  // Warm wall sconce lamps casting soft warm light cones onto floor below!
   if (opts?.warmLamps) {
     for (const lx of opts.warmLamps) {
       if (lx < x + 16 || lx > x + w - 16) continue;
-      // Warm light cone onto wall and floor below
-      const cone = ctx.createRadialGradient(lx, y + wallH + 6, 4, lx, y + wallH + 22, 54);
+      const cone = ctx.createRadialGradient(lx, y + wallH + 6, 4, lx, y + wallH + 24, 56);
       cone.addColorStop(0, 'rgba(254, 240, 180, 0.30)');
       cone.addColorStop(0.55, 'rgba(253, 224, 140, 0.11)');
       cone.addColorStop(1, 'rgba(253, 224, 140, 0)');
@@ -513,12 +569,11 @@ function drawNorthWallFacade(
       ctx.beginPath();
       ctx.moveTo(lx - 14, faceY + 9);
       ctx.lineTo(lx + 14, faceY + 9);
-      ctx.lineTo(lx + 46, y + wallH + 56);
-      ctx.lineTo(lx - 46, y + wallH + 56);
+      ctx.lineTo(lx + 48, y + wallH + 58);
+      ctx.lineTo(lx - 48, y + wallH + 58);
       ctx.closePath();
       ctx.fill();
 
-      // Lamp housing
       ctx.fillStyle = '#252F3C';
       ctx.strokeStyle = INK;
       ctx.lineWidth = 1.4;
@@ -530,6 +585,68 @@ function drawNorthWallFacade(
       ctx.fillRect(lx - 7.5, faceY + 7, 15, 3.5);
     }
   }
+  ctx.restore();
+}
+
+/** Draws a 38px-tall 2.5D downward-facing wall facade along any 45-degree upper chamfer wall! */
+function drawAngledNorthWallFace(
+  ctx: CanvasRenderingContext2D,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  wallH: number,
+  stripeColor: string,
+  lightWall = false,
+): void {
+  ctx.save();
+  // Main brushed metal angled wall face
+  ctx.fillStyle = lightWall ? '#7D959B' : '#435060';
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.lineTo(x2, y2);
+  ctx.lineTo(x2, y2 + wallH);
+  ctx.lineTo(x1, y1 + wallH);
+  ctx.closePath();
+  ctx.fill();
+
+  // Room theme stripe along bottom third
+  ctx.strokeStyle = stripeColor;
+  ctx.globalAlpha = 0.72;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(x1, y1 + wallH - 8);
+  ctx.lineTo(x2, y2 + wallH - 8);
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+
+  // Baseboard shadow & bottom ink edge
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  ctx.moveTo(x1, y1 + wallH);
+  ctx.lineTo(x2, y2 + wallH);
+  ctx.stroke();
+
+  // Vertical seam at midpoint
+  const mx = (x1 + x2) / 2;
+  const my = (y1 + y2) / 2;
+  ctx.strokeStyle = 'rgba(20, 26, 34, 0.55)';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.moveTo(mx, my);
+  ctx.lineTo(mx, my + wallH);
+  ctx.stroke();
+
+  // Soft AO shadow below angled wall
+  ctx.fillStyle = 'rgba(10, 15, 24, 0.24)';
+  ctx.beginPath();
+  ctx.moveTo(x1, y1 + wallH);
+  ctx.lineTo(x2, y2 + wallH);
+  ctx.lineTo(x2, y2 + wallH + 14);
+  ctx.lineTo(x1, y1 + wallH + 14);
+  ctx.closePath();
+  ctx.fill();
   ctx.restore();
 }
 
@@ -551,11 +668,9 @@ function drawPipeRun(
   ctx.strokeStyle = INK;
   ctx.lineWidth = width + 3;
   ctx.stroke();
-
   ctx.strokeStyle = color;
   ctx.lineWidth = width;
   ctx.stroke();
-
   ctx.strokeStyle = highlight;
   ctx.globalAlpha = 0.45;
   ctx.lineWidth = Math.max(1.5, width * 0.28);
@@ -569,19 +684,16 @@ function drawRedValve(ctx: CanvasRenderingContext2D, x: number, y: number, r = 9
   ctx.beginPath();
   ctx.arc(x + 1.5, y + 2.5, r, 0, Math.PI * 2);
   ctx.fill();
-
   ctx.strokeStyle = INK;
   ctx.lineWidth = 4.5;
   ctx.beginPath();
   ctx.arc(x, y, r, 0, Math.PI * 2);
   ctx.stroke();
-
   ctx.strokeStyle = '#C93A3A';
   ctx.lineWidth = 2.6;
   ctx.beginPath();
   ctx.arc(x, y, r, 0, Math.PI * 2);
   ctx.stroke();
-
   for (let i = 0; i < 4; i++) {
     const a = (i * Math.PI) / 2 + Math.PI / 4;
     ctx.beginPath();
@@ -608,13 +720,11 @@ function drawSteelCrate(
   lip = 12,
 ): void {
   ctx.save();
-  // Ground shadow
   ctx.fillStyle = 'rgba(12, 18, 28, 0.34)';
   ctx.beginPath();
   ctx.roundRect(x + 4, y + 6, w, h, 4);
   ctx.fill();
 
-  // Front vertical face
   ctx.fillStyle = '#5B6978';
   ctx.strokeStyle = INK;
   ctx.lineWidth = 1.8;
@@ -622,7 +732,6 @@ function drawSteelCrate(
   ctx.roundRect(x, y + h - lip - 2, w, lip + 2, 3);
   ctx.fill();
   ctx.stroke();
-  // Vertical ribs on front face
   ctx.strokeStyle = 'rgba(24, 32, 43, 0.45)';
   ctx.lineWidth = 1.4;
   for (let rx = x + 8; rx < x + w - 6; rx += 8) {
@@ -632,7 +741,6 @@ function drawSteelCrate(
     ctx.stroke();
   }
 
-  // Top face
   const topH = h - lip;
   ctx.fillStyle = '#7E8E9E';
   ctx.strokeStyle = INK;
@@ -642,7 +750,6 @@ function drawSteelCrate(
   ctx.fill();
   ctx.stroke();
 
-  // Recessed top lid panel + ribs
   ctx.fillStyle = '#6E7E8E';
   ctx.strokeStyle = '#4B5968';
   ctx.lineWidth = 1.3;
@@ -674,21 +781,16 @@ function drawWoodCrate(
   ctx.beginPath();
   ctx.roundRect(x + 4, y + 6, w, h, 3);
   ctx.fill();
-
-  // Front face
   ctx.fillStyle = '#8C5F34';
   ctx.strokeStyle = INK;
   ctx.lineWidth = 1.8;
   ctx.fillRect(x, y + h - lip, w, lip);
   ctx.strokeRect(x, y + h - lip, w, lip);
 
-  // Top face
   const topH = h - lip;
   ctx.fillStyle = '#B8834B';
   ctx.fillRect(x, y, w, topH);
   ctx.strokeRect(x, y, w, topH);
-
-  // Inner wood slats + diagonal brace
   ctx.fillStyle = '#A67440';
   ctx.fillRect(x + 4, y + 4, w - 8, Math.max(6, topH - 8));
   ctx.strokeStyle = '#6E4824';
@@ -717,18 +819,15 @@ function drawCardboardBox(
   ctx.save();
   ctx.fillStyle = 'rgba(12, 18, 28, 0.28)';
   ctx.fillRect(x + 3, y + 4, w, h);
-  // Front face
   ctx.fillStyle = '#A88258';
   ctx.strokeStyle = INK;
   ctx.lineWidth = 1.6;
   ctx.fillRect(x, y + h - 9, w, 9);
   ctx.strokeRect(x, y + h - 9, w, 9);
-  // Top face
   const topH = h - 9;
   ctx.fillStyle = '#C9A478';
   ctx.fillRect(x, y, w, topH);
   ctx.strokeRect(x, y, w, topH);
-  // Packing tape seam across center
   ctx.fillStyle = '#DFC49C';
   ctx.fillRect(x + 2, y + topH / 2 - 2.5, w - 4, 5);
   ctx.strokeStyle = '#8F6C45';
@@ -746,7 +845,6 @@ function drawFuelCan(ctx: CanvasRenderingContext2D, x: number, y: number): void 
   ctx.beginPath();
   ctx.ellipse(x + 10, y + 21, 10, 4.5, 0, 0, Math.PI * 2);
   ctx.fill();
-  // Red jerrycan body
   ctx.fillStyle = '#C93838';
   ctx.strokeStyle = INK;
   ctx.lineWidth = 1.6;
@@ -754,13 +852,11 @@ function drawFuelCan(ctx: CanvasRenderingContext2D, x: number, y: number): void 
   ctx.roundRect(x, y + 3, 18, 18, 3);
   ctx.fill();
   ctx.stroke();
-  // Top highlight & handle
   ctx.fillStyle = '#E04D4D';
   ctx.fillRect(x + 2, y + 4.5, 14, 5);
   ctx.fillStyle = '#EAB308';
   ctx.fillRect(x + 3, y, 5, 3.5);
   ctx.strokeRect(x + 3, y, 5, 3.5);
-  // Embossed X
   ctx.strokeStyle = '#992222';
   ctx.lineWidth = 1.2;
   ctx.beginPath();
@@ -781,12 +877,10 @@ function drawSwivelChair(
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(angle);
-  // Shadow
   ctx.fillStyle = 'rgba(10, 15, 24, 0.36)';
   ctx.beginPath();
   ctx.arc(2, 4, 12, 0, Math.PI * 2);
   ctx.fill();
-  // Caster base star
   ctx.strokeStyle = '#2B3542';
   ctx.lineWidth = 2.4;
   for (let i = 0; i < 5; i++) {
@@ -796,7 +890,6 @@ function drawSwivelChair(
     ctx.lineTo(Math.cos(a) * 11, Math.sin(a) * 11);
     ctx.stroke();
   }
-  // Cushion seat
   ctx.fillStyle = '#475569';
   ctx.strokeStyle = INK;
   ctx.lineWidth = 1.7;
@@ -804,7 +897,6 @@ function drawSwivelChair(
   ctx.roundRect(-9, -8, 18, 16, 5);
   ctx.fill();
   ctx.stroke();
-  // Backrest
   ctx.fillStyle = '#334155';
   ctx.beginPath();
   ctx.roundRect(-11, 5, 22, 6, 3);
@@ -821,13 +913,10 @@ function drawMedBayBed(
   h: number,
 ): void {
   ctx.save();
-  // Floor shadow
   ctx.fillStyle = 'rgba(20, 42, 44, 0.24)';
   ctx.beginPath();
   ctx.roundRect(x + 3, y + 5, w, h, 4);
   ctx.fill();
-
-  // Metal frame lip
   ctx.fillStyle = '#6B7D88';
   ctx.strokeStyle = INK;
   ctx.lineWidth = 1.8;
@@ -835,20 +924,14 @@ function drawMedBayBed(
   ctx.roundRect(x, y + 4, w, h - 2, 4);
   ctx.fill();
   ctx.stroke();
-
-  // White crisp mattress
   ctx.fillStyle = '#F2FAF7';
   ctx.beginPath();
   ctx.roundRect(x + 2, y, w - 4, h - 6, 3.5);
   ctx.fill();
   ctx.stroke();
-
-  // Headboard rail (left)
   ctx.fillStyle = '#90A4AE';
   ctx.fillRect(x, y, 5, h - 5);
   ctx.strokeRect(x, y, 5, h - 5);
-
-  // Soft white pillow (left side)
   ctx.fillStyle = '#FFFFFF';
   ctx.strokeStyle = '#8FA6AE';
   ctx.lineWidth = 1.3;
@@ -857,7 +940,6 @@ function drawMedBayBed(
   ctx.fill();
   ctx.stroke();
 
-  // Folded turquoise blanket (#45A39B) covering right ~60% of bed
   const bx = x + Math.round(w * 0.4);
   const bw = w - Math.round(w * 0.4) - 2;
   ctx.fillStyle = '#45A39B';
@@ -867,8 +949,6 @@ function drawMedBayBed(
   ctx.roundRect(bx, y + 1, bw, h - 7, [2, 3, 3, 2]);
   ctx.fill();
   ctx.stroke();
-
-  // Blanket folded top cuff + subtle shadow crease
   ctx.fillStyle = '#63BFB6';
   ctx.fillRect(bx + 1, y + 2, 7, h - 9);
   ctx.strokeStyle = '#2F7D77';
@@ -889,69 +969,56 @@ function drawCafeteriaDiningTable(
   seed: number,
 ): void {
   ctx.save();
-  // 6 bolted round metal stools around the table
   for (let i = 0; i < 6; i++) {
     const ang = (i * Math.PI) / 3 + Math.PI / 6;
-    const sx = cx + Math.cos(ang) * 33;
-    const sy = cy + Math.sin(ang) * 29;
-    // Stool shadow
+    const sx = cx + Math.cos(ang) * 32;
+    const sy = cy + Math.sin(ang) * 28;
     ctx.fillStyle = 'rgba(15, 23, 36, 0.30)';
     ctx.beginPath();
-    ctx.ellipse(sx + 1.5, sy + 5, 7.2, 5.6, 0, 0, Math.PI * 2);
+    ctx.ellipse(sx + 1.5, sy + 5, 7, 5.5, 0, 0, Math.PI * 2);
     ctx.fill();
-    // Stool base
     ctx.fillStyle = '#44586E';
     ctx.strokeStyle = INK;
     ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.arc(sx, sy + 2.5, 6.8, 0, Math.PI * 2);
+    ctx.arc(sx, sy + 2.5, 6.6, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
-    // Stool seat top
     ctx.fillStyle = '#7A96B2';
     ctx.beginPath();
-    ctx.arc(sx, sy, 6.6, 0, Math.PI * 2);
+    ctx.arc(sx, sy, 6.4, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
-    // Center bolt highlight
     ctx.fillStyle = '#A6BFD6';
     ctx.beginPath();
-    ctx.arc(sx - 1.5, sy - 1.5, 1.8, 0, Math.PI * 2);
+    ctx.arc(sx - 1.4, sy - 1.4, 1.7, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // Table ground contact shadow
   ctx.fillStyle = 'rgba(15, 23, 36, 0.35)';
   ctx.beginPath();
-  ctx.ellipse(cx + 2, cy + 9, 27, 23, 0, 0, Math.PI * 2);
+  ctx.ellipse(cx + 2, cy + 9, 26, 22, 0, 0, Math.PI * 2);
   ctx.fill();
-
-  // 2.5D cylindrical blue-steel table lip
   ctx.fillStyle = '#3E5875';
   ctx.strokeStyle = INK;
   ctx.lineWidth = 1.8;
   ctx.beginPath();
-  ctx.ellipse(cx, cy + 5, 25, 21.5, 0, 0, Math.PI * 2);
+  ctx.ellipse(cx, cy + 5, 24, 20.5, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
-
-  // Table top surface
   ctx.fillStyle = '#6083A6';
   ctx.beginPath();
-  ctx.ellipse(cx, cy, 25, 21.5, 0, 0, Math.PI * 2);
+  ctx.ellipse(cx, cy, 24, 20.5, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
-
-  // Subtle rim highlight
   ctx.strokeStyle = 'rgba(226, 240, 255, 0.32)';
   ctx.lineWidth = 1.4;
   ctx.beginPath();
-  ctx.ellipse(cx, cy - 0.5, 22, 18.5, 0, Math.PI * 1.1, Math.PI * 1.9);
+  ctx.ellipse(cx, cy - 0.5, 21, 17.5, 0, Math.PI * 1.1, Math.PI * 1.9);
   ctx.stroke();
 
-  // Cafeteria food tray + mug on tabletop
-  const trayX = seed % 2 === 0 ? cx + 4 : cx - 12;
-  const trayY = seed % 2 === 0 ? cy + 2 : cy - 6;
+  const trayX = seed % 2 === 0 ? cx + 4 : cx - 11;
+  const trayY = seed % 2 === 0 ? cy + 2 : cy - 5;
   ctx.save();
   ctx.translate(trayX, trayY);
   ctx.rotate(seed % 2 === 0 ? -0.18 : 0.22);
@@ -968,7 +1035,6 @@ function drawCafeteriaDiningTable(
   ctx.fillRect(1.5, -2.5, 3.8, 3.5);
   ctx.restore();
 
-  // Tiny white coffee mug
   const mugX = seed % 2 === 0 ? cx - 9 : cx + 9;
   const mugY = seed % 2 === 0 ? cy - 5 : cy + 5;
   ctx.fillStyle = '#F8FAFC';
@@ -994,19 +1060,16 @@ function drawEngineTurbine(
 ): void {
   const cy = y + h / 2;
   ctx.save();
-  // Heavy cast shadow onto machinery pit
   ctx.fillStyle = 'rgba(8, 12, 18, 0.52)';
   ctx.beginPath();
   ctx.roundRect(x + 4, y + 8, w, h, 14);
   ctx.fill();
 
-  // Rear mounting manifold pipes into wall
   drawPipeRun(
     ctx,
     [
-      [x + w - 16, y + 10],
-      [x + w + 14, y + 10],
-      [x + w + 14, y - 14],
+      [x + w - 12, y + 12],
+      [x + w + 18, y + 12],
     ],
     9,
     '#74818F',
@@ -1014,14 +1077,13 @@ function drawEngineTurbine(
   drawPipeRun(
     ctx,
     [
-      [x + w - 16, y + h - 10],
-      [x + w + 14, y + h - 10],
+      [x + w - 12, y + h - 12],
+      [x + w + 18, y + h - 12],
     ],
     9,
     '#74818F',
   );
 
-  // Left exhaust nozzle cone (where plasma shoots out!)
   ctx.fillStyle = '#3B4450';
   ctx.strokeStyle = INK;
   ctx.lineWidth = 2;
@@ -1034,7 +1096,6 @@ function drawEngineTurbine(
   ctx.fill();
   ctx.stroke();
 
-  // Main cylindrical armored turbine housing
   const bodyGrad = ctx.createLinearGradient(x, y, x, y + h);
   bodyGrad.addColorStop(0, '#788696');
   bodyGrad.addColorStop(0.45, '#556272');
@@ -1047,7 +1108,6 @@ function drawEngineTurbine(
   ctx.fill();
   ctx.stroke();
 
-  // Glowing amber-orange heat rings at intake & exhaust collars (like Image 2!)
   for (const rx of [x + 22, x + w - 22]) {
     ctx.fillStyle = '#EA8636';
     ctx.strokeStyle = INK;
@@ -1060,7 +1120,6 @@ function drawEngineTurbine(
     ctx.fillRect(rx - 2, y + 8, 4, h - 16);
   }
 
-  // Center cyan glowing plasma turbine core chamber + dark armored ribs
   const coreX = x + 32;
   const coreW = w - 64;
   ctx.fillStyle = '#0F2E42';
@@ -1078,7 +1137,6 @@ function drawEngineTurbine(
   ctx.fillStyle = coreGrad;
   ctx.fillRect(coreX + 3, y + 11, coreW - 6, h - 22);
 
-  // Dark metallic containment slats over the cyan core
   ctx.fillStyle = '#384350';
   ctx.strokeStyle = INK;
   ctx.lineWidth = 1.3;
@@ -1086,21 +1144,12 @@ function drawEngineTurbine(
     ctx.fillRect(coreX + 2, sy, coreW - 4, 3.5);
     ctx.strokeRect(coreX + 2, sy, coreW - 4, 3.5);
   }
-  for (let sx = coreX + 18; sx < coreX + coreW - 10; sx += 18) {
+  for (let sx = coreX + 16; sx < coreX + coreW - 8; sx += 16) {
     ctx.fillStyle = '#536273';
     ctx.fillRect(sx, y + 5, 5, h - 10);
     ctx.strokeRect(sx, y + 5, 5, h - 10);
   }
 
-  // Subtle highlight bar along top edge
-  ctx.strokeStyle = 'rgba(255,255,255,0.28)';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(x + 18, y + 3);
-  ctx.lineTo(x + w - 18, y + 3);
-  ctx.stroke();
-
-  // Center axle cap on right
   ctx.fillStyle = '#4B5868';
   ctx.strokeStyle = INK;
   ctx.lineWidth = 1.6;
@@ -1123,15 +1172,10 @@ function drawCatwalkGrating(
   railRight = false,
 ): void {
   ctx.save();
-  // Raised catwalk shadow
   ctx.fillStyle = 'rgba(6, 10, 16, 0.42)';
   ctx.fillRect(x + 3, y + 4, w, h);
-
-  // Grating deck base
   ctx.fillStyle = '#6C7886';
   ctx.fillRect(x, y, w, h);
-
-  // Perforated diamond/grid industrial mesh
   ctx.strokeStyle = '#444E5A';
   ctx.lineWidth = 1;
   ctx.beginPath();
@@ -1144,13 +1188,10 @@ function drawCatwalkGrating(
     ctx.lineTo(x + w, gy);
   }
   ctx.stroke();
-
-  // Steel frame edge
   ctx.strokeStyle = '#333D48';
   ctx.lineWidth = 2;
   ctx.strokeRect(x, y, w, h);
 
-  // Thin industrial safety handrails
   ctx.strokeStyle = '#8E9CAB';
   ctx.lineWidth = 2.4;
   if (railTop) {
@@ -1158,36 +1199,20 @@ function drawCatwalkGrating(
     ctx.moveTo(x, y + 2);
     ctx.lineTo(x + w, y + 2);
     ctx.stroke();
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = 1;
-    for (let px = x + 12; px < x + w; px += 22) {
-      ctx.fillStyle = '#2B3440';
-      ctx.fillRect(px - 1.5, y, 3, 5);
-    }
   }
   if (railBottom) {
-    ctx.strokeStyle = '#8E9CAB';
-    ctx.lineWidth = 2.4;
     ctx.beginPath();
     ctx.moveTo(x, y + h - 2);
     ctx.lineTo(x + w, y + h - 2);
     ctx.stroke();
-    for (let px = x + 12; px < x + w; px += 22) {
-      ctx.fillStyle = '#2B3440';
-      ctx.fillRect(px - 1.5, y + h - 5, 3, 5);
-    }
   }
   if (railLeft) {
-    ctx.strokeStyle = '#8E9CAB';
-    ctx.lineWidth = 2.4;
     ctx.beginPath();
     ctx.moveTo(x + 2, y);
     ctx.lineTo(x + 2, y + h);
     ctx.stroke();
   }
   if (railRight) {
-    ctx.strokeStyle = '#8E9CAB';
-    ctx.lineWidth = 2.4;
     ctx.beginPath();
     ctx.moveTo(x + w - 2, y);
     ctx.lineTo(x + w - 2, y + h);
@@ -1196,13 +1221,14 @@ function drawCatwalkGrating(
   ctx.restore();
 }
 
-function drawCorridorDeck(ctx: CanvasRenderingContext2D, c: { x: number; y: number; w: number; h: number }): void {
+function drawCorridorDeck(
+  ctx: CanvasRenderingContext2D,
+  c: { x: number; y: number; w: number; h: number },
+): void {
   ctx.save();
-  // Mid-light steel corridor base plate (#6D7987)
   ctx.fillStyle = '#6D7987';
   ctx.fillRect(c.x, c.y, c.w, c.h);
 
-  // Panel seams
   ctx.strokeStyle = '#566270';
   ctx.lineWidth = 1.2;
   for (let gx = c.x + 36; gx < c.x + c.w; gx += 36) {
@@ -1218,14 +1244,12 @@ function drawCorridorDeck(ctx: CanvasRenderingContext2D, c: { x: number; y: numb
     ctx.stroke();
   }
 
-  // Center riveted metallic grating walkway (#545F6C)
   const isHorizontal = c.w >= c.h;
   if (isHorizontal) {
     const ry = c.y + Math.round(c.h * 0.28);
     const rh = Math.round(c.h * 0.44);
     ctx.fillStyle = '#545F6C';
     ctx.fillRect(c.x, ry, c.w, rh);
-    // Grate slats
     ctx.strokeStyle = '#3E4854';
     ctx.lineWidth = 1.6;
     for (let sx = c.x + 8; sx < c.x + c.w; sx += 9) {
@@ -1234,7 +1258,6 @@ function drawCorridorDeck(ctx: CanvasRenderingContext2D, c: { x: number; y: numb
       ctx.lineTo(sx, ry + rh - 3);
       ctx.stroke();
     }
-    // Side metallic rails + rivets
     ctx.fillStyle = '#8290A0';
     ctx.fillRect(c.x, ry - 2, c.w, 3);
     ctx.fillRect(c.x, ry + rh - 1, c.w, 3);
@@ -1306,7 +1329,6 @@ function drawLockerUnit(
       ctx.lineTo(dx, y + h);
       ctx.stroke();
     }
-    // Louver slots + handle
     ctx.strokeStyle = '#2B3542';
     ctx.lineWidth = 1.2;
     for (let ly = y + 13; ly <= y + 19; ly += 3) {
@@ -1324,45 +1346,50 @@ function drawLockerUnit(
 }
 
 /* =========================================================================
- * MAIN STATIC SHIP BAKE (RUNS EXACTLY ONCE)
+ * MAIN STATIC 14-ROOM SKELD BAKE (RUNS EXACTLY ONCE)
  * ========================================================================= */
 
 function bakeStaticShip(ctx: CanvasRenderingContext2D): void {
   ctx.clearRect(0, 0, MAP_WIDTH, MAP_HEIGHT);
 
-  // 1. Thick 2.5D Outer Metallic Hull Silhouette with crisp #141A22 ink border
+  // 1. Thick Iconic Black-Charcoal Outer Skeld Hull Silhouette wrapping all 14 chamfered polygons + corridors!
   ctx.save();
-  ctx.fillStyle = HULL_OUTLINE;
+  // Crisp outer #0A0E14 silhouette
+  ctx.fillStyle = HULL_VOID_EDGE;
   for (const c of CORRIDORS) {
     ctx.beginPath();
-    ctx.roundRect(c.x - 19, c.y - 19, c.w + 38, c.h + 38, 12);
+    ctx.roundRect(c.x - 24, c.y - 24, c.w + 48, c.h + 48, 12);
     ctx.fill();
   }
   for (const r of ROOMS) {
-    ctx.beginPath();
-    ctx.roundRect(r.rect.x - 24, r.rect.y - 24, r.rect.w + 48, r.rect.h + 48, 22);
+    tracePolygon(ctx, inflatePolygon(r.polygon, 30));
     ctx.fill();
   }
 
-  // Main beveled outer steel armor plating (#2B3440)
+  // Thick dark charcoal-steel hull shell (#1F2733)
+  ctx.fillStyle = HULL_SHELL;
+  for (const c of CORRIDORS) {
+    ctx.beginPath();
+    ctx.roundRect(c.x - 18, c.y - 18, c.w + 36, c.h + 36, 9);
+    ctx.fill();
+  }
+  for (const r of ROOMS) {
+    tracePolygon(ctx, inflatePolygon(r.polygon, 23));
+    ctx.fill();
+  }
+
+  // Inner beveled hull rim (#2B3440) + subtle crisp highlight edge
   ctx.fillStyle = HULL_CAP;
+  ctx.strokeStyle = 'rgba(148, 168, 192, 0.26)';
+  ctx.lineWidth = 2;
   for (const c of CORRIDORS) {
     ctx.beginPath();
-    ctx.roundRect(c.x - 14, c.y - 14, c.w + 28, c.h + 28, 9);
+    ctx.roundRect(c.x - 11, c.y - 11, c.w + 22, c.h + 22, 6);
     ctx.fill();
   }
   for (const r of ROOMS) {
-    ctx.beginPath();
-    ctx.roundRect(r.rect.x - 18, r.rect.y - 18, r.rect.w + 36, r.rect.h + 36, 17);
+    tracePolygon(ctx, inflatePolygon(r.polygon, 14));
     ctx.fill();
-  }
-
-  // Subtle brushed steel upper highlight rim on hull armor
-  ctx.strokeStyle = 'rgba(148, 168, 192, 0.28)';
-  ctx.lineWidth = 2;
-  for (const r of ROOMS) {
-    ctx.beginPath();
-    ctx.roundRect(r.rect.x - 16, r.rect.y - 16, r.rect.w + 32, r.rect.h + 32, 16);
     ctx.stroke();
   }
   ctx.restore();
@@ -1372,12 +1399,12 @@ function bakeStaticShip(ctx: CanvasRenderingContext2D): void {
     drawCorridorDeck(ctx, c);
   }
 
-  // Corridor side copper/steel pipe runs along main vertical & horizontal spines
+  // Corridor side copper/steel pipe runs along main vertical spines
   drawPipeRun(
     ctx,
     [
-      [362, 408],
-      [362, 628],
+      [417, 438],
+      [417, 708],
     ],
     6,
     '#9A7656',
@@ -1386,8 +1413,8 @@ function bakeStaticShip(ctx: CanvasRenderingContext2D): void {
   drawPipeRun(
     ctx,
     [
-      [362, 772],
-      [362, 988],
+      [417, 838],
+      [417, 1108],
     ],
     6,
     '#9A7656',
@@ -1396,8 +1423,8 @@ function bakeStaticShip(ctx: CanvasRenderingContext2D): void {
   drawPipeRun(
     ctx,
     [
-      [1282, 566],
-      [1282, 846],
+      [1359, 628],
+      [1359, 948],
     ],
     6,
     '#8B6C52',
@@ -1406,8 +1433,8 @@ function bakeStaticShip(ctx: CanvasRenderingContext2D): void {
   drawPipeRun(
     ctx,
     [
-      [2011, 466],
-      [2011, 632],
+      [2162, 448],
+      [2162, 628],
     ],
     6,
     '#7A8B9C',
@@ -1416,37 +1443,40 @@ function bakeStaticShip(ctx: CanvasRenderingContext2D): void {
   drawPipeRun(
     ctx,
     [
-      [2011, 768],
-      [2011, 1136],
+      [2162, 758],
+      [2162, 1108],
     ],
     6,
     '#7A8B9C',
     '#B8C7D6',
   );
 
-  // Corridor 2.5D North Walls (non-overlapping horizontal spans only)
+  // Corridor 2.5D North Walls (non-overlapping horizontal runs only!)
   for (const cw of CORRIDOR_NORTH_WALLS) {
-    drawNorthWallFacade(ctx, cw.x, cw.y, cw.w, 24, '#6A7B8F', {
-      warmLamps: cw.hasLamp ? [cw.x + cw.w * 0.5] : undefined,
-      pipes: cw.w >= 90 ? [cw.x + 18, cw.x + cw.w - 28] : undefined,
-      vents: cw.w >= 160 ? [cw.x + cw.w * 0.5 + 34] : undefined,
+    drawNorthWallFacade(ctx, cw.x, cw.y, cw.w, 26, '#6A7B8F', {
+      warmLamps: cw.hasLamp
+        ? cw.w >= 320
+          ? [cw.x + cw.w * 0.28, cw.x + cw.w * 0.72]
+          : [cw.x + cw.w * 0.5]
+        : undefined,
+      pipes: cw.w >= 110 ? [cw.x + 18, cw.x + cw.w - 28] : undefined,
+      vents: cw.w >= 170 ? [cw.x + cw.w * 0.5 + 34] : undefined,
     });
   }
 
-  // 3. Rooms: Unique Reference-Matched Bright Floor Materials + 36px 2.5D North Walls + AO
+  // 3. All 14 Chamfered Rooms: Unique Reference-Matched Bright Floors + 38px 2.5D North & Angled Chamfer Walls + AO!
   for (const r of ROOMS) {
     const { x, y, w, h } = r.rect;
+    const ch = r.chamfers;
+    const tl = ch.tl ?? 0;
+    const tr = ch.tr ?? 0;
+
     ctx.save();
-    ctx.beginPath();
-    ctx.roundRect(x, y, w, h, 8);
+    tracePolygon(ctx, r.polygon);
     ctx.clip();
 
     if (r.id === 'cafeteria') {
-      // 1) KAFETERYA: Bright airy cool slate-grey large hexagonal/octagonal plates
-      ctx.fillStyle = '#8EA0B2';
-      ctx.fillRect(x, y, w, h);
-
-      // Subtle alternating tiled checkerboard panels
+      // 1) KAFETERYA: Octagonal airy slate-grey large plates (#8EA0B2 / #8093A6)
       const tile = 56;
       for (let gx = x; gx < x + w; gx += tile) {
         for (let gy = y; gy < y + h; gy += tile) {
@@ -1455,7 +1485,6 @@ function bakeStaticShip(ctx: CanvasRenderingContext2D): void {
           ctx.fillRect(gx, gy, tile, tile);
         }
       }
-      // Crisp octagonal plate seams + corner rivets
       ctx.strokeStyle = '#6A7C8F';
       ctx.lineWidth = 1.4;
       for (let gx = x; gx <= x + w; gx += tile) {
@@ -1470,7 +1499,6 @@ function bakeStaticShip(ctx: CanvasRenderingContext2D): void {
         ctx.lineTo(x + w, gy);
         ctx.stroke();
       }
-      // Octagonal corner bevel accents & corner rivets
       for (let gx = x + tile; gx < x + w; gx += tile) {
         for (let gy = y + tile; gy < y + h; gy += tile) {
           ctx.fillStyle = '#738598';
@@ -1485,29 +1513,14 @@ function bakeStaticShip(ctx: CanvasRenderingContext2D): void {
           drawRivet(ctx, gx + 8, gy + 8, 1.2);
         }
       }
-      // Subtle octagonal floor border trim framing Cafeteria
-      ctx.strokeStyle = '#6A7C8F';
-      ctx.lineWidth = 2.2;
+      // Center medallion ring around Emergency Table
+      ctx.strokeStyle = 'rgba(66, 86, 108, 0.45)';
+      ctx.lineWidth = 2.6;
       ctx.beginPath();
-      ctx.moveTo(x + 48, y + 48);
-      ctx.lineTo(x + w - 48, y + 48);
-      ctx.lineTo(x + w - 16, y + 92);
-      ctx.lineTo(x + w - 16, y + h - 52);
-      ctx.lineTo(x + w - 58, y + h - 16);
-      ctx.lineTo(x + 58, y + h - 16);
-      ctx.lineTo(x + 16, y + h - 52);
-      ctx.lineTo(x + 16, y + 92);
-      ctx.closePath();
-      ctx.stroke();
-
-      // Subtle center medallion ring beneath Emergency Table
-      ctx.strokeStyle = 'rgba(72, 92, 114, 0.45)';
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.arc(CAFETERIA_TABLE.x, CAFETERIA_TABLE.y, 82, 0, Math.PI * 2);
+      ctx.arc(CAFETERIA_TABLE.x, CAFETERIA_TABLE.y, 84, 0, Math.PI * 2);
       ctx.stroke();
     } else if (r.id === 'medbay') {
-      // 2) REVİR / MEDBAY: Bright clean sterile pale mint-white ceramic tiles
+      // 2) REVİR: Sterile bright pale mint-white ceramic tiles (#D8EEE7 / #C7E3DA)
       const tile = 32;
       for (let gx = x; gx < x + w; gx += tile) {
         for (let gy = y; gy < y + h; gy += tile) {
@@ -1530,19 +1543,44 @@ function bakeStaticShip(ctx: CanvasRenderingContext2D): void {
         ctx.lineTo(x + w, gy);
         ctx.stroke();
       }
-      // Subtle clinical cross inlay in center floor
       ctx.fillStyle = 'rgba(69, 163, 155, 0.14)';
-      ctx.fillRect(x + 126, y + 124, 28, 76);
-      ctx.fillRect(x + 102, y + 148, 76, 28);
+      ctx.fillRect(x + 115, y + 122, 26, 72);
+      ctx.fillRect(x + 92, y + 145, 72, 26);
+    } else if (r.id === 'admin') {
+      // 3) YÖNETİM: Warm burgundy-slate Skeld floor (#6E545E / #5E464F)
+      const tile = 44;
+      for (let gx = x; gx < x + w; gx += tile) {
+        for (let gy = y; gy < y + h; gy += tile) {
+          const alt = ((Math.floor((gx - x) / tile) + Math.floor((gy - y) / tile)) & 1) === 1;
+          ctx.fillStyle = alt ? '#5E464F' : '#6E545E';
+          ctx.fillRect(gx, gy, tile, tile);
+        }
+      }
+      ctx.strokeStyle = '#4B363E';
+      ctx.lineWidth = 1.3;
+      for (let gx = x; gx <= x + w; gx += tile) {
+        ctx.beginPath();
+        ctx.moveTo(gx, y);
+        ctx.lineTo(gx, y + h);
+        ctx.stroke();
+      }
+      for (let gy = y; gy <= y + h; gy += tile) {
+        ctx.beginPath();
+        ctx.moveTo(x, gy);
+        ctx.lineTo(x + w, gy);
+        ctx.stroke();
+      }
+      // Recessed cable channel feeding central Admin Holo-Table
+      ctx.fillStyle = '#3B2C32';
+      ctx.fillRect(x + 146, y + 38, 12, 250);
     } else if (r.id === 'reactor') {
-      // 3) REAKTÖR: Perforated dark industrial steel grid plates (#4A535E / #3E4650)
+      // 4) REAKTÖR: Perforated dark industrial steel grid (#4A535E / #3E4650)
       const tile = 44;
       for (let gx = x; gx < x + w; gx += tile) {
         for (let gy = y; gy < y + h; gy += tile) {
           const alt = ((Math.floor((gx - x) / tile) + Math.floor((gy - y) / tile)) & 1) === 1;
           ctx.fillStyle = alt ? '#3E4650' : '#4A535E';
           ctx.fillRect(gx, gy, tile, tile);
-          // Perforated grid dots inside each plate
           ctx.fillStyle = '#2B323A';
           for (let dx = 9; dx < tile - 5; dx += 9) {
             for (let dy = 9; dy < tile - 5; dy += 9) {
@@ -1566,7 +1604,7 @@ function bakeStaticShip(ctx: CanvasRenderingContext2D): void {
         ctx.stroke();
       }
     } else if (r.id === 'electrical') {
-      // 4) ELEKTRİK: Warm dark copper-slate square plates (#645654 / #554847)
+      // 5) ELEKTRİK: Warm copper-slate square plates (#645654 / #554847)
       const tile = 38;
       for (let gx = x; gx < x + w; gx += tile) {
         for (let gy = y; gy < y + h; gy += tile) {
@@ -1589,16 +1627,10 @@ function bakeStaticShip(ctx: CanvasRenderingContext2D): void {
         ctx.lineTo(x + w, gy);
         ctx.stroke();
       }
-      for (let gx = x + tile; gx < x + w; gx += tile) {
-        for (let gy = y + tile; gy < y + h; gy += tile) {
-          drawRivet(ctx, gx - 5, gy - 5, 1.1);
-        }
-      }
     } else if (r.id === 'upper_engine' || r.id === 'lower_engine') {
-      // 5) ÜST & ALT MOTOR: Dark recessed machinery pit + cooling pipes + red valves + catwalk walkways
+      // 6) ÜST & ALT MOTOR: Dark machinery pit + cooling pipes + red valves + catwalk walkways
       ctx.fillStyle = '#2B323B';
       ctx.fillRect(x, y, w, h);
-      // Recessed pit structural beams
       ctx.strokeStyle = '#20262E';
       ctx.lineWidth = 2;
       for (let gx = x + 32; gx < x + w; gx += 48) {
@@ -1613,8 +1645,7 @@ function bakeStaticShip(ctx: CanvasRenderingContext2D): void {
         ctx.lineTo(x + w, gy);
         ctx.stroke();
       }
-      // Heavy industrial cooling pipes inside the sub-floor machinery pit
-      const pitY = r.id === 'upper_engine' ? y + 235 : y + 54;
+      const pitY = r.id === 'upper_engine' ? y + 258 : y + 54;
       drawPipeRun(
         ctx,
         [
@@ -1635,22 +1666,21 @@ function bakeStaticShip(ctx: CanvasRenderingContext2D): void {
         '#8D745E',
         '#C7AD95',
       );
-      drawRedValve(ctx, x + 165, pitY, 10);
-      drawRedValve(ctx, x + 265, pitY, 10);
+      drawRedValve(ctx, x + 185, pitY, 10);
+      drawRedValve(ctx, x + 268, pitY, 10);
 
-      // Raised metal grating catwalks matching player navigation routes!
       if (r.id === 'upper_engine') {
-        drawCatwalkGrating(ctx, x + 15, y + 125, 105, 155, false, false, true, true);
-        drawCatwalkGrating(ctx, x + 115, y + 125, w - 115, 100, true, true, false, false);
-        drawCatwalkGrating(ctx, x + 18, y + 38, 102, 92, true, false, true, false);
+        drawCatwalkGrating(ctx, x + 90, y + 125, 115, 175, false, false, true, true);
+        drawCatwalkGrating(ctx, x + 195, y + 125, w - 195, 115, true, true, false, false);
+        drawCatwalkGrating(ctx, x + 22, y + 125, 78, 120, true, true, true, false);
       } else {
-        drawCatwalkGrating(ctx, x + 15, y, 105, 155, false, false, true, true);
-        drawCatwalkGrating(ctx, x + 115, y + 45, w - 115, 100, true, true, false, false);
-        drawCatwalkGrating(ctx, x + 18, y + 152, 102, 110, false, true, true, false);
+        drawCatwalkGrating(ctx, x + 90, y, 115, 175, false, false, true, true);
+        drawCatwalkGrating(ctx, x + 195, y + 150, w - 195, 115, true, true, false, false);
+        drawCatwalkGrating(ctx, x + 22, y + 55, 78, 120, true, true, true, false);
       }
     } else if (r.id === 'storage') {
-      // 6) DEPO / STORAGE: Warm industrial concrete-steel plates (#877868 / #786A5C)
-      const tile = 68;
+      // 7) DEPO: Warm industrial concrete-steel plates (#877868 / #786A5C)
+      const tile = 64;
       for (let gx = x; gx < x + w; gx += tile) {
         for (let gy = y; gy < y + h; gy += tile) {
           const alt = ((Math.floor((gx - x) / tile) + Math.floor((gy - y) / tile)) & 1) === 1;
@@ -1658,14 +1688,11 @@ function bakeStaticShip(ctx: CanvasRenderingContext2D): void {
           ctx.fillRect(gx, gy, tile, tile);
         }
       }
-      // Subtle warm industrial wear/scuff patches
       ctx.fillStyle = 'rgba(54, 44, 34, 0.14)';
       ctx.beginPath();
-      ctx.ellipse(x + 195, y + 165, 42, 26, 0.3, 0, Math.PI * 2);
-      ctx.ellipse(x + 280, y + 275, 48, 30, -0.4, 0, Math.PI * 2);
+      ctx.ellipse(x + 135, y + 175, 42, 26, 0.3, 0, Math.PI * 2);
+      ctx.ellipse(x + 285, y + 365, 48, 30, -0.4, 0, Math.PI * 2);
       ctx.fill();
-
-      // Expansion joints + plate corner rivets
       ctx.strokeStyle = '#5D5146';
       ctx.lineWidth = 1.6;
       for (let gx = x; gx <= x + w; gx += tile) {
@@ -1686,9 +1713,9 @@ function bakeStaticShip(ctx: CanvasRenderingContext2D): void {
           drawRivet(ctx, gx + 6, gy + 6, 1.4);
         }
       }
-    } else if (r.id === 'security' || r.id === 'admin') {
-      // 7) GÜVENLİK & YÖNETİM: Tech slate plates (#54606E / #495462) + cable channels
-      const tile = 48;
+    } else if (r.id === 'security') {
+      // 8) GÜVENLİK: Cool dark tech slate (#54606E / #495462)
+      const tile = 44;
       for (let gx = x; gx < x + w; gx += tile) {
         for (let gy = y; gy < y + h; gy += tile) {
           const alt = ((Math.floor((gx - x) / tile) + Math.floor((gy - y) / tile)) & 1) === 1;
@@ -1710,44 +1737,50 @@ function bakeStaticShip(ctx: CanvasRenderingContext2D): void {
         ctx.lineTo(x + w, gy);
         ctx.stroke();
       }
-      // Subtle light walkway strip from doorway
-      ctx.fillStyle = 'rgba(148, 168, 190, 0.14)';
-      if (r.id === 'security') {
-        ctx.fillRect(x, y + 128, w - 34, 84);
-      } else {
-        ctx.fillRect(x, y + 98, w - 30, 82);
-      }
-      // Floor cable conduit tracks
       ctx.fillStyle = '#353F4B';
-      ctx.strokeStyle = INK;
-      ctx.lineWidth = 1.2;
-      if (r.id === 'security') {
-        ctx.fillRect(x + 28, y + 54, 12, 165);
-        ctx.strokeRect(x + 28, y + 54, 12, 165);
-        ctx.fillRect(x + 28, y + 210, 145, 12);
-        ctx.strokeRect(x + 28, y + 210, 145, 12);
-      } else {
-        ctx.fillRect(x + 120, y + 48, 12, 190);
-        ctx.strokeRect(x + 120, y + 48, 12, 190);
-        ctx.fillRect(x + 120, y + 165, 130, 12);
-        ctx.strokeRect(x + 120, y + 165, 130, 12);
+      ctx.fillRect(x + 26, y + 60, 12, 220);
+      ctx.fillRect(x + 26, y + 230, 140, 12);
+    } else if (r.id === 'weapons') {
+      // 9) SİLAHLAR: Metallic plate tactical deck (#606D7B / #54606E)
+      const tile = 44;
+      for (let gx = x; gx < x + w; gx += tile) {
+        for (let gy = y; gy < y + h; gy += tile) {
+          const alt = ((Math.floor((gx - x) / tile) + Math.floor((gy - y) / tile)) & 1) === 1;
+          ctx.fillStyle = alt ? '#54606E' : '#606D7B';
+          ctx.fillRect(gx, gy, tile, tile);
+        }
       }
-    } else if (r.id === 'weapons_o2') {
-      // 8) SİLAH & O₂: Split cleanly between bright grey-green O₂ bay (left) and slate Weapons bay (right)
-      const splitX = x + 166;
+      ctx.strokeStyle = '#404C59';
+      ctx.lineWidth = 1.4;
+      for (let gx = x; gx <= x + w; gx += tile) {
+        ctx.beginPath();
+        ctx.moveTo(gx, y);
+        ctx.lineTo(gx, y + h);
+        ctx.stroke();
+      }
+      for (let gy = y; gy <= y + h; gy += tile) {
+        ctx.beginPath();
+        ctx.moveTo(x, gy);
+        ctx.lineTo(x + w, gy);
+        ctx.stroke();
+      }
+      // Subtle green tactical targeting reticle on deck
+      ctx.strokeStyle = 'rgba(74, 222, 128, 0.20)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(2110, 235, 62, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (r.id === 'o2') {
+      // 10) O₂: Clean light grey-green sterile oxygen deck (#8EA59A / #7F968B)
       const tile = 36;
       for (let gx = x; gx < x + w; gx += tile) {
         for (let gy = y; gy < y + h; gy += tile) {
           const alt = ((Math.floor((gx - x) / tile) + Math.floor((gy - y) / tile)) & 1) === 1;
-          if (gx < splitX) {
-            ctx.fillStyle = alt ? '#A8BFB4' : '#B9CEC4';
-          } else {
-            ctx.fillStyle = alt ? '#536272' : '#5F6F80';
-          }
+          ctx.fillStyle = alt ? '#7F968B' : '#8EA59A';
           ctx.fillRect(gx, gy, tile, tile);
         }
       }
-      ctx.strokeStyle = 'rgba(36, 48, 56, 0.24)';
+      ctx.strokeStyle = '#688075';
       ctx.lineWidth = 1.2;
       for (let gx = x; gx <= x + w; gx += tile) {
         ctx.beginPath();
@@ -1761,20 +1794,17 @@ function bakeStaticShip(ctx: CanvasRenderingContext2D): void {
         ctx.lineTo(x + w, gy);
         ctx.stroke();
       }
-      // Crisp floor division trim between O2 and Weapons
-      ctx.fillStyle = '#3F4D5B';
-      ctx.fillRect(splitX - 3, y + 36, 6, h - 36);
     } else if (r.id === 'navigation') {
-      // 9) KÖPRÜ / NAVIGATION: Bright command deck steel-blue plates + holographic compass arcs
+      // 11) KÖPRÜ: Deep steel-blue command deck (#56657A / #4B596D) + holographic compass arcs
       const tile = 44;
       for (let gx = x; gx < x + w; gx += tile) {
         for (let gy = y; gy < y + h; gy += tile) {
           const alt = ((Math.floor((gx - x) / tile) + Math.floor((gy - y) / tile)) & 1) === 1;
-          ctx.fillStyle = alt ? '#506072' : '#5C6D80';
+          ctx.fillStyle = alt ? '#4B596D' : '#56657A';
           ctx.fillRect(gx, gy, tile, tile);
         }
       }
-      ctx.strokeStyle = '#404E5E';
+      ctx.strokeStyle = '#3C495B';
       ctx.lineWidth = 1.3;
       for (let gx = x; gx <= x + w; gx += tile) {
         ctx.beginPath();
@@ -1788,72 +1818,131 @@ function bakeStaticShip(ctx: CanvasRenderingContext2D): void {
         ctx.lineTo(x + w, gy);
         ctx.stroke();
       }
-      // Command aisle & holographic range rings
       ctx.fillStyle = 'rgba(147, 197, 253, 0.10)';
-      ctx.fillRect(x, y + 146, w - 40, 108);
-      ctx.strokeStyle = 'rgba(125, 211, 252, 0.24)';
+      ctx.fillRect(x, y + 118, w - 45, 115);
+      ctx.strokeStyle = 'rgba(125, 211, 252, 0.25)';
       ctx.lineWidth = 1.8;
-      for (const rad of [76, 134, 194]) {
+      for (const rad of [74, 132, 190]) {
         ctx.beginPath();
         ctx.arc(x + w - 12, y + h / 2, rad, Math.PI * 0.56, Math.PI * 1.44);
         ctx.stroke();
       }
+    } else if (r.id === 'shields') {
+      // 12) KALKANLAR (NEW): Warm gold-slate metal plates (#7A7466 / #6D675A)
+      const tile = 46;
+      for (let gx = x; gx < x + w; gx += tile) {
+        for (let gy = y; gy < y + h; gy += tile) {
+          const alt = ((Math.floor((gx - x) / tile) + Math.floor((gy - y) / tile)) & 1) === 1;
+          ctx.fillStyle = alt ? '#6D675A' : '#7A7466';
+          ctx.fillRect(gx, gy, tile, tile);
+        }
+      }
+      ctx.strokeStyle = '#575246';
+      ctx.lineWidth = 1.4;
+      for (let gx = x; gx <= x + w; gx += tile) {
+        ctx.beginPath();
+        ctx.moveTo(gx, y);
+        ctx.lineTo(gx, y + h);
+        ctx.stroke();
+      }
+      for (let gy = y; gy <= y + h; gy += tile) {
+        ctx.beginPath();
+        ctx.moveTo(x, gy);
+        ctx.lineTo(x + w, gy);
+        ctx.stroke();
+      }
+      // Golden hexagonal floor energy emblem
+      ctx.strokeStyle = 'rgba(251, 191, 36, 0.24)';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.arc(2185, 1340, 56, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (r.id === 'communications') {
+      // 13) İLETİŞİM (NEW): Dark navy-steel deck (#4E5B6B / #434F5E)
+      const tile = 42;
+      for (let gx = x; gx < x + w; gx += tile) {
+        for (let gy = y; gy < y + h; gy += tile) {
+          const alt = ((Math.floor((gx - x) / tile) + Math.floor((gy - y) / tile)) & 1) === 1;
+          ctx.fillStyle = alt ? '#434F5E' : '#4E5B6B';
+          ctx.fillRect(gx, gy, tile, tile);
+        }
+      }
+      ctx.strokeStyle = '#36404D';
+      ctx.lineWidth = 1.3;
+      for (let gx = x; gx <= x + w; gx += tile) {
+        ctx.beginPath();
+        ctx.moveTo(gx, y);
+        ctx.lineTo(gx, y + h);
+        ctx.stroke();
+      }
+      for (let gy = y; gy <= y + h; gy += tile) {
+        ctx.beginPath();
+        ctx.moveTo(x, gy);
+        ctx.lineTo(x + w, gy);
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#333E4B';
+      ctx.fillRect(x + 95, y + 60, 135, 12);
     }
 
-    // 36px Thick 2.5D North Interior Wall (split cleanly around top doorways!)
+    // 38px Thick 2.5D North Front-Facing Walls (plus angled 45° upper chamfer wall faces!)
+    const wallH = 38;
     const stripe = ROOM_WALL_STRIPE[r.id];
     const lightWall = r.id === 'medbay';
+
+    if (tl > 0) {
+      drawAngledNorthWallFace(ctx, x, y + tl, x + tl, y, wallH, stripe, lightWall);
+    }
+    if (tr > 0) {
+      drawAngledNorthWallFace(ctx, x + w - tr, y, x + w, y + tr, wallH, stripe, lightWall);
+    }
+
+    const northStart = x + tl;
+    const northEnd = x + w - tr;
+
     if (r.id === 'lower_engine') {
-      // Top doorway at x: 355..460
-      drawNorthWallFacade(ctx, x, y, 15, 36, stripe);
-      drawNorthWallFacade(ctx, 460, y, x + w - 460, 36, stripe, {
-        warmLamps: [560],
-        pipes: [488, 620],
-        vents: [515],
-      });
+      drawNorthWallFacade(ctx, northStart, y, 410 - northStart, wallH, stripe, { vents: [345] });
+      drawNorthWallFacade(ctx, 525, y, northEnd - 525, wallH, stripe, { warmLamps: [580], pipes: [555] });
+    } else if (r.id === 'medbay') {
+      drawNorthWallFacade(ctx, northStart, y, 905 - northStart, wallH, stripe, { lightWall });
+      drawNorthWallFacade(ctx, 1020, y, northEnd - 1020, wallH, stripe, { lightWall, pipes: [1042] });
     } else if (r.id === 'storage') {
-      // Top doorway at x: 1275..1385
-      drawNorthWallFacade(ctx, x, y, 1275 - x, 36, stripe, {
-        warmLamps: [x + 86],
-        vents: [x + 24],
-      });
-      drawNorthWallFacade(ctx, 1385, y, x + w - 1385, 36, stripe, {
-        warmLamps: [1468],
-        pipes: [1412],
-      });
+      drawNorthWallFacade(ctx, northStart, y, 1352 - northStart, wallH, stripe, { warmLamps: [1298] });
+      drawNorthWallFacade(ctx, 1468, y, northEnd - 1468, wallH, stripe, { warmLamps: [1534], pipes: [1494] });
+    } else if (r.id === 'shields') {
+      drawNorthWallFacade(ctx, northStart, y, 2055 - northStart, wallH, stripe);
+      drawNorthWallFacade(ctx, 2170, y, northEnd - 2170, wallH, stripe, { warmLamps: [2230], vents: [2192] });
+    } else if (r.id === 'communications') {
+      drawNorthWallFacade(ctx, northStart, y, 1755 - northStart, wallH, stripe, { warmLamps: [1708] });
+      drawNorthWallFacade(ctx, 1870, y, northEnd - 1870, wallH, stripe, { monitors: [1902] });
     } else {
-      drawNorthWallFacade(ctx, x, y, w, 36, stripe, {
+      const nw = northEnd - northStart;
+      drawNorthWallFacade(ctx, northStart, y, nw, wallH, stripe, {
         lightWall,
         warmLamps:
           r.id === 'cafeteria'
-            ? [x + 125, x + w * 0.5, x + w - 125]
-            : r.id === 'medbay'
-              ? [x + w * 0.5]
-              : r.id === 'weapons_o2'
-                ? [x + 84, x + 275]
-                : [x + w * 0.5],
+            ? [northStart + 90, northStart + nw * 0.5, northEnd - 90]
+            : [northStart + nw * 0.5],
         vents:
           r.id === 'cafeteria'
-            ? [x + 298]
+            ? [northStart + nw * 0.5 + 48]
             : r.id === 'reactor'
-              ? [x + 24, x + w - 44]
-              : [x + 22],
+              ? [northStart + 18, northEnd - 44]
+              : [northStart + 18],
         pipes:
-          r.id === 'medbay'
-            ? [x + 74, x + 195]
-            : r.id === 'cafeteria'
-              ? [x + 62, x + w - 48]
-              : [x + w - 46],
+          r.id === 'cafeteria'
+            ? [northStart + 36, northEnd - 42]
+            : [northEnd - 40],
         monitors:
           r.id === 'cafeteria'
-            ? [x + 345]
-            : r.id === 'security' || r.id === 'admin' || r.id === 'navigation'
-              ? [x + w - 82]
+            ? [northStart + nw * 0.5 + 88]
+            : r.id === 'security' || r.id === 'admin' || r.id === 'navigation' || r.id === 'weapons'
+              ? [northEnd - 72]
               : undefined,
       });
     }
 
-    // Subtle interior Ambient Occlusion around south, west, and east wall feet
+    // Subtle interior Ambient Occlusion along south, west, east edges
     const aoBot = ctx.createLinearGradient(x, y + h - 16, x, y + h);
     aoBot.addColorStop(0, 'rgba(10, 15, 24, 0)');
     aoBot.addColorStop(1, 'rgba(10, 15, 24, 0.28)');
@@ -1864,99 +1953,70 @@ function bakeStaticShip(ctx: CanvasRenderingContext2D): void {
     aoLeft.addColorStop(0, 'rgba(10, 15, 24, 0.26)');
     aoLeft.addColorStop(1, 'rgba(10, 15, 24, 0)');
     ctx.fillStyle = aoLeft;
-    ctx.fillRect(x, y + 36, 14, h - 36);
+    ctx.fillRect(x, y + wallH, 14, h - wallH);
 
     const aoRight = ctx.createLinearGradient(x + w - 14, y, x + w, y);
     aoRight.addColorStop(0, 'rgba(10, 15, 24, 0)');
     aoRight.addColorStop(1, 'rgba(10, 15, 24, 0.26)');
     ctx.fillStyle = aoRight;
-    ctx.fillRect(x + w - 14, y + 36, 14, h - 36);
+    ctx.fillRect(x + w - 14, y + wallH, 14, h - wallH);
 
-    // Subtle readable room label watermark (dark slate on light floors, crisp pale on darker floors)
+    // Subtle crisp room label watermark
     ctx.fillStyle =
       r.id === 'medbay'
         ? 'rgba(30, 74, 72, 0.22)'
-        : r.id === 'cafeteria' || r.id === 'storage'
-          ? 'rgba(24, 34, 46, 0.22)'
-          : 'rgba(226, 236, 248, 0.22)';
+        : r.id === 'cafeteria' || r.id === 'storage' || r.id === 'o2'
+          ? 'rgba(24, 34, 46, 0.24)'
+          : 'rgba(226, 236, 248, 0.24)';
     ctx.font = '800 16px "Space Grotesk", Inter, system-ui, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(r.name.toUpperCase(), x + w / 2, y + 58);
+    ctx.fillText(r.name.toUpperCase(), x + w / 2, y + 62);
 
     ctx.restore();
   }
 
-  // 4. RICH ROOM-SPECIFIC 2.5D FURNITURE & PROPS (ZERO RUNTIME FPS COST)
+  // 4. RICH ROOM-SPECIFIC 2.5D FURNITURE & PROPS (ALL 14 ROOMS — ZERO RUNTIME FPS COST!)
 
-  // --- 1) KAFETERYA: Lockers, Trash Bins, 4 Dining Tables w/ 6 Stools, Central Emergency Table ---
+  // --- 1) KAFETERYA: Lockers, Trash Bins, 4 Dining Tables (matching SOLID_OBSTACLES), Central Emergency Table ---
   ctx.save();
-  // North wall lockers & trash bins (Reference Image 1)
-  drawLockerUnit(ctx, 1178, 134, 48, 34, 2, '#8A9AA9', '#647382');
-  // Small round metal trash bin beside lockers
-  ctx.fillStyle = 'rgba(12,18,28,0.32)';
-  ctx.beginPath();
-  ctx.ellipse(1240, 166, 9, 5, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = '#738275';
-  ctx.strokeStyle = INK;
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.roundRect(1232, 146, 16, 20, 3);
-  ctx.fill();
-  ctx.stroke();
-  ctx.fillStyle = '#92A295';
-  ctx.beginPath();
-  ctx.ellipse(1240, 147, 8, 3.5, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-
-  // Right trash bin near top-right wall
-  ctx.fillStyle = '#6D7A88';
-  ctx.beginPath();
-  ctx.roundRect(1448, 148, 15, 19, 3);
-  ctx.fill();
-  ctx.stroke();
-  ctx.fillStyle = '#384350';
-  ctx.beginPath();
-  ctx.ellipse(1455.5, 149, 6.5, 2.5, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-
-  // Floor vent grate decoration near top-center (visual Skeld detail)
-  ctx.fillStyle = '#5D6C7D';
-  ctx.strokeStyle = INK;
-  ctx.lineWidth = 1.4;
-  ctx.beginPath();
-  ctx.roundRect(1317, 174, 26, 16, 3);
-  ctx.fill();
-  ctx.stroke();
-  for (let ly = 178; ly <= 186; ly += 4) {
+  drawLockerUnit(ctx, 1300, 82, 48, 34, 2, '#8A9AA9', '#647382');
+  // Trash bins along north wall
+  for (const bx of [1360, 1502]) {
+    ctx.fillStyle = 'rgba(12,18,28,0.32)';
     ctx.beginPath();
-    ctx.moveTo(1321, ly);
-    ctx.lineTo(1339, ly);
+    ctx.ellipse(bx, 114, 9, 5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#6D7A88';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(bx - 8, 94, 16, 20, 3);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#384350';
+    ctx.beginPath();
+    ctx.ellipse(bx, 95, 6.5, 2.5, 0, 0, Math.PI * 2);
+    ctx.fill();
     ctx.stroke();
   }
 
-  // 4 Detailed Dining Tables with 6 bolted stools, trays & mugs (safely outside spawn ring r=112)
-  drawCafeteriaDiningTable(ctx, 1168, 208, 0);
-  drawCafeteriaDiningTable(ctx, 1490, 208, 1);
-  drawCafeteriaDiningTable(ctx, 1168, 470, 2);
-  drawCafeteriaDiningTable(ctx, 1455, 470, 3);
+  // 4 Detailed Dining Tables with 6 bolted stools, trays & mugs (aligned 1:1 with SOLID_OBSTACLES!)
+  drawCafeteriaDiningTable(ctx, 1235, 195, 0);
+  drawCafeteriaDiningTable(ctx, 1585, 195, 1);
+  drawCafeteriaDiningTable(ctx, 1235, 495, 2);
+  drawCafeteriaDiningTable(ctx, 1585, 495, 3);
 
-  // Central Cafeteria 2.5D Emergency Meeting Table (1330, 340) + 4 Curved Benches!
+  // Central Cafeteria 2.5D Emergency Meeting Table (1410, 345) + 4 Curved Benches
   const cx = CAFETERIA_TABLE.x;
   const cy = CAFETERIA_TABLE.y;
-  // Ground shadow
   ctx.fillStyle = 'rgba(12, 18, 28, 0.42)';
   ctx.beginPath();
   ctx.ellipse(cx + 3, cy + 12, 66, 60, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // 4 Curved Seating Bench Arcs around the central table (inside spawn radius 112)
   for (let i = 0; i < 4; i++) {
     const a0 = i * (Math.PI / 2) + 0.18;
     const a1 = (i + 1) * (Math.PI / 2) - 0.18;
-    // Bench 2.5D vertical lip
     ctx.fillStyle = '#3E5773';
     ctx.strokeStyle = INK;
     ctx.lineWidth = 1.8;
@@ -1966,7 +2026,6 @@ function bakeStaticShip(ctx: CanvasRenderingContext2D): void {
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
-    // Bench seat top
     ctx.fillStyle = '#6B8CAE';
     ctx.beginPath();
     ctx.arc(cx, cy, 62, a0, a1);
@@ -1976,7 +2035,6 @@ function bakeStaticShip(ctx: CanvasRenderingContext2D): void {
     ctx.stroke();
   }
 
-  // Central Table 2.5D Thick Base Lip
   ctx.fillStyle = '#3A526B';
   ctx.strokeStyle = INK;
   ctx.lineWidth = 2.2;
@@ -1984,15 +2042,11 @@ function bakeStaticShip(ctx: CanvasRenderingContext2D): void {
   ctx.arc(cx, cy + 7, 47, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
-
-  // Central Table Top Disc
   ctx.fillStyle = '#6284A6';
   ctx.beginPath();
   ctx.arc(cx, cy, 47, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
-
-  // Inner metallic ring recess
   ctx.fillStyle = '#4B6987';
   ctx.strokeStyle = '#2B3E52';
   ctx.lineWidth = 1.6;
@@ -2000,8 +2054,6 @@ function bakeStaticShip(ctx: CanvasRenderingContext2D): void {
   ctx.arc(cx, cy, 35, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
-
-  // Yellow-Black Hazard Frame around Emergency Button Box
   drawHazardFrame(ctx, cx - 22, cy - 22, 44, 44, 6);
   ctx.fillStyle = '#9BAAB8';
   ctx.strokeStyle = INK;
@@ -2010,64 +2062,58 @@ function bakeStaticShip(ctx: CanvasRenderingContext2D): void {
   ctx.strokeRect(cx - 16, cy - 16, 32, 32);
   ctx.restore();
 
-  // --- 2) REVİR / MEDBAY: 3 Turquoise Beds, EKG Wall Monitor, Medical Cabinet, Lab Counter, 4-Prong Emerald Scanner ---
+  // --- 2) REVİR / MEDBAY (850..1085, 440..790): 3 Turquoise Beds on left, EKG wall monitor, Medical Cabinet, 4-Prong Scanner ---
   ctx.save();
-  // Sterile White Medical Supply Cabinet on north wall center
-  drawLockerUnit(ctx, 868, 152, 46, 36, 2, '#E5F2EE', '#C8DFD8');
-
-  // EKG Wall Monitor housing on north-left wall (live green waveform drawn dynamically!)
+  // Sterile White Medical Cabinet + EKG monitor on top-left & top-right of MedBay
+  drawLockerUnit(ctx, 1030, 452, 44, 34, 2, '#E5F2EE', '#C8DFD8');
   ctx.fillStyle = '#25313D';
   ctx.strokeStyle = INK;
   ctx.lineWidth = 1.6;
   ctx.beginPath();
-  ctx.roundRect(776, 159, 44, 24, 3);
+  ctx.roundRect(858, 452, 42, 24, 3);
   ctx.fill();
   ctx.stroke();
   ctx.fillStyle = '#0D2622';
-  ctx.fillRect(779, 162, 38, 18);
+  ctx.fillRect(861, 455, 36, 18);
 
-  // Lab Workbench + Glass Specimen Tubes on north-right
+  // Lab Workbench + 4 Glass Specimen Tubes on right wall
   ctx.fillStyle = 'rgba(20, 42, 44, 0.22)';
-  ctx.fillRect(948, 195, 84, 32);
+  ctx.fillRect(1026, 514, 52, 86);
   ctx.fillStyle = '#8FA6AE';
   ctx.strokeStyle = INK;
   ctx.lineWidth = 1.7;
   ctx.beginPath();
-  ctx.roundRect(946, 194, 84, 30, 3);
+  ctx.roundRect(1024, 512, 52, 84, 3);
   ctx.fill();
   ctx.stroke();
   ctx.fillStyle = '#DCECE7';
   ctx.beginPath();
-  ctx.roundRect(946, 188, 84, 24, 3);
+  ctx.roundRect(1024, 506, 52, 78, 3);
   ctx.fill();
   ctx.stroke();
-  // 4 Glass Specimen Tubes on bench
   for (let i = 0; i < 4; i++) {
-    const tx = 954 + i * 19;
+    const ty = 514 + i * 17;
     ctx.fillStyle = '#0E3A3E';
     ctx.strokeStyle = '#2DD4BF';
     ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.roundRect(tx, 191, 12, 18, 5);
+    ctx.roundRect(1042, ty, 24, 12, 5);
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = 'rgba(255,255,255,0.4)';
-    ctx.fillRect(tx + 2.5, 193, 2, 12);
   }
 
-  // 3 Detailed 2.5D Revir Beds (clear of doorway y=245..345, vent 810,405, and scanner 955,385!)
-  drawMedBayBed(ctx, 768, 194, 68, 38);
-  drawMedBayBed(ctx, 768, 348, 68, 34);
-  drawMedBayBed(ctx, 846, 416, 68, 36);
+  // 3 Detailed 2.5D Revir Beds stacked neatly along left wall (just like Reference Image 2!)
+  drawMedBayBed(ctx, 858, 505, 68, 38);
+  drawMedBayBed(ctx, 858, 566, 68, 38);
+  drawMedBayBed(ctx, 858, 627, 68, 38);
 
-  // 4-Prong Glowing Emerald Circular MedBay Scanner Platform at (955, 385)
-  const scX = 955;
-  const scY = 385;
+  // 4-Prong Emerald Circular MedBay Scanner Platform at (1015, 710)
+  const scX = 1015;
+  const scY = 710;
   ctx.fillStyle = 'rgba(16, 185, 129, 0.20)';
   ctx.beginPath();
   ctx.arc(scX, scY, 40, 0, Math.PI * 2);
   ctx.fill();
-  // Base metal ring
   ctx.fillStyle = '#738A8F';
   ctx.strokeStyle = INK;
   ctx.lineWidth = 2;
@@ -2080,8 +2126,7 @@ function bakeStaticShip(ctx: CanvasRenderingContext2D): void {
   ctx.arc(scX, scY, 33, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
-  // Glowing emerald scan glass disc
-  const scanGrad = ctx.createRadialGradient(scX, scY, 4, scX, scY, 25);
+  const scanGrad = ctx.createRadialGradient(scX, scY, 4, scX, scY, 24);
   scanGrad.addColorStop(0, '#A7F3D0');
   scanGrad.addColorStop(0.6, '#34D399');
   scanGrad.addColorStop(1, '#059669');
@@ -2090,7 +2135,6 @@ function bakeStaticShip(ctx: CanvasRenderingContext2D): void {
   ctx.arc(scX, scY, 24, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
-  // 4 chunky 2.5D perimeter prongs (just like Reference Image 1!)
   for (let i = 0; i < 4; i++) {
     const ang = (i * Math.PI) / 2 + Math.PI / 4;
     ctx.save();
@@ -2111,13 +2155,11 @@ function bakeStaticShip(ctx: CanvasRenderingContext2D): void {
   }
   ctx.restore();
 
-  // --- 3) REAKTÖR: Yellow-Black Hazard Square, 8 Radial Cooling Pipes, 2.5D Cylindrical Core, Hand Scanners ---
+  // --- 3) REAKTÖR (90..370, 540..990): Hazard Bay, 8 Cooling Pipes, Cylindrical Core (122..190, 715..815) ---
   ctx.save();
-  const rcx = 152;
-  const rcy = 700;
-  // Yellow-black hazard square bay around reactor core
-  drawHazardFrame(ctx, rcx - 64, rcy - 76, 128, 152, 8);
-  // Dark circular floor pit beneath core
+  const rcx = 156;
+  const rcy = 765;
+  drawHazardFrame(ctx, rcx - 62, rcy - 78, 124, 156, 8);
   ctx.fillStyle = '#242C36';
   ctx.strokeStyle = INK;
   ctx.lineWidth = 2;
@@ -2125,14 +2167,11 @@ function bakeStaticShip(ctx: CanvasRenderingContext2D): void {
   ctx.arc(rcx, rcy, 52, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
-  // Cyan floor ring reflection
   ctx.strokeStyle = '#38BDF8';
   ctx.lineWidth = 4;
   ctx.beginPath();
   ctx.arc(rcx, rcy, 41, 0, Math.PI * 2);
   ctx.stroke();
-
-  // 8 thick radial metal cooling pipes wrapping into the central Reactor Core!
   for (let i = 0; i < 8; i++) {
     const a = (i * Math.PI * 2) / 8 + Math.PI / 8;
     const x1 = rcx + Math.cos(a) * 28;
@@ -2149,7 +2188,6 @@ function bakeStaticShip(ctx: CanvasRenderingContext2D): void {
       '#6E7D8C',
       '#B5C4D4',
     );
-    // Floor flange collar
     ctx.fillStyle = '#4B5766';
     ctx.strokeStyle = INK;
     ctx.lineWidth = 1.4;
@@ -2158,108 +2196,78 @@ function bakeStaticShip(ctx: CanvasRenderingContext2D): void {
     ctx.fill();
     ctx.stroke();
   }
-
-  // 2.5D Cylindrical Reactor Core Metal Base & Top Cap (fits cleanly inside SOLID_OBSTACLE 118..186, 655..745!)
   ctx.fillStyle = '#3D4856';
   ctx.strokeStyle = INK;
   ctx.lineWidth = 2.2;
   ctx.beginPath();
-  ctx.roundRect(120, 658, 64, 84, 16);
+  ctx.roundRect(122, 715, 68, 100, 16);
   ctx.fill();
   ctx.stroke();
-
-  // Top & Bottom Heavy Steel Core Rings
   ctx.fillStyle = '#6A7B8E';
   ctx.beginPath();
-  ctx.ellipse(rcx, 668, 28, 12, 0, 0, Math.PI * 2);
+  ctx.ellipse(rcx, 726, 29, 12, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
   ctx.fillStyle = '#38BDF8';
   ctx.beginPath();
-  ctx.ellipse(rcx, 666, 15, 6.5, 0, 0, Math.PI * 2);
+  ctx.ellipse(rcx, 724, 15, 6.5, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
   ctx.restore();
 
-  // --- 4) ELEKTRİK: High-Voltage Breaker Boxes, Floor Cable Conduits, Red/Blue/Yellow Cables, Blue 3-Coil Main Transformer ---
+  // --- 4) ELEKTRİK (845..1135, 890..1250): Blind Divider Wall (985..1135, 1055..1083), Fuse Boxes, Cable Bundles, 3-Coil Blue Transformer ---
   ctx.save();
-  // North wall thick grey breaker & fuse cabinets with yellow high-voltage triangle signs
-  for (const bx of [778, 868, 945]) {
+  // North wall high-voltage fuse & breaker boxes with yellow warning triangles
+  for (const bx of [864, 944, 1012, 1072]) {
     ctx.fillStyle = 'rgba(10, 14, 20, 0.36)';
-    ctx.fillRect(bx + 3, 956, 42, 34);
+    ctx.fillRect(bx + 3, 902, 40, 32);
     ctx.fillStyle = '#5D6A78';
     ctx.strokeStyle = INK;
     ctx.lineWidth = 1.8;
     ctx.beginPath();
-    ctx.roundRect(bx, 952, 42, 34, 3);
+    ctx.roundRect(bx, 898, 40, 32, 3);
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = '#7A8998';
-    ctx.fillRect(bx + 3, 955, 36, 10);
-    // Yellow high-voltage warning triangle
+    ctx.fillRect(bx + 3, 901, 34, 9);
     ctx.fillStyle = '#EAB308';
     ctx.strokeStyle = INK;
     ctx.lineWidth = 1.2;
     ctx.beginPath();
-    ctx.moveTo(bx + 21, 968);
-    ctx.lineTo(bx + 28, 980);
-    ctx.lineTo(bx + 14, 980);
+    ctx.moveTo(bx + 20, 913);
+    ctx.lineTo(bx + 27, 925);
+    ctx.lineTo(bx + 13, 925);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = INK;
-    ctx.fillRect(bx + 20.2, 972, 1.6, 4.5);
-    ctx.fillRect(bx + 20.2, 977.5, 1.6, 1.4);
   }
 
-  // Metal Floor Cable Duct Conduits leading from breaker boxes to central-lower Main Transformer (900, 1178)
+  // Metal floor cable conduits + red/blue/yellow wire bundles routed into Main Transformer (1048, 1152)
   const drawConduit = (x1: number, y1: number, x2: number, y2: number) => {
     ctx.save();
     ctx.strokeStyle = INK;
-    ctx.lineWidth = 14;
-    ctx.lineCap = 'butt';
+    ctx.lineWidth = 13;
     ctx.beginPath();
     ctx.moveTo(x1, y1);
     ctx.lineTo(x2, y2);
     ctx.stroke();
     ctx.strokeStyle = '#6C7886';
-    ctx.lineWidth = 10;
+    ctx.lineWidth = 9;
     ctx.stroke();
-    ctx.strokeStyle = '#48525E';
-    ctx.lineWidth = 1.4;
-    const len = Math.hypot(x2 - x1, y2 - y1);
-    const steps = Math.floor(len / 8);
-    for (let i = 1; i < steps; i++) {
-      const t = i / steps;
-      const cxp = x1 + (x2 - x1) * t;
-      const cyp = y1 + (y2 - y1) * t;
-      const nx = -(y2 - y1) / len;
-      const ny = (x2 - x1) / len;
-      ctx.beginPath();
-      ctx.moveTo(cxp - nx * 4, cyp - ny * 4);
-      ctx.lineTo(cxp + nx * 4, cyp + ny * 4);
-      ctx.stroke();
-    }
     ctx.restore();
   };
+  drawConduit(918, 930, 918, 1165);
+  drawConduit(918, 1165, 1030, 1165);
+  drawConduit(1030, 930, 1030, 1055);
 
-  drawConduit(800, 986, 800, 1178);
-  drawConduit(800, 1178, 868, 1178);
-  drawConduit(932, 1178, 1005, 1178);
-  drawConduit(966, 986, 966, 1178);
-
-  // Thick Red, Blue & Yellow Insulated Cable Bundles curving into Main Transformer (Reference Image 2!)
   const elecCables: { col: string; pts: [number, number][] }[] = [
-    { col: '#D64545', pts: [[878, 986], [878, 1095], [886, 1152]] },
-    { col: '#3B82D6', pts: [[890, 986], [890, 1105], [900, 1152]] },
-    { col: '#E5B82E', pts: [[902, 986], [902, 1095], [914, 1152]] },
-    { col: '#D64545', pts: [[956, 986], [948, 1075], [924, 1155]] },
-    { col: '#3B82D6', pts: [[794, 986], [818, 1068], [876, 1155]] },
+    { col: '#D64545', pts: [[954, 930], [938, 1018], [942, 1135]] },
+    { col: '#3B82D6', pts: [[966, 930], [952, 1022], [958, 1135]] },
+    { col: '#E5B82E', pts: [[978, 930], [964, 1024], [974, 1135]] },
   ];
   for (const cab of elecCables) {
     ctx.save();
     ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
     ctx.beginPath();
     ctx.moveTo(cab.pts[0][0], cab.pts[0][1]);
     ctx.quadraticCurveTo(cab.pts[1][0], cab.pts[1][1], cab.pts[2][0], cab.pts[2][1]);
@@ -2272,108 +2280,91 @@ function bakeStaticShip(ctx: CanvasRenderingContext2D): void {
     ctx.restore();
   }
 
-  // 2.5D Blue Main Transformer with 3 Insulator Coils at (900, 1178)
-  const trX = 866;
-  const trY = 1154;
+  // 2.5D Blue Main Transformer with 3 Porcelain Insulator Coils (1016, 1135) — safely inside lower-right corner!
+  const trX = 1016;
+  const trY = 1134;
   ctx.fillStyle = 'rgba(10, 14, 20, 0.42)';
   ctx.beginPath();
-  ctx.roundRect(trX + 4, trY + 6, 68, 52, 5);
+  ctx.roundRect(trX + 4, trY + 6, 66, 50, 5);
   ctx.fill();
-  // Front vertical body + cooling fins
   ctx.fillStyle = '#36506C';
   ctx.strokeStyle = INK;
   ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.roundRect(trX, trY + 14, 68, 38, 4);
+  ctx.roundRect(trX, trY + 14, 66, 36, 4);
   ctx.fill();
   ctx.stroke();
-  ctx.strokeStyle = '#23364A';
-  ctx.lineWidth = 2;
-  for (let fx = trX + 8; fx <= trX + 60; fx += 8) {
-    ctx.beginPath();
-    ctx.moveTo(fx, trY + 24);
-    ctx.lineTo(fx, trY + 48);
-    ctx.stroke();
-  }
-  // Top metallic blue housing
   ctx.fillStyle = '#53779C';
-  ctx.strokeStyle = INK;
-  ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.roundRect(trX, trY + 4, 68, 22, 4);
+  ctx.roundRect(trX, trY + 4, 66, 20, 4);
   ctx.fill();
   ctx.stroke();
-  // 3 Porcelain Insulator Coils on top of transformer
-  for (const cxCoil of [trX + 16, trX + 34, trX + 52]) {
+  for (const cxCoil of [trX + 15, trX + 33, trX + 51]) {
     ctx.fillStyle = '#CBD5E1';
     ctx.strokeStyle = INK;
     ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.roundRect(cxCoil - 5, trY - 8, 10, 16, 3);
+    ctx.roundRect(cxCoil - 5, trY - 8, 10, 15, 3);
     ctx.fill();
-    ctx.stroke();
-    ctx.strokeStyle = '#64748B';
-    ctx.lineWidth = 1.3;
-    ctx.beginPath();
-    ctx.moveTo(cxCoil - 4, trY - 3);
-    ctx.lineTo(cxCoil + 4, trY - 3);
-    ctx.moveTo(cxCoil - 4, trY + 1);
-    ctx.lineTo(cxCoil + 4, trY + 1);
     ctx.stroke();
     ctx.fillStyle = '#38BDF8';
     ctx.beginPath();
-    ctx.arc(cxCoil, trY - 8, 3, 0, Math.PI * 2);
+    ctx.arc(cxCoil, trY - 8, 2.8, 0, Math.PI * 2);
     ctx.fill();
   }
+
+  // ICONIC ELECTRICAL INTERIOR BLIND PARTITION WALL (exact SOLID_OBSTACLE 985..1135, 1055..1083!)
+  ctx.fillStyle = 'rgba(10, 15, 24, 0.42)';
+  ctx.fillRect(985, 1083, 150, 14);
+  ctx.fillStyle = WALL_FACE_BOT;
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 2;
+  ctx.fillRect(985, 1066, 150, 17);
+  ctx.strokeRect(985, 1066, 150, 17);
+  ctx.fillStyle = HULL_CAP;
+  ctx.fillRect(985, 1055, 150, 12);
+  ctx.strokeRect(985, 1055, 150, 12);
+  ctx.fillStyle = '#D8A62E';
+  ctx.fillRect(988, 1076, 144, 3);
   ctx.restore();
 
-  // --- 5) ÜST & ALT MOTOR: Giant Horizontal 2.5D Turbine Engines ---
-  drawEngineTurbine(ctx, 456, 166, 128, 66);
-  drawEngineTurbine(ctx, 456, 1168, 128, 66);
+  // --- 5) ÜST & ALT MOTOR: Giant Horizontal 2.5D Turbine Engines (exact SOLID_OBSTACLES!) ---
+  drawEngineTurbine(ctx, 430, 182, 120, 72);
+  drawEngineTurbine(ctx, 430, 1296, 120, 72);
 
-  // --- 6) DEPO / STORAGE: Stacked Riveted Steel Crates, Wooden Slatted Crates, Pallets + Cardboard, Red Fuel Cans & Garbage Chute ---
+  // --- 6) DEPO / STORAGE (1180..1600, 960..1500): Center Cargo Stack Obstacle + Corner Crates + Fuel Cans + Garbage Chute ---
   ctx.save();
-  // Top-left cluster (clear of task_wiring_storage at 1195,925 and west door y=1045..1145)
-  drawWoodCrate(ctx, 1134, 954, 46, 40);
-  drawSteelCrate(ctx, 1134, 976, 54, 44);
-  drawSteelCrate(ctx, 1138, 958, 48, 36); // stacked upper steel crate!
-  drawFuelCan(ctx, 1196, 984);
+  // Central stacked cargo cluster aligned 1:1 with SOLID_OBSTACLE { x: 1345, y: 1165, w: 92, h: 112 }
+  drawSteelCrate(ctx, 1345, 1218, 92, 59);
+  drawWoodCrate(ctx, 1348, 1168, 52, 48);
+  drawSteelCrate(ctx, 1384, 1180, 52, 44);
+  drawCardboardBox(ctx, 1354, 1210, 34, 30);
 
-  // Top-right cluster (clear of north door x=1275..1385 and east door y=1045..1145)
-  drawSteelCrate(ctx, 1456, 916, 66, 50);
-  drawSteelCrate(ctx, 1462, 896, 58, 42); // double-stacked steel crate!
-  drawCardboardBox(ctx, 1412, 938, 38, 34);
-  drawFuelCan(ctx, 1396, 918);
+  // Top-left perimeter cluster (clear of wiring at 1245, 1065 and west door y=1270..1385)
+  drawSteelCrate(ctx, 1192, 1110, 56, 48);
+  drawWoodCrate(ctx, 1196, 1164, 48, 42);
+  drawFuelCan(ctx, 1254, 1122);
 
-  // Bottom-left cluster (clear of west door y=1045..1145)
-  // Wooden pallet under crates
-  ctx.fillStyle = '#8F6438';
-  ctx.strokeStyle = INK;
-  ctx.lineWidth = 1.6;
-  ctx.fillRect(1134, 1204, 116, 58);
-  ctx.strokeRect(1134, 1204, 116, 58);
-  drawSteelCrate(ctx, 1138, 1188, 56, 48);
-  drawWoodCrate(ctx, 1198, 1208, 46, 42);
-  drawFuelCan(ctx, 1254, 1230);
+  // Top-right perimeter cluster
+  drawSteelCrate(ctx, 1520, 1014, 64, 52);
+  drawSteelCrate(ctx, 1524, 994, 56, 40);
+  drawCardboardBox(ctx, 1474, 1034, 40, 34);
+  drawFuelCan(ctx, 1456, 1016);
 
-  // Bottom-center-right pallet + cardboard + wooden crate (clear of chute at 1475,1215)
-  ctx.fillStyle = '#8F6438';
-  ctx.fillRect(1344, 1202, 74, 58);
-  ctx.strokeRect(1344, 1202, 74, 58);
-  drawCardboardBox(ctx, 1348, 1204, 34, 32);
-  drawWoodCrate(ctx, 1372, 1212, 42, 40);
-  drawFuelCan(ctx, 1322, 1232);
+  // Bottom-left pallet + crates (respecting BL chamfer 80)
+  drawWoodCrate(ctx, 1264, 1434, 48, 42);
+  drawCardboardBox(ctx, 1318, 1444, 36, 32);
+  drawFuelCan(ctx, 1362, 1452);
 
-  // Yellow-Black Hazard-Framed Circular Garbage Chute Hatch at task_chute_storage (1475, 1215)!
-  const gcx = 1475;
-  const gcy = 1215;
+  // Yellow-Black Hazard-Framed Circular Garbage Chute Hatch at task_chute_storage (1515, 1410)
+  const gcx = 1515;
+  const gcy = 1410;
   drawHazardFrame(ctx, gcx - 32, gcy - 32, 64, 64, 7);
   ctx.fillStyle = '#4B5766';
   ctx.strokeStyle = INK;
   ctx.lineWidth = 1.8;
   ctx.fillRect(gcx - 25, gcy - 25, 50, 50);
   ctx.strokeRect(gcx - 25, gcy - 25, 50, 50);
-  // Deep circular chute well
   const chuteGrad = ctx.createRadialGradient(gcx, gcy + 4, 4, gcx, gcy, 20);
   chuteGrad.addColorStop(0, '#090D14');
   chuteGrad.addColorStop(0.7, '#1E2733');
@@ -2385,215 +2376,202 @@ function bakeStaticShip(ctx: CanvasRenderingContext2D): void {
   ctx.stroke();
   ctx.restore();
 
-  // --- 7) GÜVENLİK / SECURITY: Server Racks, Curved Security Console Desk, Swivel Chair, Coiled Cables ---
+  // --- 7) GÜVENLİK / SECURITY (590..805, 610..940): Server Racks, Curved Camera Desk, Chair ---
   ctx.save();
-  // Coiled red/dark floor cables on left wall
-  ctx.strokeStyle = '#B84444';
-  ctx.lineWidth = 2.4;
-  ctx.beginPath();
-  ctx.arc(482, 616, 12, 0.3, Math.PI * 1.6);
-  ctx.arc(485, 622, 9, 0.1, Math.PI * 1.8);
-  ctx.stroke();
-
-  // Server rack cabinet (top-left)
+  // Server rack cabinet along right wall
   ctx.fillStyle = 'rgba(10,14,22,0.38)';
-  ctx.fillRect(486, 572, 34, 48);
+  ctx.fillRect(762, 736, 34, 96);
   ctx.fillStyle = '#2B3440';
   ctx.strokeStyle = INK;
   ctx.lineWidth = 1.8;
   ctx.beginPath();
-  ctx.roundRect(484, 568, 34, 48, 3);
+  ctx.roundRect(760, 732, 34, 96, 3);
   ctx.fill();
   ctx.stroke();
-  for (let sy = 574; sy <= 606; sy += 8) {
+  for (let sy = 740; sy <= 812; sy += 9) {
     ctx.fillStyle = '#1E2530';
-    ctx.fillRect(488, sy, 26, 5.5);
+    ctx.fillRect(764, sy, 26, 6);
   }
-
-  // Secondary tall server rack on right wall
-  ctx.fillStyle = 'rgba(10,14,22,0.38)';
-  ctx.fillRect(666, 650, 34, 92);
-  ctx.fillStyle = '#2B3440';
-  ctx.beginPath();
-  ctx.roundRect(664, 646, 34, 92, 3);
-  ctx.fill();
-  ctx.stroke();
-  for (let sy = 654; sy <= 726; sy += 9) {
-    ctx.fillStyle = '#1E2530';
-    ctx.fillRect(668, sy, 26, 6);
-  }
-
-  // 2.5D Curved Security Camera Desk at SECURITY_CONSOLE (590, 575)
+  // Curved Security Console Desk right above SECURITY_CONSOLE (698, 670)
   ctx.fillStyle = 'rgba(10,14,22,0.42)';
   ctx.beginPath();
-  ctx.roundRect(SECURITY_CONSOLE.x - 58, SECURITY_CONSOLE.y - 12, 118, 42, 8);
+  ctx.roundRect(SECURITY_CONSOLE.x - 54, SECURITY_CONSOLE.y - 26, 108, 36, 8);
   ctx.fill();
-  // Front lip
   ctx.fillStyle = '#384556';
   ctx.strokeStyle = INK;
   ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.roundRect(SECURITY_CONSOLE.x - 58, SECURITY_CONSOLE.y - 4, 116, 32, 7);
+  ctx.roundRect(SECURITY_CONSOLE.x - 54, SECURITY_CONSOLE.y - 20, 108, 28, 7);
   ctx.fill();
   ctx.stroke();
-  // Desk top
   ctx.fillStyle = '#607082';
   ctx.beginPath();
-  ctx.roundRect(SECURITY_CONSOLE.x - 58, SECURITY_CONSOLE.y - 16, 116, 32, 7);
+  ctx.roundRect(SECURITY_CONSOLE.x - 54, SECURITY_CONSOLE.y - 28, 108, 24, 7);
   ctx.fill();
   ctx.stroke();
-  // Keyboard + control trackball
-  ctx.fillStyle = '#26303D';
-  ctx.fillRect(SECURITY_CONSOLE.x - 24, SECURITY_CONSOLE.y + 3, 34, 8);
-  ctx.fillStyle = '#94A3B8';
-  ctx.beginPath();
-  ctx.arc(SECURITY_CONSOLE.x + 22, SECURITY_CONSOLE.y + 7, 3.5, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Swivel office chair facing security screens
-  drawSwivelChair(ctx, SECURITY_CONSOLE.x - 4, SECURITY_CONSOLE.y + 40, 0);
+  drawSwivelChair(ctx, SECURITY_CONSOLE.x, SECURITY_CONSOLE.y + 18, 0);
   ctx.restore();
 
-  // --- 8) YÖNETİM / ADMIN: Curved 2.5D Holo-Table, Card-Swipe Desk, Office Chairs, Comms Radio Console ---
+  // --- 8) YÖNETİM / ADMIN (1640..1940, 735..1045): Center Holo-Table (SOLID_OBSTACLE 1738..1846, 855..919), Card Desk, Chairs ---
   ctx.save();
-  // Central 2.5D Curved Admin Table at ADMIN_CONSOLE (1730, 645)
+  // Central 2.5D Admin Holo-Table
+  const atX = 1738;
+  const atY = 855;
   ctx.fillStyle = 'rgba(10, 14, 22, 0.42)';
   ctx.beginPath();
-  ctx.roundRect(ADMIN_CONSOLE.x - 58, ADMIN_CONSOLE.y - 20, 118, 56, 12);
+  ctx.roundRect(atX + 2, atY + 6, 108, 64, 10);
   ctx.fill();
-  // Warm wood-steel front base
   ctx.fillStyle = '#6B513E';
   ctx.strokeStyle = INK;
   ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.roundRect(ADMIN_CONSOLE.x - 58, ADMIN_CONSOLE.y - 10, 116, 44, 11);
+  ctx.roundRect(atX, atY + 10, 108, 54, 10);
   ctx.fill();
   ctx.stroke();
-  // Top surface
   ctx.fillStyle = '#9B7B5E';
   ctx.beginPath();
-  ctx.roundRect(ADMIN_CONSOLE.x - 58, ADMIN_CONSOLE.y - 24, 116, 44, 11);
+  ctx.roundRect(atX, atY, 108, 52, 10);
   ctx.fill();
   ctx.stroke();
-  // Recessed dark screen bezel (live ship hologram drawn dynamically!)
   ctx.fillStyle = '#142628';
   ctx.strokeStyle = '#334155';
   ctx.lineWidth = 1.6;
   ctx.beginPath();
-  ctx.roundRect(ADMIN_CONSOLE.x - 46, ADMIN_CONSOLE.y - 17, 92, 30, 6);
+  ctx.roundRect(atX + 10, atY + 8, 88, 34, 5);
   ctx.fill();
   ctx.stroke();
-  drawSwivelChair(ctx, ADMIN_CONSOLE.x - 6, ADMIN_CONSOLE.y + 44, 0);
 
-  // Side Card-Swipe Terminal Desk at task_card_admin (1810, 635)
-  ctx.fillStyle = 'rgba(10, 14, 22, 0.34)';
-  ctx.fillRect(1796, 616, 64, 38);
+  // 3 Red Skeld Admin Chairs along north wall (matching Reference Image 1!)
+  for (const chx of [1755, 1795, 1835]) {
+    ctx.fillStyle = '#9B3A4A';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(chx - 10, 780, 20, 16, 4);
+    ctx.fill();
+    ctx.stroke();
+  }
+  // Card Swipe Side Desk on right wall near task_card_admin (1885, 885)
   ctx.fillStyle = '#735844';
   ctx.strokeStyle = INK;
   ctx.lineWidth = 1.8;
   ctx.beginPath();
-  ctx.roundRect(1794, 622, 64, 30, 5);
+  ctx.roundRect(1908, 854, 26, 66, 4);
   ctx.fill();
   ctx.stroke();
   ctx.fillStyle = '#A68668';
   ctx.beginPath();
-  ctx.roundRect(1794, 614, 64, 24, 5);
+  ctx.roundRect(1904, 850, 26, 62, 4);
   ctx.fill();
   ctx.stroke();
-  // Card reader slot & wallet pad
-  ctx.fillStyle = '#334155';
-  ctx.fillRect(1802, 620, 18, 12);
   ctx.fillStyle = '#38BDF8';
-  ctx.fillRect(1826, 620, 22, 12);
-  drawSwivelChair(ctx, 1826, 666, 0);
-
-  // Comms Radio Console Desk at panel_comms (1825, 745)
-  ctx.fillStyle = 'rgba(10, 14, 22, 0.36)';
-  ctx.fillRect(1802, 728, 66, 38);
-  ctx.fillStyle = '#4B5868';
-  ctx.strokeStyle = INK;
-  ctx.lineWidth = 1.8;
-  ctx.beginPath();
-  ctx.roundRect(1800, 734, 66, 30, 5);
-  ctx.fill();
-  ctx.stroke();
-  ctx.fillStyle = '#6E7E8F';
-  ctx.beginPath();
-  ctx.roundRect(1800, 725, 66, 25, 5);
-  ctx.fill();
-  ctx.stroke();
-  // Speaker grille on right of Comms console
-  ctx.fillStyle = '#2B3440';
-  ctx.fillRect(1846, 730, 14, 15);
-  ctx.strokeStyle = '#18202B';
-  for (let sy = 733; sy <= 742; sy += 3) {
-    ctx.beginPath();
-    ctx.moveTo(1848, sy);
-    ctx.lineTo(1858, sy);
-    ctx.stroke();
-  }
+  ctx.fillRect(1910, 872, 14, 18);
   ctx.restore();
 
-  // --- 9) SİLAH & O₂: Gunner Chair + Radar Console + Turret Pipes | O₂ Glass Greenhouse + Plants + Air Fans + Yellow Pipes ---
+  // --- 9) SİLAHLAR / WEAPONS (1930..2230, 140..440): Gunner Chair, Radar Console, Twin Turret Pipes ---
   ctx.save();
-  // O2 Yellow Supply Pipelines along left/top-left of O2 bay
   drawPipeRun(
     ctx,
     [
-      [1714, 182],
-      [1714, 345],
-      [1732, 345],
+      [2145, 224],
+      [2224, 224],
+    ],
+    10,
+    '#5F6F80',
+    '#9FB0C2',
+  );
+  drawPipeRun(
+    ctx,
+    [
+      [2145, 250],
+      [2224, 250],
+    ],
+    10,
+    '#5F6F80',
+    '#9FB0C2',
+  );
+  ctx.fillStyle = 'rgba(10, 14, 22, 0.40)';
+  ctx.beginPath();
+  ctx.roundRect(2074, 212, 72, 50, 8);
+  ctx.fill();
+  ctx.fillStyle = '#3B4858';
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(2072, 214, 70, 44, 7);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#5B6C7E';
+  ctx.beginPath();
+  ctx.roundRect(2072, 206, 70, 38, 7);
+  ctx.fill();
+  ctx.stroke();
+  drawSwivelChair(ctx, 2104, 278, 0);
+  ctx.restore();
+
+  // --- 10) O₂ (1760..2010, 480..700): Glass Greenhouse Planter, Lush Oxygen Foliage, Yellow O2 Tanks, Air Filter Fans ---
+  ctx.save();
+  drawPipeRun(
+    ctx,
+    [
+      [1776, 558],
+      [1776, 686],
+      [1825, 686],
     ],
     8,
     '#D8A62E',
     '#FDE68A',
   );
-  // Twin floor air-filter circular intake housings (blades spin dynamically!)
+  // Yellow Oxygen Cylinders on north wall
+  for (const tx of [1835, 1854, 1873]) {
+    ctx.fillStyle = '#D8A62E';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.roundRect(tx, 504, 14, 28, 5);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#FEF08A';
+    ctx.fillRect(tx + 3, 508, 4, 18);
+  }
+  // Twin floor air-filter fans (blades spin dynamically!)
   for (const [fx, fy] of [
-    [1756, 212],
-    [1818, 212],
+    [1918, 650],
+    [1968, 650],
   ]) {
     ctx.fillStyle = '#334155';
     ctx.strokeStyle = INK;
     ctx.lineWidth = 1.8;
     ctx.beginPath();
-    ctx.arc(fx, fy, 18, 0, Math.PI * 2);
+    ctx.arc(fx, fy, 17, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = '#1A242F';
     ctx.beginPath();
-    ctx.arc(fx, fy, 13, 0, Math.PI * 2);
+    ctx.arc(fx, fy, 12, 0, Math.PI * 2);
     ctx.fill();
   }
-
-  // O2 Glass Greenhouse Planter Box (x=1716..1846, y=354..446) with lush green foliage!
+  // Glass Hydroponic Greenhouse with lush layered green oxygen foliage!
   ctx.fillStyle = 'rgba(12, 24, 20, 0.34)';
   ctx.beginPath();
-  ctx.roundRect(1720, 360, 128, 86, 8);
+  ctx.roundRect(1776, 560, 92, 68, 7);
   ctx.fill();
-  // Metal planter base
   ctx.fillStyle = '#4B635B';
   ctx.strokeStyle = INK;
   ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.roundRect(1716, 364, 128, 80, 7);
+  ctx.roundRect(1774, 562, 92, 64, 6);
   ctx.fill();
   ctx.stroke();
-  // Rich dark soil bed inside glass greenhouse
   ctx.fillStyle = '#3D2B1F';
   ctx.beginPath();
-  ctx.roundRect(1723, 370, 114, 62, 5);
+  ctx.roundRect(1780, 568, 80, 50, 4);
   ctx.fill();
-  ctx.stroke();
-  // Lush layered emerald & lime oxygen plants!
-  const plantClusters: [number, number, number][] = [
-    [1744, 396, 17],
-    [1776, 392, 19],
-    [1812, 398, 17],
-    [1756, 412, 15],
-    [1796, 412, 16],
-  ];
-  for (const [px, py, pr] of plantClusters) {
+  for (const [px, py, pr] of [
+    [1798, 592, 16],
+    [1822, 588, 17],
+    [1844, 596, 15],
+  ]) {
     ctx.fillStyle = '#166534';
     ctx.strokeStyle = '#0F3D22';
     ctx.lineWidth = 1.4;
@@ -2606,10 +2584,10 @@ function bakeStaticShip(ctx: CanvasRenderingContext2D): void {
       ctx.fillStyle = li % 2 === 0 ? '#22C55E' : '#4ADE80';
       ctx.beginPath();
       ctx.ellipse(
-        px + Math.cos(la) * (pr * 0.48),
-        py + Math.sin(la) * (pr * 0.42),
-        pr * 0.48,
-        pr * 0.28,
+        px + Math.cos(la) * (pr * 0.45),
+        py + Math.sin(la) * (pr * 0.4),
+        pr * 0.45,
+        pr * 0.26,
         la,
         0,
         Math.PI * 2,
@@ -2618,129 +2596,217 @@ function bakeStaticShip(ctx: CanvasRenderingContext2D): void {
       ctx.stroke();
     }
   }
-  // Glass greenhouse cover reflection sheen
   ctx.strokeStyle = 'rgba(186, 245, 224, 0.55)';
-  ctx.lineWidth = 2.2;
-  ctx.strokeRect(1721, 368, 118, 66);
-  ctx.fillStyle = 'rgba(167, 243, 208, 0.14)';
-  ctx.fillRect(1721, 368, 118, 66);
-
-  // Weapons Bay: Twin heavy laser turret feed pipes into hull + Radar Console + Swivel Gunner Chair
-  drawPipeRun(
-    ctx,
-    [
-      [1985, 194],
-      [2052, 194],
-    ],
-    10,
-    '#5F6F80',
-    '#9FB0C2',
-  );
-  drawPipeRun(
-    ctx,
-    [
-      [1985, 222],
-      [2052, 222],
-    ],
-    10,
-    '#5F6F80',
-    '#9FB0C2',
-  );
-  // Radar targeting console housing at task_asteroids (1955, 205)
-  ctx.fillStyle = 'rgba(10, 14, 22, 0.4)';
-  ctx.beginPath();
-  ctx.roundRect(1918, 184, 72, 50, 8);
-  ctx.fill();
-  ctx.fillStyle = '#3B4858';
-  ctx.strokeStyle = INK;
   ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.roundRect(1916, 186, 70, 44, 7);
-  ctx.fill();
-  ctx.stroke();
-  ctx.fillStyle = '#5B6C7E';
-  ctx.beginPath();
-  ctx.roundRect(1916, 178, 70, 38, 7);
-  ctx.fill();
-  ctx.stroke();
-  drawSwivelChair(ctx, 1946, 250, 0);
+  ctx.strokeRect(1779, 566, 82, 54);
   ctx.restore();
 
-  // --- 10) KÖPRÜ / NAVIGATION: Star-Chart Helm Console, Wing Instrument Panels, Co-Pilot Chairs ---
+  // --- 11) KÖPRÜ / NAVIGATION (2430..2710, 520..900): Star-Chart Helm Console, 2 Co-Pilot Consoles & Chairs ---
   ctx.save();
-  // Upper & Lower Angled Wing Instrument Panels
   for (const [wy, rot] of [
-    [568, 0.25],
-    [832, -0.25],
+    [605, 0.28],
+    [815, -0.28],
   ]) {
     ctx.save();
-    ctx.translate(2248, wy);
+    ctx.translate(2635, wy);
     ctx.rotate(rot);
-    ctx.fillStyle = 'rgba(10, 14, 22, 0.36)';
-    ctx.beginPath();
-    ctx.roundRect(-24, -18, 52, 38, 6);
-    ctx.fill();
     ctx.fillStyle = '#3B4D63';
     ctx.strokeStyle = INK;
     ctx.lineWidth = 1.8;
     ctx.beginPath();
-    ctx.roundRect(-24, -14, 50, 32, 6);
+    ctx.roundRect(-22, -14, 46, 30, 6);
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = '#5A708A';
     ctx.beginPath();
-    ctx.roundRect(-24, -20, 50, 28, 6);
+    ctx.roundRect(-22, -20, 46, 26, 6);
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = '#0F2942';
-    ctx.fillRect(-16, -14, 34, 16);
+    ctx.fillRect(-15, -14, 32, 14);
     ctx.fillStyle = '#38BDF8';
-    ctx.fillRect(-12, -10, 14, 4);
+    ctx.fillRect(-11, -10, 14, 4);
     ctx.fillStyle = '#4ADE80';
     ctx.fillRect(6, -10, 8, 4);
-    ctx.fillStyle = '#FACC15';
-    ctx.fillRect(-12, -3, 24, 3);
     ctx.restore();
   }
-  drawSwivelChair(ctx, 2196, 598, Math.PI * 0.4);
-  drawSwivelChair(ctx, 2196, 802, -Math.PI * 0.4);
+  drawSwivelChair(ctx, 2582, 622, Math.PI * 0.4);
+  drawSwivelChair(ctx, 2582, 798, -Math.PI * 0.4);
 
-  // Center Grand Blue Star-Chart Helm Console (2225..2295, 646..754)
+  // Center Star-Chart Helm Console near task_steering_nav (2635, 695)
   ctx.fillStyle = 'rgba(10, 14, 22, 0.42)';
   ctx.beginPath();
-  ctx.roundRect(2228, 650, 68, 108, 12);
+  ctx.roundRect(2626, 662, 64, 96, 10);
   ctx.fill();
   ctx.fillStyle = '#334C6B';
   ctx.strokeStyle = INK;
   ctx.lineWidth = 2.2;
   ctx.beginPath();
-  ctx.roundRect(2225, 652, 66, 102, 10);
+  ctx.roundRect(2624, 664, 62, 92, 10);
   ctx.fill();
   ctx.stroke();
   ctx.fillStyle = '#51739C';
   ctx.beginPath();
-  ctx.roundRect(2225, 644, 66, 98, 10);
+  ctx.roundRect(2624, 656, 62, 88, 10);
   ctx.fill();
   ctx.stroke();
-  // Star-chart glowing glass bezel
   ctx.fillStyle = '#0C2440';
   ctx.strokeStyle = '#60A5FA';
   ctx.lineWidth = 1.6;
   ctx.beginPath();
-  ctx.roundRect(2234, 656, 48, 74, 6);
+  ctx.roundRect(2633, 666, 44, 68, 6);
   ctx.fill();
   ctx.stroke();
-  // Main Pilot Chair
-  drawSwivelChair(ctx, 2190, 700, Math.PI / 2);
+  drawSwivelChair(ctx, 2592, 708, Math.PI / 2);
+  ctx.restore();
+
+  // --- 12) KALKANLAR / SHIELDS (NEW ROOM: 1995..2295, 1120..1430): 6-Hexagon Shield Generator, Energy Conduits, Exterior Lamps ---
+  ctx.save();
+  // Thick gold-copper power conduits leading to hull shield emitters
+  drawPipeRun(
+    ctx,
+    [
+      [2185, 1340],
+      [2265, 1340],
+      [2285, 1265],
+    ],
+    9,
+    '#B88A3B',
+    '#FDE68A',
+  );
+  drawPipeRun(
+    ctx,
+    [
+      [2185, 1340],
+      [2185, 1418],
+    ],
+    8,
+    '#B88A3B',
+    '#FDE68A',
+  );
+
+  // 2.5D Hexagonal Shields Generator Console at task_shields (2185, 1340)
+  const shx = 2185;
+  const shy = 1340;
+  ctx.fillStyle = 'rgba(10, 14, 22, 0.40)';
+  ctx.beginPath();
+  ctx.arc(shx + 2, shy + 6, 36, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#4B463C';
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(shx, shy + 4, 34, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#736C5E';
+  ctx.beginPath();
+  ctx.arc(shx, shy, 34, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  // 6-Hexagon glowing golden/white shield cells!
+  for (let i = 0; i < 6; i++) {
+    const a = (i * Math.PI) / 3;
+    const hx = shx + Math.cos(a) * 16;
+    const hy = shy + Math.sin(a) * 16;
+    ctx.fillStyle = i % 2 === 0 ? '#FEF08A' : '#F59E0B';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    for (let k = 0; k < 6; k++) {
+      const ka = (k * Math.PI) / 3;
+      const px = hx + Math.cos(ka) * 7.5;
+      const py = hy + Math.sin(ka) * 7.5;
+      if (k === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+  // Center white core cell
+  ctx.fillStyle = '#FFFFFF';
+  ctx.beginPath();
+  ctx.arc(shx, shy, 6.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Exterior Hull Shield Lamp Housings along right/bottom-right glass
+  for (const ly of [1195, 1245, 1295]) {
+    ctx.fillStyle = '#334155';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(2274, ly - 10, 16, 20, 4);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#FDE047';
+    ctx.beginPath();
+    ctx.arc(2282, ly, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // --- 13) İLETİŞİM / COMMUNICATIONS (NEW ROOM: 1660..1950, 1365..1555): Radio Oscilloscope Desk, Satellite Dish Console, Mixer, Server Rack ---
+  ctx.save();
+  // Blinking Communications Server Cabinet on top-left
+  ctx.fillStyle = 'rgba(10, 14, 22, 0.36)';
+  ctx.fillRect(1676, 1412, 34, 68);
+  ctx.fillStyle = '#2B3440';
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  ctx.roundRect(1674, 1408, 34, 68, 3);
+  ctx.fill();
+  ctx.stroke();
+  for (let sy = 1416; sy <= 1464; sy += 10) {
+    ctx.fillStyle = '#1E2530';
+    ctx.fillRect(1678, sy, 26, 6);
+  }
+
+  // Satellite Telemetry & Audio Mixer Desk along south wall
+  ctx.fillStyle = 'rgba(10, 14, 22, 0.38)';
+  ctx.beginPath();
+  ctx.roundRect(1720, 1500, 212, 42, 6);
+  ctx.fill();
+  ctx.fillStyle = '#3B4858';
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(1718, 1506, 210, 34, 5);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#5D6E82';
+  ctx.beginPath();
+  ctx.roundRect(1718, 1496, 210, 28, 5);
+  ctx.fill();
+  ctx.stroke();
+  // Audio Mixer faders on left half
+  ctx.fillStyle = '#242E3B';
+  ctx.fillRect(1730, 1502, 72, 16);
+  for (let fx = 1738; fx <= 1794; fx += 11) {
+    ctx.strokeStyle = '#94A3B8';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(fx, 1504);
+    ctx.lineTo(fx, 1516);
+    ctx.stroke();
+    ctx.fillStyle = '#38BDF8';
+    ctx.fillRect(fx - 3, 1507 + ((fx * 3) % 5), 6, 3);
+  }
+  // Speaker grille on far right
+  ctx.fillStyle = '#1E2733';
+  ctx.fillRect(1896, 1501, 22, 18);
+  drawSwivelChair(ctx, 1820, 1468, Math.PI);
   ctx.restore();
 
   // 5. Crisp Task Station Terminals (neatly aligned with TASK_STATIONS)
   for (const st of TASK_STATIONS) {
-    // MedBay scan, Storage chute, and Weapons radar already have bespoke rich 2.5D hero props!
     if (
       st.id === 'task_medbay_scan' ||
       st.id === 'task_chute_storage' ||
-      st.id === 'task_asteroids'
+      st.id === 'task_asteroids' ||
+      st.id === 'task_shields'
     ) {
       continue;
     }
@@ -2770,20 +2836,18 @@ function bakeStaticShip(ctx: CanvasRenderingContext2D): void {
     ctx.restore();
   }
 
-  // 6. Yellow-Black Diagonal Hazard Thresholds & Steel Doorjamb Posts at Every Room Entry
+  // 6. Yellow-Black Diagonal Hazard Thresholds & Steel Doorjamb Posts at Every Single Room Entry
   for (const th of DOOR_THRESHOLDS) {
     drawHazardRect(ctx, th.x, th.y, th.w, th.h, 7);
     ctx.fillStyle = '#3E4B5B';
     ctx.strokeStyle = INK;
     ctx.lineWidth = 1.8;
     if (th.w >= th.h) {
-      // Horizontal threshold -> left/right doorjamb posts
       ctx.fillRect(th.x - 7, th.y - 4, 9, th.h + 8);
       ctx.strokeRect(th.x - 7, th.y - 4, 9, th.h + 8);
       ctx.fillRect(th.x + th.w - 2, th.y - 4, 9, th.h + 8);
       ctx.strokeRect(th.x + th.w - 2, th.y - 4, 9, th.h + 8);
     } else {
-      // Vertical threshold -> top/bottom doorjamb posts
       ctx.fillRect(th.x - 4, th.y - 7, th.w + 8, 9);
       ctx.strokeRect(th.x - 4, th.y - 7, th.w + 8, 9);
       ctx.fillRect(th.x - 4, th.y + th.h - 2, th.w + 8, 9);
@@ -2791,39 +2855,36 @@ function bakeStaticShip(ctx: CanvasRenderingContext2D): void {
     }
   }
 
-  // 7. Thick Beveled 2.5D Interior Partition Walls (SHADOW_WALLS)
+  // 7. Thick Crisp Beveled 2.5D Walls (aligned with SHADOW_WALLS including all 45-degree chamfers!)
   ctx.save();
-  ctx.lineCap = 'square';
-  // Wall cast shadow
-  ctx.strokeStyle = 'rgba(10, 15, 24, 0.38)';
-  ctx.lineWidth = 16;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = 'rgba(10, 15, 24, 0.36)';
+  ctx.lineWidth = 15;
   for (const w of SHADOW_WALLS) {
     ctx.beginPath();
-    ctx.moveTo(w.x1, w.y1 + 4);
-    ctx.lineTo(w.x2, w.y2 + 4);
+    ctx.moveTo(w.x1, w.y1 + 3);
+    ctx.lineTo(w.x2, w.y2 + 3);
     ctx.stroke();
   }
-  // Crisp outer #141A22 ink border
-  ctx.strokeStyle = HULL_OUTLINE;
-  ctx.lineWidth = 13;
+  ctx.strokeStyle = HULL_VOID_EDGE;
+  ctx.lineWidth = 12;
   for (const w of SHADOW_WALLS) {
     ctx.beginPath();
     ctx.moveTo(w.x1, w.y1);
     ctx.lineTo(w.x2, w.y2);
     ctx.stroke();
   }
-  // Thick steel top cap (#2B3440 -> #4B5868 bevel)
   ctx.strokeStyle = HULL_CAP;
-  ctx.lineWidth = 9;
+  ctx.lineWidth = 8;
   for (const w of SHADOW_WALLS) {
     ctx.beginPath();
     ctx.moveTo(w.x1, w.y1);
     ctx.lineTo(w.x2, w.y2);
     ctx.stroke();
   }
-  // Brushed metallic upper center ridge
-  ctx.strokeStyle = '#5A6B7E';
-  ctx.lineWidth = 3.2;
+  ctx.strokeStyle = '#5D6E82';
+  ctx.lineWidth = 2.6;
   for (const w of SHADOW_WALLS) {
     ctx.beginPath();
     ctx.moveTo(w.x1, w.y1 - 1);
@@ -2832,12 +2893,11 @@ function bakeStaticShip(ctx: CanvasRenderingContext2D): void {
   }
   ctx.restore();
 
-  // 8. Panoramic Angled-Frame Exterior Glass Space Windows (punch transparent glass for live deep space!)
+  // 8. Panoramic Exterior Glass Space Windows (punch transparent glass for live space + planet!)
   for (const win of SPACE_WINDOWS) {
-    // Outer thick beveled metallic window bezel
     ctx.save();
     ctx.fillStyle = HULL_CAP;
-    ctx.strokeStyle = HULL_OUTLINE;
+    ctx.strokeStyle = HULL_VOID_EDGE;
     ctx.lineWidth = 2.4;
     ctx.beginPath();
     ctx.roundRect(win.x - 5, win.y - 5, win.w + 10, win.h + 10, 6);
@@ -2845,7 +2905,6 @@ function bakeStaticShip(ctx: CanvasRenderingContext2D): void {
     ctx.stroke();
     ctx.restore();
 
-    // Punch transparent window opening so live stars & curved planet shine right through!
     ctx.save();
     ctx.globalCompositeOperation = 'destination-out';
     ctx.fillStyle = '#000';
@@ -2854,7 +2913,6 @@ function bakeStaticShip(ctx: CanvasRenderingContext2D): void {
     ctx.fill();
     ctx.restore();
 
-    // Tinted glass pane + angled mullions + crisp diagonal specular reflections
     ctx.save();
     ctx.fillStyle = 'rgba(125, 211, 252, 0.14)';
     ctx.strokeStyle = '#6C7D90';
@@ -2864,10 +2922,9 @@ function bakeStaticShip(ctx: CanvasRenderingContext2D): void {
     ctx.fill();
     ctx.stroke();
 
-    // Window mullions
     if (win.mullions && win.mullions > 0) {
       ctx.fillStyle = HULL_CAP;
-      ctx.strokeStyle = HULL_OUTLINE;
+      ctx.strokeStyle = HULL_VOID_EDGE;
       ctx.lineWidth = 1.4;
       for (let m = 1; m <= win.mullions; m++) {
         if (win.vertical) {
@@ -2882,7 +2939,6 @@ function bakeStaticShip(ctx: CanvasRenderingContext2D): void {
       }
     }
 
-    // Crisp diagonal glass reflection streaks
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.38)';
     ctx.lineWidth = 2;
     ctx.beginPath();
@@ -2918,7 +2974,6 @@ export function drawDynamicShipDetails(
   if (inBounds(bounds, CAFETERIA_TABLE.x, CAFETERIA_TABLE.y, 70)) {
     const pulse = 0.72 + 0.28 * Math.sin(t * 3.8);
     ctx.save();
-    // Soft red dome aura
     const glow = ctx.createRadialGradient(
       CAFETERIA_TABLE.x,
       CAFETERIA_TABLE.y,
@@ -2934,7 +2989,6 @@ export function drawDynamicShipDetails(
     ctx.arc(CAFETERIA_TABLE.x, CAFETERIA_TABLE.y, 24, 0, Math.PI * 2);
     ctx.fill();
 
-    // Red button cylinder
     ctx.fillStyle = '#DC2626';
     ctx.strokeStyle = INK;
     ctx.lineWidth = 1.6;
@@ -2946,7 +3000,6 @@ export function drawDynamicShipDetails(
     ctx.beginPath();
     ctx.arc(CAFETERIA_TABLE.x - 2.5, CAFETERIA_TABLE.y - 2.5, 4.5, 0, Math.PI * 2);
     ctx.fill();
-    // Glass dome specular highlight
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
     ctx.lineWidth = 1.5;
     ctx.beginPath();
@@ -2955,12 +3008,12 @@ export function drawDynamicShipDetails(
     ctx.restore();
   }
 
-  // 2. Pulsing Cylindrical Reactor Core (vivid cyan normal -> urgent fast crimson pulse on Reactor sabotage!)
-  if (inBounds(bounds, 152, 700, 125)) {
+  // 2. Pulsing Cylindrical Reactor Core (cyan normal -> urgent crimson pulse in Reactor sabotage!)
+  if (inBounds(bounds, 156, 765, 125)) {
     const isReactorCrisis = view.sabotage?.kind === 'reactor';
     const pulse = 0.65 + 0.35 * Math.sin(t * (isReactorCrisis ? 12 : 4.2));
     ctx.save();
-    const glow = ctx.createRadialGradient(152, 700, 10, 152, 700, 88);
+    const glow = ctx.createRadialGradient(156, 765, 10, 156, 765, 88);
     glow.addColorStop(
       0,
       isReactorCrisis
@@ -2970,111 +3023,94 @@ export function drawDynamicShipDetails(
     glow.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = glow;
     ctx.beginPath();
-    ctx.arc(152, 700, 88, 0, Math.PI * 2);
+    ctx.arc(156, 765, 88, 0, Math.PI * 2);
     ctx.fill();
 
-    // Vertical glowing cyan/crimson containment chamber
     ctx.fillStyle = isReactorCrisis ? '#FB7185' : '#38BDF8';
     ctx.beginPath();
-    ctx.roundRect(130, 674, 44, 56, 8);
+    ctx.roundRect(134, 735, 44, 62, 8);
     ctx.fill();
     ctx.fillStyle = '#FFFFFF';
     ctx.globalAlpha = 0.65 * pulse;
     ctx.beginPath();
-    ctx.roundRect(142, 680, 20, 44, 5);
+    ctx.roundRect(146, 742, 20, 48, 5);
     ctx.fill();
     ctx.globalAlpha = 1;
-    // Vertical containment glass ribs
     ctx.strokeStyle = '#1E293B';
     ctx.lineWidth = 2.2;
     ctx.beginPath();
-    ctx.moveTo(140, 674);
-    ctx.lineTo(140, 730);
-    ctx.moveTo(164, 674);
-    ctx.lineTo(164, 730);
+    ctx.moveTo(144, 735);
+    ctx.lineTo(144, 797);
+    ctx.moveTo(168, 735);
+    ctx.lineTo(168, 797);
     ctx.stroke();
     ctx.restore();
   }
 
-  // 3. Upper & Lower Engine Plasma Exhaust Flames (Orange-Blue Plume + Core Shimmer!)
-  for (const ey of [199, 1201]) {
-    if (!inBounds(bounds, 446, ey, 140)) continue;
+  // 3. Upper & Lower Engine Plasma Exhaust Flames!
+  for (const ey of [218, 1332]) {
+    if (!inBounds(bounds, 420, ey, 140)) continue;
     const flick = 34 + Math.sin(t * 28 + ey) * 9;
     ctx.save();
-    // Outer warm orange plasma jet
-    const outer = ctx.createLinearGradient(448, ey, 448 - flick, ey);
+    const outer = ctx.createLinearGradient(422, ey, 422 - flick, ey);
     outer.addColorStop(0, 'rgba(251, 146, 60, 0.95)');
     outer.addColorStop(0.55, 'rgba(245, 158, 11, 0.65)');
     outer.addColorStop(1, 'rgba(245, 158, 11, 0)');
     ctx.fillStyle = outer;
     ctx.beginPath();
-    ctx.moveTo(448, ey - 17);
-    ctx.lineTo(448 - flick, ey);
-    ctx.lineTo(448, ey + 17);
+    ctx.moveTo(422, ey - 17);
+    ctx.lineTo(422 - flick, ey);
+    ctx.lineTo(422, ey + 17);
     ctx.closePath();
     ctx.fill();
 
-    // Inner blue-white hot core jet
-    const inner = ctx.createLinearGradient(448, ey, 448 - flick * 0.62, ey);
+    const inner = ctx.createLinearGradient(422, ey, 422 - flick * 0.62, ey);
     inner.addColorStop(0, 'rgba(255, 255, 255, 0.95)');
     inner.addColorStop(0.5, 'rgba(56, 189, 248, 0.85)');
     inner.addColorStop(1, 'rgba(56, 189, 248, 0)');
     ctx.fillStyle = inner;
     ctx.beginPath();
-    ctx.moveTo(448, ey - 9);
-    ctx.lineTo(448 - flick * 0.62, ey);
-    ctx.lineTo(448, ey + 9);
+    ctx.moveTo(422, ey - 9);
+    ctx.lineTo(422 - flick * 0.62, ey);
+    ctx.lineTo(422, ey + 9);
     ctx.closePath();
     ctx.fill();
     ctx.restore();
   }
 
-  // 4. MedBay Animated Live Green EKG Wave, Specimen Tube Bubbles & Emerald Scanner Pulse
-  if (inBounds(bounds, 900, 290, 200)) {
+  // 4. MedBay Animated Live Green EKG Wave & Emerald Scanner Pulse
+  if (inBounds(bounds, 965, 610, 210)) {
     ctx.save();
-    // Live green scrolling EKG heartbeat monitor on north-left wall (779..817, 162..180)
     ctx.strokeStyle = '#34D399';
     ctx.lineWidth = 1.6;
     ctx.beginPath();
-    const phase = (t * 22) % 36;
-    for (let dx = 0; dx <= 34; dx += 2) {
+    const phase = (t * 22) % 34;
+    for (let dx = 0; dx <= 32; dx += 2) {
       const p = (dx + phase) % 18;
       let dy = 0;
       if (p > 6 && p < 8) dy = -5.5;
       else if (p >= 8 && p < 10) dy = 4.5;
       else if (p >= 10 && p < 12) dy = -2.2;
-      if (dx === 0) ctx.moveTo(781 + dx, 171 + dy);
-      else ctx.lineTo(781 + dx, 171 + dy);
+      if (dx === 0) ctx.moveTo(863 + dx, 464 + dy);
+      else ctx.lineTo(863 + dx, 464 + dy);
     }
     ctx.stroke();
 
-    // Rising bubbles in lab glass specimen tubes
-    ctx.fillStyle = 'rgba(167, 243, 208, 0.85)';
-    for (let i = 0; i < 4; i++) {
-      const tx = 960 + i * 19;
-      const by = 207 - ((t * 14 + i * 7) % 14);
-      ctx.beginPath();
-      ctx.arc(tx, by, 1.8, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // MedBay Emerald Scanner pad subtle animated ring
     const sp = 0.5 + 0.5 * Math.sin(t * 3.8);
     ctx.strokeStyle = `rgba(236, 253, 245, ${(0.4 + sp * 0.45).toFixed(2)})`;
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.arc(955, 385, 11 + sp * 9, 0, Math.PI * 2);
+    ctx.arc(1015, 710, 11 + sp * 9, 0, Math.PI * 2);
     ctx.stroke();
     ctx.restore();
   }
 
   // 5. Security 4-Monitor Live Camera Wall + Blinking Server Rack LEDs
-  if (inBounds(bounds, 590, 640, 160)) {
+  if (inBounds(bounds, 698, 725, 160)) {
     ctx.save();
-    // 4-Monitor Camera Wall on north wall behind SECURITY_CONSOLE
     for (let i = 0; i < 4; i++) {
       const mx = SECURITY_CONSOLE.x - 49 + i * 25;
-      const my = SECURITY_CONSOLE.y - 31;
+      const my = SECURITY_CONSOLE.y - 45;
       ctx.fillStyle = '#1E2733';
       ctx.strokeStyle = INK;
       ctx.lineWidth = 1.4;
@@ -3096,44 +3132,38 @@ export function drawDynamicShipDetails(
         ctx.fillRect(mx, scanY, 19, 1.5);
       }
     }
-    // Blinking LEDs on server racks (top-left & right wall)
-    for (let i = 0; i < 5; i++) {
-      const on = Math.floor(t * 4 + i * 1.7) % 3 !== 0;
-      ctx.fillStyle = on ? (i % 2 === 0 ? '#4ADE80' : '#38BDF8') : '#334155';
-      ctx.fillRect(491, 576 + i * 8, 3, 2.5);
+    for (let i = 0; i < 6; i++) {
       ctx.fillStyle = Math.floor(t * 5 + i) % 2 === 0 ? '#FACC15' : '#4ADE80';
-      ctx.fillRect(671, 656 + i * 15, 3.5, 2.5);
+      ctx.fillRect(767, 742 + i * 13, 3.5, 2.5);
     }
     ctx.restore();
   }
 
-  // 6. Admin Holographic Ship Table Screen (static noise if Comms out!)
-  if (inBounds(bounds, ADMIN_CONSOLE.x, ADMIN_CONSOLE.y, 110)) {
+  // 6. Admin Holographic Ship Table Screen (1738..1846, 855..919)
+  if (inBounds(bounds, 1792, 882, 110)) {
     ctx.save();
     ctx.fillStyle = commsOut ? '#4C1D28' : '#0B4638';
-    ctx.fillRect(ADMIN_CONSOLE.x - 44, ADMIN_CONSOLE.y - 15, 88, 26);
+    ctx.fillRect(1750, 865, 84, 30);
     if (commsOut) {
       ctx.fillStyle = '#FB7185';
       ctx.font = '900 9px monospace';
       ctx.textAlign = 'center';
-      ctx.fillText('NO SIGNAL', ADMIN_CONSOLE.x, ADMIN_CONSOLE.y + 1);
+      ctx.fillText('NO SIGNAL', 1792, 883);
     } else {
-      const scanX = ADMIN_CONSOLE.x - 42 + ((t * 36) % 84);
+      const scanX = 1752 + ((t * 36) % 80);
       ctx.strokeStyle = '#34D399';
       ctx.lineWidth = 1.5;
-      // Mini stylized ship outline hologram
-      ctx.strokeRect(ADMIN_CONSOLE.x - 32, ADMIN_CONSOLE.y - 9, 64, 14);
+      ctx.strokeRect(1760, 871, 64, 18);
       ctx.fillStyle = 'rgba(110, 231, 183, 0.55)';
-      ctx.fillRect(scanX, ADMIN_CONSOLE.y - 14, 3, 24);
+      ctx.fillRect(scanX, 866, 3, 28);
     }
     ctx.restore();
   }
 
-  // 7. Weapons Rotating Radar Sweep & Spinning O₂ Air Filter Fans
-  if (inBounds(bounds, 1875, 210, 175)) {
+  // 7. Weapons Rotating Green Radar Sweep
+  if (inBounds(bounds, 2107, 225, 110)) {
     ctx.save();
-    // Weapons radar sweep
-    ctx.translate(1951, 197);
+    ctx.translate(2107, 225);
     ctx.fillStyle = '#052E16';
     ctx.strokeStyle = '#22C55E';
     ctx.lineWidth = 1.4;
@@ -3149,20 +3179,22 @@ export function drawDynamicShipDetails(
     ctx.lineTo(Math.cos(ang) * 13, Math.sin(ang) * 13);
     ctx.stroke();
     ctx.restore();
+  }
 
-    // Spinning O₂ air filter fan blades
+  // 8. O₂ Spinning Air Filter Fans
+  if (inBounds(bounds, 1943, 650, 100)) {
     for (const [fx, fy] of [
-      [1756, 212],
-      [1818, 212],
+      [1918, 650],
+      [1968, 650],
     ]) {
       ctx.save();
       ctx.translate(fx, fy);
-      ctx.rotate(t * (view.sabotage?.kind === 'o2' ? 0.6 : 4.5));
+      ctx.rotate(t * (view.sabotage?.kind === 'o2' ? 0.5 : 4.5));
       ctx.fillStyle = '#8FA3B3';
       for (let b = 0; b < 4; b++) {
         ctx.rotate(Math.PI / 2);
         ctx.beginPath();
-        ctx.ellipse(6, 0, 6, 2.4, 0, 0, Math.PI * 2);
+        ctx.ellipse(6, 0, 6, 2.3, 0, 0, Math.PI * 2);
         ctx.fill();
       }
       ctx.fillStyle = '#CBD5E1';
@@ -3173,48 +3205,94 @@ export function drawDynamicShipDetails(
     }
   }
 
-  // 8. Navigation Star-Chart Helm Animated Sweep
-  if (inBounds(bounds, 2258, 693, 90)) {
+  // 9. Navigation Star-Chart Helm Animated Sweep
+  if (inBounds(bounds, 2655, 700, 95)) {
     ctx.save();
-    const scanY = 660 + ((t * 28) % 66);
+    const scanY = 670 + ((t * 28) % 60);
     ctx.strokeStyle = 'rgba(125, 211, 252, 0.72)';
     ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.moveTo(2238, scanY);
-    ctx.lineTo(2278, scanY);
+    ctx.moveTo(2636, scanY);
+    ctx.lineTo(2674, scanY);
     ctx.stroke();
-    // Blinking navigation waypoints on star chart
     ctx.fillStyle = '#BAE6FD';
     ctx.beginPath();
-    ctx.arc(2258, 692, 2.6 + Math.sin(t * 5) * 0.8, 0, Math.PI * 2);
+    ctx.arc(2655, 700, 2.6 + Math.sin(t * 5) * 0.8, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
   }
 
-  // 9. Electrical Live Blue Electric Arcs on BOTH Fuse Box & Main Transformer during Lights Sabotage!
-  if (view.sabotage?.kind === 'lights' && inBounds(bounds, 900, 1085, 170)) {
+  // 10. Shields Golden Pulse & Exterior Hull Lamps Glow
+  if (inBounds(bounds, 2225, 1295, 150)) {
+    const pulse = 0.55 + 0.45 * Math.sin(t * 3.4);
+    ctx.save();
+    const glow = ctx.createRadialGradient(2185, 1340, 6, 2185, 1340, 48);
+    glow.addColorStop(0, `rgba(253, 224, 71, ${(0.28 * pulse).toFixed(2)})`);
+    glow.addColorStop(1, 'rgba(253, 224, 71, 0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(2185, 1340, 48, 0, Math.PI * 2);
+    ctx.fill();
+
+    for (const ly of [1195, 1245, 1295]) {
+      ctx.fillStyle = `rgba(254, 240, 138, ${(0.28 * pulse).toFixed(2)})`;
+      ctx.beginPath();
+      ctx.arc(2282, ly, 11, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // 11. Communications Blinking Server LEDs & Live Oscilloscope Screen
+  if (inBounds(bounds, 1805, 1465, 155)) {
+    ctx.save();
+    for (let i = 0; i < 5; i++) {
+      ctx.fillStyle = commsOut
+        ? '#EF4444'
+        : Math.floor(t * 5 + i * 1.5) % 2 === 0
+          ? '#38BDF8'
+          : '#34D399';
+      ctx.fillRect(1681, 1418 + i * 10, 3.5, 2.5);
+    }
+    // Live radio oscilloscope on south console
+    ctx.fillStyle = commsOut ? '#3B0F1A' : '#082032';
+    ctx.fillRect(1816, 1501, 70, 18);
+    ctx.strokeStyle = commsOut ? '#FB7185' : '#34D399';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    for (let dx = 0; dx <= 64; dx += 4) {
+      const yOff = commsOut
+        ? Math.sin(t * 32 + dx * 1.1) * 5.5
+        : Math.sin(t * 7 + dx * 0.25) * 4.5;
+      if (dx === 0) ctx.moveTo(1819 + dx, 1510 + yOff);
+      else ctx.lineTo(1819 + dx, 1510 + yOff);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 12. Electrical Live Blue Electric Arcs on BOTH Fuse Box & Main Transformer during Lights Sabotage!
+  if (view.sabotage?.kind === 'lights' && inBounds(bounds, 1005, 1055, 190)) {
     ctx.save();
     ctx.lineCap = 'round';
     if (Math.sin(t * 27) > 0.2) {
-      // Spark at north fuse box (890, 985)
       ctx.strokeStyle = '#7DD3FC';
       ctx.lineWidth = 2.4;
       ctx.beginPath();
-      ctx.moveTo(882, 982);
-      ctx.lineTo(890 + Math.sin(t * 64) * 6, 972);
-      ctx.lineTo(899, 986);
+      ctx.moveTo(956, 952);
+      ctx.lineTo(965 + Math.sin(t * 64) * 6, 942);
+      ctx.lineTo(974, 956);
       ctx.stroke();
     }
     if (Math.cos(t * 31) > 0.1) {
-      // Crackling electric arc hopping across the 3 transformer insulator coils (900, 1146)!
       ctx.strokeStyle = '#BAE6FD';
       ctx.lineWidth = 2.8;
       ctx.beginPath();
-      ctx.moveTo(882, 1146);
-      ctx.lineTo(891, 1138 + Math.sin(t * 70) * 5);
-      ctx.lineTo(900, 1146);
-      ctx.lineTo(909, 1137 + Math.cos(t * 65) * 5);
-      ctx.lineTo(918, 1146);
+      ctx.moveTo(1031, 1126);
+      ctx.lineTo(1040, 1118 + Math.sin(t * 70) * 5);
+      ctx.lineTo(1049, 1126);
+      ctx.lineTo(1058, 1117 + Math.cos(t * 65) * 5);
+      ctx.lineTo(1067, 1126);
       ctx.stroke();
       ctx.strokeStyle = '#38BDF8';
       ctx.lineWidth = 1.4;
@@ -3223,7 +3301,7 @@ export function drawDynamicShipDetails(
     ctx.restore();
   }
 
-  // 10. Sabotage Wall Panels (Fuse Box, Reactor Hand Scanners, O2 Keypads, Comms Radio Screen)
+  // 13. Sabotage Wall Panels (Lights Fuse Box, Reactor Hand Scanners, O2 Keypads, Comms Radio Console)
   for (const sp of SABOTAGE_PANELS) {
     if (!inBounds(bounds, sp.x, sp.y, 55)) continue;
     const isSab = view.sabotage?.kind === sp.kind;
@@ -3247,11 +3325,9 @@ export function drawDynamicShipDetails(
         ctx.fillRect(-12 + si * 5.2, -6, 3.5, 12);
       });
     } else if (sp.kind === 'reactor') {
-      // Glowing cyan/red handprint scanner screen (like Image 2!)
       ctx.fillStyle = isSab ? '#7F1D1D' : '#0E3A53';
       ctx.fillRect(-13, -9, 26, 18);
       ctx.fillStyle = isSab ? '#FB7185' : '#67E8F9';
-      // Stylized palm + fingers icon
       ctx.beginPath();
       ctx.roundRect(-4.5, -1.5, 9, 8, 2);
       ctx.fill();
@@ -3283,7 +3359,7 @@ export function drawDynamicShipDetails(
     ctx.restore();
   }
 
-  // 11. Animated Hinged Vents (Frustum-Culled)
+  // 14. All 14 Animated Hinged Vents (Frustum-Culled)
   for (const v of VENTS) {
     if (!inBounds(bounds, v.x, v.y, 60)) continue;
     let lidOpen = 0;
@@ -3326,11 +3402,11 @@ export function drawDynamicShipDetails(
     ctx.restore();
   }
 
-  // 12. Corridor Security Cameras (blink red when watched and Comms online!)
+  // 15. 4 Corridor Security Cameras (blink red when watched and Comms online!)
   for (const cam of SECURITY_CAMERAS) {
-    if (!inBounds(bounds, cam.x, cam.y - 38, 60)) continue;
+    if (!inBounds(bounds, cam.x, cam.y - 42, 60)) continue;
     ctx.save();
-    ctx.translate(cam.x, cam.y - 38);
+    ctx.translate(cam.x, cam.y - 42);
     ctx.fillStyle = '#334155';
     ctx.strokeStyle = INK;
     ctx.lineWidth = 1.8;
@@ -3353,7 +3429,7 @@ export function drawDynamicShipDetails(
     ctx.restore();
   }
 
-  // 13. 2.5D Hydraulic Sliding Blast Doors (Yellow-Black Hazard Stripes + Glowing Red Lock LED!)
+  // 16. 2.5D Hydraulic Sliding Blast Doors (Yellow-Black Hazard Stripes + Glowing Red Lock LED!)
   for (const door of view.lockedDoors) {
     if (!inBounds(bounds, door.x + door.w / 2, door.y + door.h / 2, 130)) continue;
     const closeT =
@@ -3426,6 +3502,8 @@ export function drawRoomCeilingLights(
     if (!inBounds(bounds, cx, cy, rad)) continue;
 
     ctx.save();
+    tracePolygon(ctx, r.polygon);
+    ctx.clip();
     const grad = ctx.createRadialGradient(cx, cy, 16, cx, cy, rad);
     if (isCritical) {
       const alarm = 0.5 + 0.5 * Math.sin((view.simTime * Math.PI * 2) / 1.1);
@@ -3435,16 +3513,15 @@ export function drawRoomCeilingLights(
       grad.addColorStop(0, 'rgba(56, 189, 248, 0.05)');
       grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
     } else {
-      // Gentle bright overhead highlight that keeps room floor materials crisp and clean!
       const tint =
         r.id === 'cafeteria'
           ? 'rgba(255, 250, 224, 0.08)'
           : r.id === 'medbay'
             ? 'rgba(236, 253, 245, 0.09)'
-            : r.id === 'reactor' || r.id === 'navigation'
+            : r.id === 'reactor' || r.id === 'navigation' || r.id === 'communications'
               ? 'rgba(186, 230, 253, 0.08)'
-              : r.id === 'storage' || r.id === 'upper_engine' || r.id === 'lower_engine'
-                ? 'rgba(254, 243, 199, 0.07)'
+              : r.id === 'shields' || r.id === 'storage' || r.id === 'upper_engine' || r.id === 'lower_engine'
+                ? 'rgba(254, 243, 199, 0.08)'
                 : 'rgba(241, 245, 249, 0.06)';
       grad.addColorStop(0, tint);
       grad.addColorStop(1, 'rgba(0, 0, 0, 0)');

@@ -181,7 +181,7 @@ export const SecurityModal: React.FC<{ view: PublicAmongView; onClose: () => voi
                 SİNYAL KESİLDİ — İLETİŞİM ARIZASI
               </div>
               <p className="mt-1.5 max-w-sm text-xs text-rose-200/85">
-                Kamera yayını parazit altında! Yönetim odasındaki İletişim Radyo Konsolu tamir edilene kadar kameralar çevrimdışı.
+                Kamera yayını parazit altında! İletişim odasındaki Radyo Konsolu tamir edilene kadar kameralar çevrimdışı.
               </p>
             </div>
           </div>
@@ -311,7 +311,7 @@ export const AdminMapModal: React.FC<{ view: PublicAmongView; onClose: () => voi
               İLETİŞİM KESİLDİ — RADAR ÇEVRİMDIŞI
             </div>
             <p className="mt-1.5 max-w-sm text-xs text-rose-200/75">
-              Yönetim odasındaki radyo frekansı yeniden hizalanana kadar gemi radarı çalışmıyor.
+              İletişim odasındaki radyo frekansı yeniden hizalanana kadar gemi radarı çalışmıyor.
             </p>
           </div>
         ) : (
@@ -344,29 +344,27 @@ export const AdminMapModal: React.FC<{ view: PublicAmongView; onClose: () => voi
               />
             ))}
 
-            {/* Rooms + Glowing Occupant Silhouettes */}
+            {/* Rooms (14 Chamfered Skeld Polygons) + Glowing Occupant Silhouettes */}
             {ROOMS.map((r) => {
               const count = counts.get(r.id) ?? 0;
               const cx = r.rect.x + r.rect.w / 2;
               const cy = r.rect.y + r.rect.h / 2;
+              const pts = r.polygon.map((p) => `${p.x},${p.y}`).join(' ');
               return (
                 <g key={r.id}>
-                  <rect
-                    x={r.rect.x}
-                    y={r.rect.y}
-                    width={r.rect.w}
-                    height={r.rect.h}
-                    rx={18}
+                  <polygon
+                    points={pts}
                     fill={count > 0 ? '#0c2e21' : '#061811'}
                     stroke={count > 0 ? '#34d399' : '#1b5e44'}
                     strokeWidth={count > 0 ? 10 : 6}
+                    strokeLinejoin="round"
                   />
                   <text
                     x={cx}
-                    y={r.rect.y + 48}
+                    y={r.rect.y + 46}
                     textAnchor="middle"
                     fill={count > 0 ? '#a7f3d0' : '#4b8f74'}
-                    fontSize={34}
+                    fontSize={32}
                     fontWeight="bold"
                     fontFamily="monospace"
                   >
@@ -571,8 +569,8 @@ export const SabotageModal: React.FC<{
   const sabNodes: { kind: SabotageKind; roomId: RoomId; icon: string; label: string }[] = [
     { kind: 'lights', roomId: 'electrical', icon: '⚡', label: 'IŞIKLAR' },
     { kind: 'reactor', roomId: 'reactor', icon: '☢️', label: 'REAKTÖR' },
-    { kind: 'o2', roomId: 'weapons_o2', icon: '🫧', label: 'OKSİJEN' },
-    { kind: 'comms', roomId: 'admin', icon: '📡', label: 'İLETİŞİM' },
+    { kind: 'o2', roomId: 'o2', icon: '🫧', label: 'OKSİJEN' },
+    { kind: 'comms', roomId: 'communications', icon: '📡', label: 'İLETİŞİM' },
   ];
 
   return (
@@ -621,22 +619,19 @@ export const SabotageModal: React.FC<{
 
             {ROOMS.map((r) => (
               <g key={r.id}>
-                <rect
-                  x={r.rect.x}
-                  y={r.rect.y}
-                  width={r.rect.w}
-                  height={r.rect.h}
-                  rx={18}
+                <polygon
+                  points={r.polygon.map((p) => `${p.x},${p.y}`).join(' ')}
                   fill="#240d13"
                   stroke="#6b1d2e"
                   strokeWidth={7}
+                  strokeLinejoin="round"
                 />
                 <text
                   x={r.rect.x + r.rect.w / 2}
                   y={r.rect.y + 46}
                   textAnchor="middle"
                   fill="#fda4af"
-                  fontSize={32}
+                  fontSize={30}
                   fontWeight="bold"
                   fontFamily="monospace"
                 >

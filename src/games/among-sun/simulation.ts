@@ -28,11 +28,16 @@ import {
   getRoomNameAt,
   isPositionWalkable,
   LOCKABLE_ROOMS,
+  MAP_HEIGHT,
+  MAP_WIDTH,
   ROOM_BY_ID,
   SABOTAGE_PANELS,
+  SHIELDS_GLOW_POS,
+  STORAGE_CHUTE_POS,
   TASK_STATIONS,
   VENT_BY_ID,
   VENTS,
+  WEAPONS_LASER_POS,
 } from './map.ts';
 import type {
   ActiveSabotage,
@@ -763,14 +768,41 @@ export class AmongSunSimulation {
         const targetY = a.y + ny * moveDist;
 
         if (!a.alive) {
-          a.x = Math.max(60, Math.min(2340, targetX));
-          a.y = Math.max(80, Math.min(1320, targetY));
+          a.x = Math.max(60, Math.min(MAP_WIDTH - 60, targetX));
+          a.y = Math.max(60, Math.min(MAP_HEIGHT - 60, targetY));
         } else {
-          if (isPositionWalkable(targetX, a.y, ACTOR_RADIUS, this.lockedDoors)) {
+          if (isPositionWalkable(targetX, targetY, ACTOR_RADIUS, this.lockedDoors)) {
             a.x = targetX;
-          }
-          if (isPositionWalkable(a.x, targetY, ACTOR_RADIUS, this.lockedDoors)) {
             a.y = targetY;
+          } else {
+            let moved = false;
+            if (isPositionWalkable(targetX, a.y, ACTOR_RADIUS, this.lockedDoors)) {
+              a.x = targetX;
+              moved = true;
+            }
+            if (isPositionWalkable(a.x, targetY, ACTOR_RADIUS, this.lockedDoors)) {
+              a.y = targetY;
+              moved = true;
+            }
+            // Smooth 45-degree diagonal chamfer wall slide so players glide cleanly along angled Skeld walls!
+            if (!moved) {
+              const s = Math.SQRT1_2;
+              const candidates: [number, number][] = [
+                [s, s],
+                [s, -s],
+              ];
+              for (const [ux, uy] of candidates) {
+                const proj = nx * ux + ny * uy;
+                if (Math.abs(proj) < 0.12) continue;
+                const sx = a.x + ux * proj * moveDist;
+                const sy = a.y + uy * proj * moveDist;
+                if (isPositionWalkable(sx, sy, ACTOR_RADIUS, this.lockedDoors)) {
+                  a.x = sx;
+                  a.y = sy;
+                  break;
+                }
+              }
+            }
           }
         }
 
@@ -1013,8 +1045,8 @@ export class AmongSunSimulation {
         this.worldEffects.push({
           id: this.nextEventId++,
           kind: 'weapons_laser',
-          x: 2055,
-          y: 215,
+          x: WEAPONS_LASER_POS.x,
+          y: WEAPONS_LASER_POS.y,
           colorId: actor.colorId,
           at: this.simTime,
         });
@@ -1022,8 +1054,8 @@ export class AmongSunSimulation {
         this.worldEffects.push({
           id: this.nextEventId++,
           kind: 'shields_glow',
-          x: actor.x,
-          y: actor.y,
+          x: SHIELDS_GLOW_POS.x,
+          y: SHIELDS_GLOW_POS.y,
           colorId: actor.colorId,
           at: this.simTime,
         });
@@ -1031,8 +1063,8 @@ export class AmongSunSimulation {
         this.worldEffects.push({
           id: this.nextEventId++,
           kind: 'trash_eject',
-          x: 1475,
-          y: 1275,
+          x: STORAGE_CHUTE_POS.x,
+          y: STORAGE_CHUTE_POS.y,
           colorId: actor.colorId,
           at: this.simTime,
         });

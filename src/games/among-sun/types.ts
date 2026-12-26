@@ -40,16 +40,19 @@ export type SabotageKind = 'lights' | 'reactor' | 'o2' | 'comms';
 
 export type RoomId =
   | 'cafeteria'
-  | 'reactor'
-  | 'upper_engine'
-  | 'lower_engine'
-  | 'security'
-  | 'medbay'
-  | 'electrical'
+  | 'weapons'
+  | 'o2'
+  | 'navigation'
+  | 'shields'
+  | 'communications'
   | 'storage'
   | 'admin'
-  | 'weapons_o2'
-  | 'navigation';
+  | 'electrical'
+  | 'lower_engine'
+  | 'reactor'
+  | 'security'
+  | 'upper_engine'
+  | 'medbay';
 
 export interface AmongColorSpec {
   id: string;
