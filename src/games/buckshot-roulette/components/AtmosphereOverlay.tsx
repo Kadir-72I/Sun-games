@@ -30,7 +30,7 @@ interface DustParticle {
  */
 export const AtmosphereOverlay: React.FC<AtmosphereOverlayProps> = ({
   showDust = true,
-  ps1Mode = true,
+  ps1Mode = false,
   lowHpCritical = false,
   muzzleFlash = false,
   adrenalineRush = false,
@@ -73,6 +73,8 @@ export const AtmosphereOverlay: React.FC<AtmosphereOverlayProps> = ({
 
     let t = 0;
     const draw = () => {
+      rafId = window.requestAnimationFrame(draw);
+      if (document.hidden) return;
       t += 0.016;
       ctx.clearRect(0, 0, width, height);
 
@@ -113,8 +115,6 @@ export const AtmosphereOverlay: React.FC<AtmosphereOverlayProps> = ({
         ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
         ctx.fill();
       }
-
-      rafId = window.requestAnimationFrame(draw);
     };
 
     rafId = window.requestAnimationFrame(draw);

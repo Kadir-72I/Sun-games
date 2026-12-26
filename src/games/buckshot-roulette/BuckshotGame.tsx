@@ -37,7 +37,7 @@ export const BuckshotGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
   const [revivePhase, setRevivePhase] = useState<'none' | 'blackout' | 'shock' | 'recover'>('none');
   const [doctorRevivePhase, setDoctorRevivePhase] = useState<'none' | 'flatline' | 'shock' | 'bathroom'>('none');
   const [poisonBlur, setPoisonBlur] = useState(false);
-  const [ps1Mode, setPs1Mode] = useState(true);
+  const [ps1Mode, setPs1Mode] = useState(false);
   const [busyAnimating, setBusyAnimating] = useState(false);
   const [crateQueue, setCrateQueue] = useState<CrateQueueEntry[]>([]);
   const [lastPlacedCrateItem, setLastPlacedCrateItem] = useState<{

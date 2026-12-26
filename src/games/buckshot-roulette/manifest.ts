@@ -20,7 +20,7 @@ export const buckshotManifest: GameManifest = {
     'Karanlık yeraltı kulübünde 12 kalibre pompalı tüfekle ölümcül olasılık düellosu! Kırmızı (Dolu) ve Mavi (Boş) fişekleri ezberle, 9 ikonik taktik eşyayla namluyu manipüle et, Kruvpiye’yi alt et veya 1v1 LAN masasında arkadaşınla kapış!',
   highlights: [
     'Klasik 3 Tur: 3. Turda şarj 2’ye düştüğünde Defibrilatör kabloları kopar ve iyileşme kapanır!',
-    '9 İkonik Eşya: Büyüteç, El Testeresi (2x Hasar), Soğuk İçecek, Kelepçe, Polarite Çevirici, Eski Telefon, Adrenalin, İlk Yardım ve Süresi Geçmiş İlaç',
+    '9 İkonik Eşya: Büyüteç, El Testeresi (2x Hasar), Bira, Kelepçe, Polarite Çevirici, Eski Telefon, Adrenalin, Sigara Paketi ve Süresi Geçmiş İlaç',
     'Ya Hep Ya Hiç (Double or Nothing): $70.000 çantayı alıp çekil ya da ölümü göze alıp ödülü ikiye katla!',
     'Olasılık sayan, Büyüteç/Telefon istihbaratını hatırlayan ve kombo kuran akıllı Kruvpiye yapay zekası',
     'Hile korumalı 1v1 LAN Çok Oyunculu (Açık Masalar + Otomatik Ağ Keşfi + Gizli İstihbarat Maskeleme)',

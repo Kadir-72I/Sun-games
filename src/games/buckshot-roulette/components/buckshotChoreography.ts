@@ -2,12 +2,15 @@ import * as THREE from 'three';
 import type { ItemId, LastItemFx, SeatIndex, ShellType } from '../types';
 
 export interface ActiveParticle {
-  mesh: THREE.Mesh;
+  mesh: THREE.Object3D;
+  mat: THREE.Material & { opacity: number };
+  isSprite?: boolean;
   vel: THREE.Vector3;
   rotVel: THREE.Vector3;
   life: number;
   maxLife: number;
   gravity: number;
+  baseScale: number;
   growRate: number;
   startOpacity: number;
 }
@@ -37,10 +40,43 @@ export interface PumpCycleState {
   duration: number;
 }
 
+function createSoftSmokeTexture(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 128;
+  const ctx = c.getContext('2d');
+  if (!ctx) return null;
+  const rad = ctx.createRadialGradient(64, 64, 6, 64, 64, 62);
+  rad.addColorStop(0, 'rgba(230, 226, 218, 0.92)');
+  rad.addColorStop(0.35, 'rgba(195, 190, 182, 0.52)');
+  rad.addColorStop(0.7, 'rgba(130, 126, 120, 0.16)');
+  rad.addColorStop(1, 'rgba(80, 80, 80, 0)');
+  ctx.fillStyle = rad;
+  ctx.fillRect(0, 0, 128, 128);
+  // Subtle wispy cloud lobes so puffs look organic, not geometric circles
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2;
+    const lx = 64 + Math.cos(a) * 18;
+    const ly = 64 + Math.sin(a) * 18;
+    const lg = ctx.createRadialGradient(lx, ly, 2, lx, ly, 28);
+    lg.addColorStop(0, 'rgba(220, 216, 208, 0.25)');
+    lg.addColorStop(1, 'rgba(220, 216, 208, 0)');
+    ctx.fillStyle = lg;
+    ctx.beginPath();
+    ctx.arc(lx, ly, 28, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 export class BuckshotVfxManager {
   public readonly group = new THREE.Group();
   private particles: ActiveParticle[] = [];
-  private smokeGeo = new THREE.SphereGeometry(0.032, 7, 6);
+  private smokeTex: THREE.CanvasTexture | null = createSoftSmokeTexture();
   private sparkGeo = new THREE.BoxGeometry(0.008, 0.008, 0.022);
   private shardGeo = new THREE.TetrahedronGeometry(0.014, 0);
   public readonly muzzleFlashMesh: THREE.Group;
@@ -94,35 +130,41 @@ export class BuckshotVfxManager {
   spawnSmoke(
     origin: THREE.Vector3,
     colorHex: number,
-    opacity = 0.32,
+    opacity = 0.34,
     spread = 0.22,
-    maxLife = 1.1,
+    maxLife = 1.25,
   ) {
-    const mat = new THREE.MeshBasicMaterial({
+    const mat = new THREE.SpriteMaterial({
+      map: this.smokeTex ?? undefined,
       color: colorHex,
       transparent: true,
       opacity,
       depthWrite: false,
+      rotation: Math.random() * Math.PI * 2,
     });
-    const mesh = new THREE.Mesh(this.smokeGeo, mat);
-    mesh.position.copy(origin);
-    mesh.position.x += (Math.random() - 0.5) * 0.04;
-    mesh.position.y += (Math.random() - 0.5) * 0.03;
-    mesh.position.z += (Math.random() - 0.5) * 0.04;
-    mesh.scale.setScalar(0.55 + Math.random() * 0.45);
-    this.group.add(mesh);
+    const sprite = new THREE.Sprite(mat);
+    sprite.position.copy(origin);
+    sprite.position.x += (Math.random() - 0.5) * 0.045;
+    sprite.position.y += (Math.random() - 0.5) * 0.025;
+    sprite.position.z += (Math.random() - 0.5) * 0.045;
+    const baseScale = 0.08 + Math.random() * 0.06;
+    sprite.scale.set(baseScale, baseScale, 1);
+    this.group.add(sprite);
     this.particles.push({
-      mesh,
+      mesh: sprite,
+      mat,
+      isSprite: true,
       vel: new THREE.Vector3(
         (Math.random() - 0.5) * spread,
-        0.24 + Math.random() * 0.24,
+        0.22 + Math.random() * 0.20,
         (Math.random() - 0.5) * spread,
       ),
-      rotVel: new THREE.Vector3(Math.random(), Math.random(), Math.random()),
+      rotVel: new THREE.Vector3(0, 0, (Math.random() - 0.5) * 1.4),
       life: 0,
       maxLife,
-      gravity: -0.05,
-      growRate: 1.8,
+      gravity: -0.045,
+      baseScale,
+      growRate: 2.35,
       startOpacity: opacity,
     });
   }
@@ -141,6 +183,7 @@ export class BuckshotVfxManager {
       this.group.add(mesh);
       this.particles.push({
         mesh,
+        mat,
         vel: new THREE.Vector3(
           (Math.random() - 0.5) * speed,
           0.35 + Math.random() * speed * 0.75,
@@ -150,7 +193,8 @@ export class BuckshotVfxManager {
         life: 0,
         maxLife: 0.26 + Math.random() * 0.28,
         gravity: 4.8,
-        growRate: -0.9,
+        baseScale: 1,
+        growRate: -0.85,
         startOpacity: 0.95,
       });
     }
@@ -170,6 +214,7 @@ export class BuckshotVfxManager {
       this.group.add(mesh);
       this.particles.push({
         mesh,
+        mat,
         vel: new THREE.Vector3(
           (Math.random() - 0.5) * 1.1,
           0.45 + Math.random() * 0.7,
@@ -179,6 +224,7 @@ export class BuckshotVfxManager {
         life: 0,
         maxLife: 0.55 + Math.random() * 0.25,
         gravity: 5.5,
+        baseScale: 1,
         growRate: 0,
         startOpacity: 0.85,
       });
@@ -225,7 +271,7 @@ export class BuckshotVfxManager {
       const u = p.life / p.maxLife;
       if (u >= 1) {
         this.group.remove(p.mesh);
-        (p.mesh.material as THREE.Material).dispose();
+        p.mat.dispose();
         this.particles.splice(i, 1);
         continue;
       }
@@ -237,12 +283,19 @@ export class BuckshotVfxManager {
         p.vel.x *= 0.6;
         p.vel.z *= 0.6;
       }
-      p.mesh.rotation.x += p.rotVel.x * dt;
-      p.mesh.rotation.y += p.rotVel.y * dt;
-      const sc = Math.max(0.05, 1 + p.growRate * u);
-      p.mesh.scale.setScalar(sc);
-      const mat = p.mesh.material as THREE.MeshBasicMaterial | THREE.MeshStandardMaterial;
-      mat.opacity = p.startOpacity * (1 - u);
+      if (p.isSprite) {
+        const sm = p.mat as THREE.SpriteMaterial;
+        sm.rotation += p.rotVel.z * dt;
+        const sc = p.baseScale * Math.max(0.1, 1 + p.growRate * u);
+        p.mesh.scale.set(sc, sc, 1);
+        sm.opacity = p.startOpacity * Math.pow(1 - u, 1.3);
+      } else {
+        p.mesh.rotation.x += p.rotVel.x * dt;
+        p.mesh.rotation.y += p.rotVel.y * dt;
+        const sc = p.baseScale * Math.max(0.05, 1 + p.growRate * u);
+        p.mesh.scale.setScalar(sc);
+        p.mat.opacity = p.startOpacity * (1 - u);
+      }
     }
 
     if (this.barrelPiece) {
@@ -272,11 +325,33 @@ export class BuckshotVfxManager {
   }
 
   dispose() {
-    this.smokeGeo.dispose();
     this.sparkGeo.dispose();
     this.shardGeo.dispose();
+    this.smokeTex?.dispose();
+    this.smokeTex = null;
+    const disposedMats = new Set<THREE.Material>();
+    this.muzzleFlashMesh.traverse((child) => {
+      if ((child as THREE.Mesh).isMesh) {
+        const m = child as THREE.Mesh;
+        m.geometry?.dispose();
+        const mats = Array.isArray(m.material) ? m.material : [m.material];
+        for (const mat of mats) {
+          if (mat && !disposedMats.has(mat)) {
+            disposedMats.add(mat);
+            mat.dispose();
+          }
+        }
+      }
+    });
+    if (this.barrelPiece) {
+      this.group.remove(this.barrelPiece.mesh);
+      this.barrelPiece.mesh.geometry.dispose();
+      (this.barrelPiece.mesh.material as THREE.Material).dispose();
+      this.barrelPiece = null;
+    }
     for (const p of this.particles) {
-      (p.mesh.material as THREE.Material).dispose();
+      this.group.remove(p.mesh);
+      p.mat.dispose();
     }
     this.particles = [];
   }

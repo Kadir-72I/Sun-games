@@ -96,7 +96,7 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
   focusedOppSeat,
   localAimDirection,
   aimSelectMode,
-  ps1Mode = true,
+  ps1Mode = false,
   flashKind,
   ejectedShell,
   screenShake,
@@ -174,96 +174,172 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
     if (!container) return;
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x010101);
-    scene.fog = new THREE.FogExp2(0x010101, 0.25);
+    scene.background = new THREE.Color(0x060708);
+    scene.fog = new THREE.FogExp2(0x070809, 0.095);
 
     const camera = new THREE.PerspectiveCamera(
-      52,
+      50,
       Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight),
       0.05,
       30,
     );
     camera.position.set(0, 1.04, 1.66);
-    camera.lookAt(0.06, 0.14, -0.18);
+    camera.lookAt(0.05, 0.14, -0.18);
 
     const renderer = new THREE.WebGLRenderer({
-      antialias: false,
+      antialias: true,
       powerPreference: 'high-performance',
     });
     const gpuTier = detectGpuTier(renderer.getContext());
-    const maxNormalDpr = gpuTier === 'low' ? 0.9 : gpuTier === 'medium' ? 1.15 : 1.5;
+    const maxNormalDpr = gpuTier === 'low' ? 1.0 : gpuTier === 'medium' ? 1.25 : 1.5;
+    const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
     let perfCtrl: AdaptivePerfController | null = null;
+
+    // Poly Haven darkened industrial reflection map (PMREM IBL for realistic gunmetal, brass & rust sheen!)
+    let pmrem: THREE.PMREMGenerator | null = new THREE.PMREMGenerator(renderer);
+    pmrem.compileEquirectangularShader();
+    let envRT: THREE.WebGLRenderTarget | null = null;
+    let envSourceTex: THREE.Texture | null = null;
+    let disposed = false;
+    const texLoader = new THREE.TextureLoader();
+    texLoader.load(
+      '/assets/buckshot/room_env.jpg',
+      (tex) => {
+        if (disposed || !pmrem) {
+          tex.dispose();
+          return;
+        }
+        envSourceTex = tex;
+        tex.mapping = THREE.EquirectangularReflectionMapping;
+        tex.colorSpace = THREE.SRGBColorSpace;
+        envRT = pmrem.fromEquirectangular(tex);
+        scene.environment = envRT.texture;
+        (scene as THREE.Scene & { environmentIntensity?: number }).environmentIntensity = 0.28;
+      },
+      undefined,
+      () => {},
+    );
+
+    const applyTextureFilterMode = (root: THREE.Object3D, isPs1: boolean) => {
+      root.traverse((child) => {
+        if (!(child as THREE.Mesh).isMesh) return;
+        const mats = Array.isArray((child as THREE.Mesh).material)
+          ? ((child as THREE.Mesh).material as THREE.Material[])
+          : [(child as THREE.Mesh).material as THREE.Material];
+        for (const m of mats) {
+          const std = m as THREE.MeshStandardMaterial;
+          for (const key of ['map', 'normalMap', 'roughnessMap', 'metalnessMap'] as const) {
+            const t = std[key];
+            if (!t) continue;
+            t.magFilter = isPs1 ? THREE.NearestFilter : THREE.LinearFilter;
+            t.minFilter = isPs1 ? THREE.NearestFilter : THREE.LinearMipmapLinearFilter;
+            t.anisotropy = isPs1 ? 1 : maxAniso;
+            t.needsUpdate = true;
+          }
+        }
+      });
+    };
+
     const applyRenderResolution = () => {
       const w = Math.max(1, container.clientWidth);
       const h = Math.max(1, container.clientHeight);
       const isPs1 = propsRef.current.ps1Mode;
       const dpr = isPs1 ? 0.56 : Math.min(window.devicePixelRatio || 1, maxNormalDpr);
       renderer.setPixelRatio(dpr);
-      perfCtrl?.setTargetBounds(dpr, isPs1 ? 0.52 : 0.58, dpr);
+      perfCtrl?.setTargetBounds(dpr, isPs1 ? 0.52 : 0.72, dpr);
       renderer.setSize(w, h, false);
       renderer.domElement.style.width = '100%';
       renderer.domElement.style.height = '100%';
       renderer.domElement.style.imageRendering = isPs1 ? 'pixelated' : 'auto';
+      applyTextureFilterMode(scene, isPs1);
     };
     applyRenderResolution();
     renderer.shadowMap.enabled = gpuTier !== 'low';
-    renderer.shadowMap.type = gpuTier === 'high' ? THREE.PCFSoftShadowMap : THREE.BasicShadowMap;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.shadowMap.autoUpdate = false;
     renderer.shadowMap.needsUpdate = true;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.15;
+    renderer.toneMappingExposure = 1.18;
     container.appendChild(renderer.domElement);
 
-    // ================= INDUSTRIAL HORROR LIGHTING =================
-    const ambient = new THREE.AmbientLight(0x26211c, 0.36);
+    // ================= 3-LAYER INDUSTRIAL HORROR LIGHTING =================
+    const ambient = new THREE.AmbientLight(0x28231d, 0.34);
     scene.add(ambient);
 
-    const hemi = new THREE.HemisphereLight(0x4a4034, 0x050404, 0.32);
+    const hemi = new THREE.HemisphereLight(0x4c4234, 0x090a0c, 0.36);
     scene.add(hemi);
 
-    const overheadSpot = new THREE.SpotLight(0xffdca0, 10.2, 8.2, Math.PI * 0.34, 0.68, 1.35);
-    overheadSpot.position.set(0, 1.44, 0.04);
-    overheadSpot.target.position.set(0, 0, -0.06);
+    // Layer 1: Swinging overhead warm tungsten spotlight (#FFBA6B) + soft PCF shadows
+    const overheadSpot = new THREE.SpotLight(0xffba6b, 12.5, 9.2, Math.PI * 0.36, 0.72, 1.32);
+    overheadSpot.position.set(0, 1.40, 0.04);
+    overheadSpot.target.position.set(0, 0, -0.08);
     overheadSpot.castShadow = gpuTier !== 'low';
-    const bsShadowSize = gpuTier === 'high' ? 1024 : 512;
+    const bsShadowSize = gpuTier === 'high' ? 2048 : 1024;
     overheadSpot.shadow.mapSize.set(bsShadowSize, bsShadowSize);
-    overheadSpot.shadow.bias = -0.0005;
+    overheadSpot.shadow.bias = -0.00015;
+    overheadSpot.shadow.normalBias = 0.015;
     scene.add(overheadSpot);
     scene.add(overheadSpot.target);
+
+    // Soft smoky volumetric tungsten cone beneath pendant lamp (depthWrite: false)
+    const coneCanvas = document.createElement('canvas');
+    coneCanvas.width = 64;
+    coneCanvas.height = 128;
+    const coneCtx = coneCanvas.getContext('2d');
+    if (coneCtx) {
+      const cg = coneCtx.createLinearGradient(0, 0, 0, 128);
+      cg.addColorStop(0, 'rgba(255, 198, 120, 0.24)');
+      cg.addColorStop(0.45, 'rgba(255, 180, 95, 0.08)');
+      cg.addColorStop(1, 'rgba(255, 170, 80, 0)');
+      coneCtx.fillStyle = cg;
+      coneCtx.fillRect(0, 0, 64, 128);
+    }
+    const volConeTex = new THREE.CanvasTexture(coneCanvas);
+    volConeTex.colorSpace = THREE.SRGBColorSpace;
+    const volConeGeo = new THREE.ConeGeometry(0.92, 1.38, 22, 1, true);
+    const volConeMat = new THREE.MeshBasicMaterial({
+      map: volConeTex,
+      transparent: true,
+      opacity: 0.55,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const volConeMesh = new THREE.Mesh(volConeGeo, volConeMat);
+    volConeMesh.position.set(0, -1.72, 0);
 
     perfCtrl = new AdaptivePerfController({
       renderer,
       initialDpr: Math.min(window.devicePixelRatio || 1, maxNormalDpr),
-      minDpr: 0.56,
+      minDpr: 0.65,
       maxDpr: Math.min(window.devicePixelRatio || 1, maxNormalDpr),
       shadowLights: [overheadSpot],
       shadowIntervalFrames: gpuTier === 'high' ? 2 : 3,
     });
 
-    // Low eerie tungsten uplight highlighting Dealer's cheekbones & teeth while eye voids stay pitch black!
-    const dealerFaceSpot = new THREE.SpotLight(0xffcba0, 3.6, 3.4, Math.PI * 0.28, 0.72, 1.55);
-    dealerFaceSpot.position.set(0, 1.16, -0.30);
-    dealerFaceSpot.target.position.set(0, 0.56, -0.84);
+    // Layer 3: Soft Dealer face key spot (target dynamically locked to dealerHead world pos!) + eerie rim backlight
+    const dealerFaceSpot = new THREE.SpotLight(0xffcf9e, 3.2, 3.8, Math.PI * 0.28, 0.78, 1.45);
+    dealerFaceSpot.position.set(0, 1.18, -0.24);
+    dealerFaceSpot.target.position.set(0, 0.58, -0.80);
     scene.add(dealerFaceSpot);
     scene.add(dealerFaceSpot.target);
 
-    // Cold blue-grey industrial rim behind Dealer
-    const dealerRim = new THREE.PointLight(0x527598, 1.3, 2.8, 1.8);
-    dealerRim.position.set(0, 0.88, -1.26);
-    scene.add(dealerRim);
+    const dealerRimLight = new THREE.PointLight(0x6389ad, 1.75, 3.4, 1.65);
+    dealerRimLight.position.set(0, 0.96, -1.32);
+    scene.add(dealerRimLight);
 
-    // Green CRT spill on right edge
-    const crtGlow = new THREE.PointLight(0x22c55e, 1.05, 1.6, 2.0);
-    crtGlow.position.set(0.96, 0.28, -0.26);
+    // Layer 2: Right-side emerald green CRT phosphor PointLight (#2CE58B) spilling onto table & right items
+    const crtGlow = new THREE.PointLight(0x2ce58b, 1.65, 2.2, 1.85);
+    crtGlow.position.set(0.84, 0.24, -0.14);
     scene.add(crtGlow);
 
     // Crate reveal light
-    const crateSpot = new THREE.PointLight(0xfbbf24, 0, 1.5, 2.0);
-    crateSpot.position.set(0, 0.42, 0.22);
+    const crateSpot = new THREE.PointLight(0xfbbf24, 0, 1.6, 1.8);
+    crateSpot.position.set(0, 0.44, 0.22);
     scene.add(crateSpot);
 
     const muzzleLight = new THREE.PointLight(0xff8c24, 0, 5.5, 1.3);
-    muzzleLight.position.set(0, 0.25, 0);
+    muzzleLight.position.set(0, 0.22, 0);
     scene.add(muzzleLight);
 
     // ================= LIVE CRT MONOCHROME CANVAS TEXTURE =================
@@ -280,18 +356,33 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
 
     // ================= SCENE HIERARCHY & VFX =================
     const shotgunPivot = new THREE.Group();
-    shotgunPivot.position.set(0, 0.075, 0.02);
+    shotgunPivot.position.set(0, 0.003, -0.02);
     scene.add(shotgunPivot);
 
     const dealerPivot = new THREE.Group();
     dealerPivot.position.set(0, 0.02, -0.84);
     scene.add(dealerPivot);
 
+    // Dynamic dark worn trenchcoat sleeves bridging DealerShoulderL/R -> DealerHandL/R every frame!
+    const sleeveGeo = new THREE.CylinderGeometry(0.056, 0.044, 1.0, 12);
+    const sleeveMat = new THREE.MeshStandardMaterial({
+      color: 0x1a1714,
+      roughness: 0.92,
+      metalness: 0.0,
+    });
+    const dealerSleeveL = new THREE.Mesh(sleeveGeo, sleeveMat);
+    const dealerSleeveR = new THREE.Mesh(sleeveGeo, sleeveMat);
+    dealerSleeveL.castShadow = true;
+    dealerSleeveR.castShadow = true;
+    dealerSleeveL.visible = false;
+    dealerSleeveR.visible = false;
+    dealerPivot.add(dealerSleeveL, dealerSleeveR);
+
     const cratePivot = new THREE.Group();
-    cratePivot.position.set(0, -0.55, 0.22);
+    cratePivot.position.set(0, -0.26, 0.22);
     scene.add(cratePivot);
     const cratePreviewPivot = new THREE.Group();
-    cratePreviewPivot.position.set(0, 0.13, 0);
+    cratePreviewPivot.position.set(0, 0.16, 0);
     cratePivot.add(cratePreviewPivot);
     let crateLidPivot: THREE.Object3D | null = null;
 
@@ -347,10 +438,12 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
     let sawedShotgunRig: ShotgunRigNodes | null = null;
     let dealerHeadNode: THREE.Object3D | null = null;
     let dealerJawNode: THREE.Object3D | null = null;
+    let dealerShoulderL: THREE.Object3D | null = null;
+    let dealerShoulderR: THREE.Object3D | null = null;
     let dealerHandL: THREE.Object3D | null = null;
     let dealerHandR: THREE.Object3D | null = null;
-    let handLBase = new THREE.Vector3(-0.30, 0.12, 0.22);
-    let handRBase = new THREE.Vector3(0.30, 0.12, 0.22);
+    let handLBase = new THREE.Vector3(-0.24, 0.035, 0.24);
+    let handRBase = new THREE.Vector3(0.24, 0.035, 0.24);
     let dealerCuffsObj: THREE.Group | null = null;
     let overheadLampPivot: THREE.Object3D | null = null;
     let playerWireIntact: THREE.Object3D | null = null;
@@ -367,20 +460,19 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
         if ((child as THREE.Mesh).isMesh) {
           child.castShadow = true;
           child.receiveShadow = true;
-          const mat = (child as THREE.Mesh).material as THREE.MeshStandardMaterial;
-          if (mat && mat.map) {
-            mat.map.magFilter = THREE.NearestFilter;
-            mat.map.minFilter = THREE.NearestFilter;
-            mat.map.needsUpdate = true;
-          }
         }
       });
+      applyTextureFilterMode(root, propsRef.current.ps1Mode);
     };
 
     const loadGlb = (file: string, onLoaded: (g: THREE.Group) => void) => {
       loader.load(
-        `/models/buckshot/${file}?v=6`,
+        `/models/buckshot/${file}?v=7`,
         (gltf) => {
+          if (disposed) {
+            disposeObjectTree(gltf.scene);
+            return;
+          }
           prepGlb(gltf.scene);
           templates.set(file, gltf.scene);
           onLoaded(gltf.scene);
@@ -391,9 +483,43 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
       );
     };
 
-    // 1. Table & Underground Club Room + Cuttable Defib Wires + Swinging Overhead Lamp
+    // Helper for thorough GPU memory cleanup
+    const disposeObjectTree = (root: THREE.Object3D) => {
+      const disposedGeos = new Set<THREE.BufferGeometry>();
+      const disposedMats = new Set<THREE.Material>();
+      const disposedTexs = new Set<THREE.Texture>();
+      root.traverse((child) => {
+        const mesh = child as THREE.Mesh;
+        if (mesh.geometry && !disposedGeos.has(mesh.geometry)) {
+          disposedGeos.add(mesh.geometry);
+          mesh.geometry.dispose();
+        }
+        const matRaw = mesh.material;
+        if (matRaw) {
+          const mats = Array.isArray(matRaw) ? matRaw : [matRaw];
+          for (const mat of mats) {
+            if (!mat || disposedMats.has(mat)) continue;
+            disposedMats.add(mat);
+            const std = mat as THREE.MeshStandardMaterial;
+            for (const key of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap'] as const) {
+              const t = std[key];
+              if (t && !disposedTexs.has(t)) {
+                disposedTexs.add(t);
+                t.dispose();
+              }
+            }
+            mat.dispose();
+          }
+        }
+      });
+    };
+
+    // 1. Table & Underground Club Room + Cuttable Defib Wires + Swinging Overhead Lamp + Volumetric Cone
     loadGlb('table_room.glb', (g) => {
       overheadLampPivot = g.getObjectByName('OverheadLampPivot') ?? null;
+      if (overheadLampPivot) {
+        overheadLampPivot.add(volConeMesh);
+      }
       playerWireIntact = g.getObjectByName('PlayerDefibWireIntact') ?? null;
       playerWireCut = g.getObjectByName('PlayerDefibWireCut') ?? null;
       dealerWireIntact = g.getObjectByName('DealerDefibWireIntact') ?? null;
@@ -401,12 +527,13 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
       if (playerWireCut) playerWireCut.visible = false;
       if (dealerWireCut) dealerWireCut.visible = false;
       scene.add(g);
+      renderer.shadowMap.needsUpdate = true;
       sceneSyncRef.current.syncDynamicObjects?.();
     });
 
     // 2. CRT-09 Industrial Monitor (angled cleanly in right-side view!)
     loadGlb('crt_monitor.glb', (g) => {
-      g.position.set(1.02, 0.0, -0.26);
+      g.position.set(1.06, 0.0, -0.26);
       g.rotation.y = -0.58;
       g.scale.setScalar(0.92);
       g.traverse((child) => {
@@ -415,24 +542,30 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
         }
       });
       scene.add(g);
+      renderer.shadowMap.needsUpdate = true;
     });
 
-    // 3. Articulated Buckshot Dealer (Head + Jaw + Floating Hands!)
+    // 3. Articulated Buckshot Dealer (Trenchcoat Torso + Skull + Jaw + Gloved Hands + Dynamic Sleeves!)
     loadGlb('dealer.glb', (g) => {
-      g.scale.setScalar(1.22);
+      g.scale.setScalar(1.0);
       dealerHeadNode = g.getObjectByName('DealerHead') ?? null;
       dealerJawNode = g.getObjectByName('DealerJaw') ?? null;
+      dealerShoulderL = g.getObjectByName('DealerShoulderL') ?? null;
+      dealerShoulderR = g.getObjectByName('DealerShoulderR') ?? null;
       dealerHandL = g.getObjectByName('DealerHandL') ?? null;
       dealerHandR = g.getObjectByName('DealerHandR') ?? null;
       if (dealerHandL) handLBase.copy(dealerHandL.position);
       if (dealerHandR) handRBase.copy(dealerHandR.position);
+      dealerSleeveL.visible = Boolean(dealerShoulderL && dealerHandL);
+      dealerSleeveR.visible = Boolean(dealerShoulderR && dealerHandR);
       dealerPivot.add(g);
       interactiveRoots.push({ obj: dealerPivot, tag: { kind: 'dealer' } });
+      renderer.shadowMap.needsUpdate = true;
     });
 
-    // 4. Hinged Steel Item Crate
+    // 4. Hinged Steel Item Crate (exact 1.0 scale fitting recessed pit!)
     loadGlb('item_crate.glb', (g) => {
-      g.scale.setScalar(1.25);
+      g.scale.setScalar(1.0);
       crateLidPivot = g.getObjectByName('CrateLidPivot') ?? null;
       cratePivot.add(g);
       interactiveRoots.push({ obj: cratePivot, tag: { kind: 'crate' } });
@@ -441,7 +574,7 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
 
     // 5. Heavy Cash Briefcase (Double or Nothing / Victory!)
     loadGlb('cash_briefcase.glb', (g) => {
-      g.scale.setScalar(1.15);
+      g.scale.setScalar(1.1);
       briefcaseLidPivot = g.getObjectByName('BriefcaseLidPivot') ?? null;
       briefcasePivot.add(g);
     });
@@ -462,22 +595,22 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
       };
     };
 
+    const shotgunHitBox = new THREE.Mesh(
+      new THREE.BoxGeometry(1.12, 0.18, 0.20),
+      new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }),
+    );
+    shotgunHitBox.position.set(0.06, 0.08, 0);
+
     loadGlb('shotgun.glb', (g) => {
-      g.scale.setScalar(0.95);
+      g.scale.setScalar(0.96);
       fullShotgunRig = extractShotgunRig(g);
       shotgunPivot.add(g);
-      // Generous invisible hitbox so clicking the 3D shotgun to raise diegetic aiming reticles always hits!
-      const hitBox = new THREE.Mesh(
-        new THREE.BoxGeometry(1.12, 0.18, 0.20),
-        new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }),
-      );
-      hitBox.position.set(0.06, 0.01, 0);
-      shotgunPivot.add(hitBox);
+      shotgunPivot.add(shotgunHitBox);
       interactiveRoots.push({ obj: shotgunPivot, tag: { kind: 'shotgun' } });
       sceneSyncRef.current.syncDynamicObjects?.();
     });
     loadGlb('shotgun_sawed.glb', (g) => {
-      g.scale.setScalar(0.95);
+      g.scale.setScalar(0.96);
       g.visible = false;
       sawedShotgunRig = extractShotgunRig(g);
       shotgunPivot.add(g);
@@ -493,8 +626,8 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
       loadGlb(file, (g) => {
         if (file === 'item_handcuffs.glb' && !dealerCuffsObj) {
           dealerCuffsObj = g.clone(true);
-          dealerCuffsObj.scale.setScalar(2.4);
-          dealerCuffsObj.position.set(0, 0.14, 0.24);
+          dealerCuffsObj.scale.setScalar(1.05);
+          dealerCuffsObj.position.set(0, 0.06, 0.26);
           dealerCuffsObj.visible = false;
           dealerPivot.add(dealerCuffsObj);
         }
@@ -502,10 +635,16 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
       });
     });
 
-    // ================= DYNAMIC SCENE SYNC =================
+    // ================= DYNAMIC SCENE SYNC (Change-Hash Guarded — No Redundant Cloning!) =================
     const clearGroup = (grp: THREE.Group) => {
       while (grp.children.length > 0) grp.remove(grp.children[0]);
     };
+
+    let lastMyItemsSig = '';
+    let lastOppItemsSig = '';
+    let lastRackSig = '';
+    let lastSpentSig = '';
+    let lastCratePreviewSig = '';
 
     const syncDynamicObjects = () => {
       const p = propsRef.current;
@@ -520,9 +659,14 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
         crtTexture.needsUpdate = true;
       }
 
+      // Defer visual swap to sawedShotgunRig until hand_saw reaches cut point (u >= 0.78)!
+      const sawingPending =
+        activeItemAnim?.itemId === 'hand_saw' &&
+        activeItemAnim.t / Math.max(0.01, activeItemAnim.duration) < 0.78;
       if (fullShotgunRig && sawedShotgunRig) {
-        fullShotgunRig.root.visible = !v.sawedOff;
-        sawedShotgunRig.root.visible = v.sawedOff;
+        const showSawed = v.sawedOff && !sawingPending;
+        fullShotgunRig.root.visible = !showSawed;
+        sawedShotgunRig.root.visible = showSawed;
       }
 
       if (dealerCuffsObj) dealerCuffsObj.visible = oppState.handcuffed;
@@ -540,106 +684,130 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
         dealerWireCut.visible = dCut;
       }
       if ((cutMask & 1) && !(prevCutMaskRef.current & 1)) {
-        vfx.spawnSparks(new THREE.Vector3(0.94, 0.18, -0.20), 0x34d399, 24, 2.2);
-        vfx.spawnSparks(new THREE.Vector3(0.94, 0.18, -0.20), 0xfef08a, 16, 1.8);
+        vfx.spawnSparks(new THREE.Vector3(0.76, 0.18, -0.20), 0x34d399, 24, 2.2);
+        vfx.spawnSparks(new THREE.Vector3(0.76, 0.18, -0.20), 0xfef08a, 16, 1.8);
       }
       if ((cutMask & 2) && !(prevCutMaskRef.current & 2)) {
-        vfx.spawnSparks(new THREE.Vector3(1.03, 0.18, -0.20), 0xf87171, 24, 2.2);
-        vfx.spawnSparks(new THREE.Vector3(1.03, 0.18, -0.20), 0xfef08a, 16, 1.8);
+        vfx.spawnSparks(new THREE.Vector3(0.83, 0.18, -0.20), 0xf87171, 24, 2.2);
+        vfx.spawnSparks(new THREE.Vector3(0.83, 0.18, -0.20), 0xfef08a, 16, 1.8);
       }
       prevCutMaskRef.current = cutMask;
 
-      // Which player slots are still waiting inside the crate or mid-flight?
       const hiddenSlots = new Set<number>(p.crateQueue.map((q) => q.slotIndex));
       for (const f of activeFlyingItems) hiddenSlots.add(f.slotIndex);
 
-      clearGroup(cratePreviewPivot);
-      if (p.crateQueue.length > 0) {
-        const nextInCrate = p.crateQueue[0];
-        const tpl = templates.get(ITEM_MODEL_FILES[nextInCrate.itemId]);
-        if (tpl) {
-          const clone = tpl.clone(true);
-          clone.scale.setScalar(1.45);
-          cratePreviewPivot.add(clone);
+      const tplVer = templates.size;
+
+      // Crate preview item
+      const cratePreviewSig = `${tplVer}|${p.crateQueue[0]?.itemId ?? ''}`;
+      if (cratePreviewSig !== lastCratePreviewSig) {
+        lastCratePreviewSig = cratePreviewSig;
+        clearGroup(cratePreviewPivot);
+        if (p.crateQueue.length > 0) {
+          const nextInCrate = p.crateQueue[0];
+          const tpl = templates.get(ITEM_MODEL_FILES[nextInCrate.itemId]);
+          if (tpl) {
+            const clone = tpl.clone(true);
+            clone.scale.setScalar(1.35);
+            cratePreviewPivot.add(clone);
+          }
         }
       }
 
-      for (let i = interactiveRoots.length - 1; i >= 0; i--) {
-        if (
-          interactiveRoots[i].tag.kind === 'my_item' ||
-          interactiveRoots[i].tag.kind === 'opp_item'
-        ) {
-          interactiveRoots.splice(i, 1);
+      // Player's 8-slot table tray items (rebuilt ONLY if items/hiddenSlots/loaded templates changed!)
+      const hiddenKey = Array.from(hiddenSlots).sort((a, b) => a - b).join(',');
+      const mySig = `${tplVer}|${myState.items.join(',')}|${hiddenKey}`;
+      const oppSig = `${tplVer}|${oppSeat}|${oppState.items.join(',')}`;
+
+      if (mySig !== lastMyItemsSig || oppSig !== lastOppItemsSig) {
+        for (let i = interactiveRoots.length - 1; i >= 0; i--) {
+          if (
+            interactiveRoots[i].tag.kind === 'my_item' ||
+            interactiveRoots[i].tag.kind === 'opp_item'
+          ) {
+            interactiveRoots.splice(i, 1);
+          }
         }
-      }
 
-      // Player's 8-slot table tray items
-      clearGroup(myItemsGroup);
-      myState.items.forEach((itemId, idx) => {
-        if (hiddenSlots.has(idx)) return;
-        const tpl = templates.get(ITEM_MODEL_FILES[itemId]);
-        if (!tpl) return;
-        const clone = tpl.clone(true);
-        const sx = -0.77 + idx * 0.22;
-        clone.position.set(sx, 0.006, 0.48);
-        clone.scale.setScalar(1.32);
-        clone.userData = { baseY: 0.006, slotIndex: idx, itemId };
-        myItemsGroup.add(clone);
-        interactiveRoots.push({
-          obj: clone,
-          tag: { kind: 'my_item', slotIndex: idx, itemId },
-        });
-      });
-
-      // Opponent's 8-slot table tray items
-      clearGroup(oppItemsGroup);
-      oppState.items.forEach((itemId, idx) => {
-        const tpl = templates.get(ITEM_MODEL_FILES[itemId]);
-        if (!tpl) return;
-        const clone = tpl.clone(true);
-        const sx = -0.77 + idx * 0.22;
-        clone.position.set(sx, 0.006, -0.48);
-        clone.rotation.y = Math.PI;
-        clone.scale.setScalar(1.24);
-        clone.userData = { baseY: 0.006, slotIndex: idx, itemId };
-        oppItemsGroup.add(clone);
-        interactiveRoots.push({
-          obj: clone,
-          tag: { kind: 'opp_item', slotIndex: idx, itemId },
-        });
-      });
-
-      // Open 3D Shell Rack Lineup
-      clearGroup(rackShellsGroup);
-      if (v.showRackReveal && p.crateQueue.length === 0) {
-        const shells: ShellType[] = [];
-        for (let i = 0; i < v.revealedLoadout.live; i++) shells.push('live');
-        for (let i = 0; i < v.revealedLoadout.blank; i++) shells.push('blank');
-        const spacing = 0.078;
-        const startX = -((shells.length - 1) * spacing) / 2;
-        shells.forEach((sh, i) => {
-          const tpl = templates.get(sh === 'live' ? 'shell_live.glb' : 'shell_blank.glb');
+        lastMyItemsSig = mySig;
+        clearGroup(myItemsGroup);
+        myState.items.forEach((itemId, idx) => {
+          if (hiddenSlots.has(idx)) return;
+          const tpl = templates.get(ITEM_MODEL_FILES[itemId]);
           if (!tpl) return;
           const clone = tpl.clone(true);
-          clone.position.set(startX + i * spacing, 0.010, 0.14);
-          clone.scale.setScalar(1.95);
-          rackShellsGroup.add(clone);
+          const sx = -0.77 + idx * 0.22;
+          clone.position.set(sx, 0.004, 0.52);
+          clone.scale.setScalar(1.26);
+          clone.userData = { baseY: 0.004, slotIndex: idx, itemId };
+          myItemsGroup.add(clone);
+          interactiveRoots.push({
+            obj: clone,
+            tag: { kind: 'my_item', slotIndex: idx, itemId },
+          });
         });
+
+        lastOppItemsSig = oppSig;
+        clearGroup(oppItemsGroup);
+        oppState.items.forEach((itemId, idx) => {
+          const tpl = templates.get(ITEM_MODEL_FILES[itemId]);
+          if (!tpl) return;
+          const clone = tpl.clone(true);
+          const sx = -0.77 + idx * 0.22;
+          clone.position.set(sx, 0.004, -0.54);
+          clone.rotation.y = Math.PI;
+          clone.scale.setScalar(1.20);
+          clone.userData = { baseY: 0.004, slotIndex: idx, itemId };
+          oppItemsGroup.add(clone);
+          interactiveRoots.push({
+            obj: clone,
+            tag: { kind: 'opp_item', slotIndex: idx, itemId },
+          });
+        });
+        renderer.shadowMap.needsUpdate = true;
+      }
+
+      // Open 3D Shell Rack Lineup
+      const rackSig = `${tplVer}|${v.showRackReveal && p.crateQueue.length === 0 ? `${v.revealedLoadout.live}:${v.revealedLoadout.blank}` : 'off'}`;
+      if (rackSig !== lastRackSig) {
+        lastRackSig = rackSig;
+        clearGroup(rackShellsGroup);
+        if (v.showRackReveal && p.crateQueue.length === 0) {
+          const shells: ShellType[] = [];
+          for (let i = 0; i < v.revealedLoadout.live; i++) shells.push('live');
+          for (let i = 0; i < v.revealedLoadout.blank; i++) shells.push('blank');
+          const spacing = 0.076;
+          const startX = -((shells.length - 1) * spacing) / 2;
+          shells.forEach((sh, i) => {
+            const tpl = templates.get(sh === 'live' ? 'shell_live.glb' : 'shell_blank.glb');
+            if (!tpl) return;
+            const clone = tpl.clone(true);
+            clone.position.set(startX + i * spacing, 0.004, -0.02);
+            clone.scale.setScalar(1.9);
+            rackShellsGroup.add(clone);
+          });
+          renderer.shadowMap.needsUpdate = true;
+        }
       }
 
       // Spent brass shells on left outer edge
-      clearGroup(spentShellsGroup);
-      v.ejectedHistory.forEach((ej, i) => {
-        const tpl = templates.get(ej.shell === 'live' ? 'shell_live.glb' : 'shell_blank.glb');
-        if (!tpl) return;
-        const clone = tpl.clone(true);
-        const col = i % 4;
-        const row = Math.floor(i / 4);
-        clone.position.set(-0.92 + col * 0.068, 0.015, -0.14 + row * 0.09);
-        clone.rotation.set(Math.PI / 2, 0.4 + ((ej.id * 1.7) % 2.4), 0);
-        clone.scale.setScalar(1.42);
-        spentShellsGroup.add(clone);
-      });
+      const spentSig = `${tplVer}|${v.ejectedHistory.map((e) => `${e.id}:${e.shell}`).join(',')}`;
+      if (spentSig !== lastSpentSig) {
+        lastSpentSig = spentSig;
+        clearGroup(spentShellsGroup);
+        v.ejectedHistory.forEach((ej, i) => {
+          const tpl = templates.get(ej.shell === 'live' ? 'shell_live.glb' : 'shell_blank.glb');
+          if (!tpl) return;
+          const clone = tpl.clone(true);
+          const col = i % 4;
+          const row = Math.floor(i / 4);
+          clone.position.set(-0.92 + col * 0.068, 0.012, -0.14 + row * 0.09);
+          clone.rotation.set(Math.PI / 2, 0.4 + ((ej.id * 1.7) % 2.4), 0);
+          clone.scale.setScalar(1.4);
+          spentShellsGroup.add(clone);
+        });
+        renderer.shadowMap.needsUpdate = true;
+      }
     };
 
     const triggerPumpCycle = () => {
@@ -709,6 +877,11 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
               ? 0.88
               : 0.78;
 
+      if (fx.itemId === 'hand_saw' && fullShotgunRig && sawedShotgunRig) {
+        fullShotgunRig.root.visible = true;
+        sawedShotgunRig.root.visible = false;
+      }
+
       activeItemAnim = {
         itemId: fx.itemId,
         isPlayer: fx.actorSeat === p.view.mySeat,
@@ -727,9 +900,9 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
         return;
       }
       const clone = tpl.clone(true);
-      clone.scale.setScalar(1.32);
+      clone.scale.setScalar(1.26);
       const start = new THREE.Vector3(0, 0.22, 0.22);
-      const end = new THREE.Vector3(-0.77 + slotIndex * 0.22, 0.006, 0.48);
+      const end = new THREE.Vector3(-0.77 + slotIndex * 0.22, 0.004, 0.52);
       clone.position.copy(start);
       flyingItemsGroup.add(clone);
       activeFlyingItems.push({ obj: clone, start, end, t: 0, duration: 0.40, slotIndex });
@@ -900,9 +1073,40 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
     let rafId = 0;
     let lastCrtBlink = false;
     const clock = new THREE.Clock();
+    const tmpHeadWorld = new THREE.Vector3();
+    const tmpSleeveMid = new THREE.Vector3();
+    const tmpSleeveDir = new THREE.Vector3();
+    const tmpUpAxis = new THREE.Vector3(0, 1, 0);
+    const tmpShoulderPos = new THREE.Vector3();
+    const tmpWristPos = new THREE.Vector3();
+    let prevShotgunPosZ = shotgunPivot.position.z;
+    let prevShotgunPosY = shotgunPivot.position.y;
+    let prevShotgunRotY = shotgunPivot.rotation.y;
+    let prevCrateY = cratePivot.position.y;
+
+    const updateCoatSleeve = (
+      sleeve: THREE.Mesh,
+      shoulder: THREE.Object3D | null,
+      hand: THREE.Object3D | null,
+    ) => {
+      if (!shoulder || !hand) return;
+      tmpShoulderPos.copy(shoulder.position);
+      tmpWristPos.copy(hand.position);
+      // Connect cleanly into the back of the glove cuff
+      tmpWristPos.z -= 0.055;
+      tmpWristPos.y += 0.015;
+      tmpSleeveDir.subVectors(tmpWristPos, tmpShoulderPos);
+      const len = tmpSleeveDir.length();
+      if (len < 0.02) return;
+      tmpSleeveMid.addVectors(tmpShoulderPos, tmpWristPos).multiplyScalar(0.5);
+      sleeve.position.copy(tmpSleeveMid);
+      sleeve.scale.set(1, len + 0.03, 1);
+      sleeve.quaternion.setFromUnitVectors(tmpUpAxis, tmpSleeveDir.normalize());
+    };
 
     const animate = () => {
       rafId = window.requestAnimationFrame(animate);
+      if (document.hidden) return;
       const dt = Math.min(0.05, clock.getDelta());
       const t = clock.elapsedTime;
       const p = propsRef.current;
@@ -923,13 +1127,15 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
         }
       }
 
-      // 1. Flickering overhead tungsten spotlight + physical swinging lamp!
+      // 1. Flickering overhead tungsten spotlight + physical swinging lamp + subtle CRT phosphor hum
       const flicker =
-        0.92 +
-        Math.sin(t * 7.8) * 0.03 +
-        Math.sin(t * 21.4) * 0.02 +
-        (Math.random() < 0.012 ? -0.15 : 0);
-      overheadSpot.intensity = 10.2 * flicker;
+        0.93 +
+        Math.sin(t * 7.8) * 0.028 +
+        Math.sin(t * 21.4) * 0.018 +
+        (Math.random() < 0.01 ? -0.13 : 0);
+      overheadSpot.intensity = 12.5 * flicker;
+      volConeMat.opacity = 0.50 * flicker;
+      crtGlow.intensity = 1.58 + Math.sin(t * 17.5) * 0.09;
 
       lampSwingVel += (-lampSwingAngle * 6.5 - lampSwingVel * 1.4) * dt;
       lampSwingAngle += lampSwingVel * dt;
@@ -945,19 +1151,21 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
       );
       recoilKick = Math.max(0, recoilKick - dt * 3.8);
 
-      // 2. 3D Item Crate rise & lid open
-      const targetCrateY = crateOpen ? 0.008 : -0.55;
+      // 2. 3D Item Crate rises cleanly from the REAL recessed mechanical table pit (zero clipping!)
+      const targetCrateY = crateOpen ? 0.002 : -0.26;
       cratePivot.position.y = THREE.MathUtils.lerp(cratePivot.position.y, targetCrateY, 0.14);
-      crateSpot.intensity = THREE.MathUtils.lerp(crateSpot.intensity, crateOpen ? 2.5 : 0.0, 0.14);
+      cratePivot.visible = crateOpen || cratePivot.position.y > -0.24;
+      crateSpot.intensity = THREE.MathUtils.lerp(crateSpot.intensity, crateOpen ? 2.6 : 0.0, 0.14);
       if (crateLidPivot) {
+        // Opens -85 deg (-1.48 rad) cleanly away from shotgun resting on rear gun mat (z=-0.34)!
         crateLidPivot.rotation.x = THREE.MathUtils.lerp(
           crateLidPivot.rotation.x,
-          crateOpen ? -1.78 : 0.0,
+          crateOpen ? -1.48 : 0.0,
           0.14,
         );
       }
       if (crateOpen) {
-        cratePreviewPivot.position.y = 0.155 + Math.sin(t * 3.8) * 0.016;
+        cratePreviewPivot.position.y = 0.20 + Math.sin(t * 3.8) * 0.016;
         cratePreviewPivot.rotation.y += dt * 1.4;
       }
 
@@ -965,13 +1173,13 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
       briefcasePivot.visible = showBriefcase || briefcasePivot.position.y > -0.48;
       briefcasePivot.position.y = THREE.MathUtils.lerp(
         briefcasePivot.position.y,
-        showBriefcase ? 0.008 : -0.55,
+        showBriefcase ? 0.004 : -0.55,
         0.10,
       );
       if (briefcaseLidPivot) {
         briefcaseLidPivot.rotation.x = THREE.MathUtils.lerp(
           briefcaseLidPivot.rotation.x,
-          showBriefcase && briefcasePivot.position.y > -0.05 ? -1.65 : 0.0,
+          showBriefcase && briefcasePivot.position.y > -0.05 ? -1.60 : 0.0,
           0.10,
         );
       }
@@ -1006,6 +1214,12 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
           (usedId) => {
             if (usedId === 'drink') triggerPumpCycle();
             if (usedId === 'hand_saw') {
+              // Exact cut moment (u >= 0.78): swap full barrel -> sawed-off right as severed barrel drops!
+              if (fullShotgunRig && sawedShotgunRig && propsRef.current.view.sawedOff) {
+                fullShotgunRig.root.visible = false;
+                sawedShotgunRig.root.visible = true;
+                renderer.shadowMap.needsUpdate = true;
+              }
               lampSwingVel += 0.6;
             }
           },
@@ -1013,6 +1227,10 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
         if (!alive) {
           clearGroup(activeItemAnimGroup);
           activeItemAnim = null;
+          if (fullShotgunRig && sawedShotgunRig) {
+            fullShotgunRig.root.visible = !propsRef.current.view.sawedOff;
+            sawedShotgunRig.root.visible = propsRef.current.view.sawedOff;
+          }
         }
       }
 
@@ -1047,12 +1265,12 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
       // 6. Camera parallax + Adrenaline FOV rush + Self-aim tilt + Blast Recoil Shake
       const focusTable = crateOpen || v.showRackReveal || showBriefcase;
       const adrenalineZoom = v.awaitingStealTarget || activeItemAnim?.itemId === 'adrenaline';
-      const targetFov = adrenalineZoom ? 44 : p.localAimDirection === 'self' ? 47 : 52;
+      const targetFov = adrenalineZoom ? 43 : p.localAimDirection === 'self' ? 46 : 50;
       camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, 0.12);
       camera.updateProjectionMatrix();
 
-      const baseCamZ = crateOpen ? 1.38 : v.showRackReveal ? 1.34 : 1.66;
-      const baseCamY = crateOpen ? 0.96 : v.showRackReveal ? 0.94 : 1.04;
+      const baseCamZ = crateOpen ? 1.42 : v.showRackReveal ? 1.38 : 1.66;
+      const baseCamY = crateOpen ? 0.98 : v.showRackReveal ? 0.95 : 1.04;
       const targetCamX = pointerNormX * 0.068;
       const targetCamY = baseCamY + pointerNormY * 0.036 + Math.sin(t * 1.4) * 0.008;
       const shakeMag = p.screenShake ? 0.095 : recoilKick * 0.06;
@@ -1062,39 +1280,38 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
       camera.position.x = THREE.MathUtils.lerp(camera.position.x, targetCamX, 0.08) + shakeX;
       camera.position.y = THREE.MathUtils.lerp(camera.position.y, targetCamY, 0.08) + shakeY;
       camera.position.z = THREE.MathUtils.lerp(camera.position.z, baseCamZ, 0.08);
-      camera.lookAt(0.05, focusTable ? 0.06 : 0.14, focusTable ? 0.12 : -0.18);
+      camera.lookAt(0.05, focusTable ? 0.06 : 0.14, focusTable ? 0.08 : -0.18);
 
-      // 7. Shotgun positioning, aiming, shell-load tilt & articulated Pump/Bolt cycle!
+      // 7. Shotgun flush on TableSurface (Y=0.003), rear gun mat retreat (Z=-0.34) when crate opens!
       let targetGunRotY = 0;
       let targetGunRotX = loadTilt;
       let targetGunRotZ = 0;
-      let targetGunY = 0.075;
-      let targetGunZ = 0.02;
+      let targetGunY = 0.003;
+      let targetGunZ = -0.32;
 
-      if (showBriefcase) {
+      if (showBriefcase || crateOpen || v.showRackReveal) {
         targetGunZ = -0.34;
-        targetGunY = 0.065;
+        targetGunY = 0.004;
       } else if (shellLoadState.active) {
-        targetGunY = 0.28 + loadHandPulse * 0.015;
-        targetGunZ = -0.18;
-        targetGunRotY = 0.18;
-      } else if (crateOpen || v.showRackReveal) {
+        targetGunY = 0.22 + loadHandPulse * 0.015;
         targetGunZ = -0.22;
+        targetGunRotY = 0.18;
       } else if (p.localAimDirection === 'opponent') {
         targetGunRotY = Math.PI / 2;
-        targetGunY = 0.29;
-        targetGunZ = 0.10 + recoilKick * 0.16;
-        targetGunRotZ = recoilKick * 0.22;
+        targetGunY = 0.24;
+        targetGunZ = 0.08 + recoilKick * 0.16;
+        targetGunRotZ = recoilKick * 0.20;
       } else if (p.localAimDirection === 'self') {
         targetGunRotY = -Math.PI / 2;
-        targetGunY = 0.38;
-        targetGunZ = 0.50 - recoilKick * 0.18;
-        targetGunRotZ = -0.12 - recoilKick * 0.22;
+        targetGunY = 0.34;
+        targetGunZ = 0.48 - recoilKick * 0.16;
+        targetGunRotZ = -0.12 - recoilKick * 0.20;
       } else if (p.aimSelectMode) {
-        targetGunY = 0.21 + Math.sin(t * 4.5) * 0.012;
-        targetGunZ = 0.14;
+        targetGunY = 0.16 + Math.sin(t * 4.5) * 0.012;
+        targetGunZ = -0.02;
       } else if (hoveredTag?.kind === 'shotgun' && p.canInteract) {
-        targetGunY = 0.125;
+        targetGunY = 0.055;
+        targetGunZ = -0.24;
       }
 
       shotgunPivot.rotation.x = THREE.MathUtils.lerp(shotgunPivot.rotation.x, targetGunRotX, 0.16);
@@ -1120,7 +1337,7 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
         if (rig.bolt) rig.bolt.position.x = rig.boltBaseX + boltOffset;
       }
 
-      // 8. Eerie Articulated Buckshot Dealer (Head, Jaw & Floating Hands!)
+      // 8. Articulated Trenchcoat Dealer + Clamped Hit Recoil + Dynamic Sleeves + Locked Handcuffs!
       const oppDead = oppState.hp <= 0;
       const oppHurt =
         v.dealerMood === 'hurt' ||
@@ -1130,61 +1347,83 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
         isDealerTurn && (p.localAimDirection === 'self' || p.localAimDirection === 'opponent');
 
       const targetDealerY = oppDead
-        ? -0.72
+        ? -0.74
         : oppHurt
-          ? -0.22
-          : 0.02 + Math.sin(t * 1.65) * 0.022;
-      const targetDealerZ = oppHurt ? -1.26 : isDealerTurn ? -0.76 : -0.84;
-      const targetDealerRotX = oppHurt ? -0.45 : v.dealerMood === 'grin' ? 0.12 : 0;
+          ? -0.10
+          : 0.02 + Math.sin(t * 1.65) * 0.016;
+      const targetDealerZ = oppHurt ? -1.04 : isDealerTurn ? -0.78 : -0.84;
+      // Clamped recoil (-0.16 rad max) so skull face & jaw NEVER break or clip!
+      const targetDealerRotX = oppHurt ? -0.16 : v.dealerMood === 'grin' ? 0.09 : 0;
 
-      dealerPivot.position.y = THREE.MathUtils.lerp(dealerPivot.position.y, targetDealerY, 0.11);
-      dealerPivot.position.z = THREE.MathUtils.lerp(dealerPivot.position.z, targetDealerZ, 0.11);
+      dealerPivot.position.y = THREE.MathUtils.lerp(dealerPivot.position.y, targetDealerY, 0.12);
+      dealerPivot.position.z = THREE.MathUtils.lerp(dealerPivot.position.z, targetDealerZ, 0.12);
       dealerPivot.rotation.x = THREE.MathUtils.lerp(dealerPivot.rotation.x, targetDealerRotX, 0.14);
       dealerPivot.rotation.y = THREE.MathUtils.lerp(
         dealerPivot.rotation.y,
-        pointerNormX * 0.18,
+        pointerNormX * 0.14,
         0.06,
       );
 
-      // Articulated Jaw motion (wide grin / hurt drop / subtle creepy breathing)
+      // Clamped Jaw motion (+0.09 rad on hurt) so lower mandible stays cleanly seated
       if (dealerJawNode) {
         const jawTarget = oppHurt
-          ? 0.26
+          ? 0.09
           : v.dealerMood === 'grin'
-            ? 0.12 + Math.sin(t * 6) * 0.03
-            : 0.02 + Math.sin(t * 1.9) * 0.015;
+            ? 0.08 + Math.sin(t * 5.5) * 0.02
+            : 0.015 + Math.sin(t * 1.9) * 0.01;
         dealerJawNode.rotation.x = THREE.MathUtils.lerp(dealerJawNode.rotation.x, jawTarget, 0.15);
       }
       if (dealerHeadNode) {
         dealerHeadNode.rotation.z = THREE.MathUtils.lerp(
           dealerHeadNode.rotation.z,
-          v.dealerMood === 'grin' ? Math.sin(t * 2.2) * 0.06 : 0,
+          v.dealerMood === 'grin' ? Math.sin(t * 2.2) * 0.05 : 0,
           0.08,
         );
+        // Lock soft dealerFaceSpot directly onto DealerHead world position!
+        dealerHeadNode.getWorldPosition(tmpHeadWorld);
+        dealerFaceSpot.target.position.copy(tmpHeadWorld);
+        dealerFaceSpot.target.updateMatrixWorld();
       }
 
-      // Articulated Floating Hands (Shell loading, gripping shotgun, using item, or idle creep!)
+      // Articulated Gloved Hands + Handcuff Wrist Lock + Dynamic Trenchcoat Sleeves
       if (dealerHandL && dealerHandR) {
         const targetL = handLBase.clone();
         const targetR = handRBase.clone();
-        if (shellLoadState.active) {
-          targetL.set(-0.14, 0.24, 0.50);
-          targetR.set(0.06, 0.16 + loadHandPulse * 0.10, 0.48 + loadHandPulse * 0.08);
+        if (oppState.handcuffed) {
+          // Pull both wrists closely together in front so handcuffs lock cleanly onto both wrists!
+          targetL.set(-0.072, 0.055, 0.25);
+          targetR.set( 0.072, 0.055, 0.25);
+        } else if (shellLoadState.active) {
+          targetL.set(-0.14, 0.20, 0.44);
+          targetR.set(0.06, 0.14 + loadHandPulse * 0.08, 0.42 + loadHandPulse * 0.06);
         } else if (dealerAiming) {
-          targetL.set(-0.08, 0.26, 0.56);
-          targetR.set(0.08, 0.24, 0.50);
+          targetL.set(-0.08, 0.22, 0.48);
+          targetR.set(0.08, 0.20, 0.44);
         } else if (activeItemAnim && !activeItemAnim.isPlayer) {
-          targetR.set(0.04, 0.26, 0.44);
-          targetL.set(-0.26, 0.14, 0.28);
+          targetR.set(0.04, 0.22, 0.38);
+          targetL.set(-0.22, 0.08, 0.26);
         } else if (isDealerTurn) {
-          targetL.set(-0.22, 0.17 + Math.sin(t * 2.8) * 0.015, 0.34);
-          targetR.set(0.22, 0.17 + Math.cos(t * 2.8) * 0.015, 0.34);
+          targetL.set(-0.20, 0.09 + Math.sin(t * 2.8) * 0.012, 0.30);
+          targetR.set(0.20, 0.09 + Math.cos(t * 2.8) * 0.012, 0.30);
         } else {
-          targetL.y += Math.sin(t * 1.8) * 0.018;
-          targetR.y += Math.sin(t * 1.8 + 1.1) * 0.018;
+          targetL.y += Math.sin(t * 1.8) * 0.008;
+          targetR.y += Math.sin(t * 1.8 + 1.1) * 0.008;
         }
         dealerHandL.position.lerp(targetL, 0.14);
         dealerHandR.position.lerp(targetR, 0.14);
+
+        // Bridge dark trenchcoat sleeves seamlessly from shoulders to wrists every frame!
+        updateCoatSleeve(dealerSleeveL, dealerShoulderL, dealerHandL);
+        updateCoatSleeve(dealerSleeveR, dealerShoulderR, dealerHandR);
+
+        // Lock handcuff mesh precisely to the midpoint of both cuffed wrists!
+        if (dealerCuffsObj && oppState.handcuffed) {
+          dealerCuffsObj.position
+            .addVectors(dealerHandL.position, dealerHandR.position)
+            .multiplyScalar(0.5);
+          dealerCuffsObj.position.z -= 0.018;
+          dealerCuffsObj.position.y += 0.012;
+        }
       }
 
       // 9. Hover float on table items
@@ -1193,10 +1432,10 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
           !crateOpen &&
           hoveredTag?.kind === 'my_item' &&
           hoveredTag.slotIndex === child.userData.slotIndex;
-        const baseY = (child.userData.baseY as number) || 0.006;
+        const baseY = (child.userData.baseY as number) || 0.004;
         child.position.y = THREE.MathUtils.lerp(
           child.position.y,
-          isHov && p.canInteract ? baseY + 0.055 : baseY,
+          isHov && p.canInteract ? baseY + 0.05 : baseY,
           0.18,
         );
         if (isHov && p.canInteract) child.rotation.y += dt * 1.8;
@@ -1210,7 +1449,7 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
           child.userData.itemId !== 'adrenaline';
         const isHov =
           hoveredTag?.kind === 'opp_item' && hoveredTag.slotIndex === child.userData.slotIndex;
-        const baseY = (child.userData.baseY as number) || 0.006;
+        const baseY = (child.userData.baseY as number) || 0.004;
         const targetY = canSteal
           ? baseY + 0.05 + Math.sin(t * 6 + Number(child.userData.slotIndex)) * 0.018 + (isHov ? 0.03 : 0)
           : baseY;
@@ -1231,8 +1470,25 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
         }
       }
 
+      // Instant shadow refresh on motion so shotgun/crate shadows NEVER lag behind!
+      const moved =
+        Math.abs(shotgunPivot.position.z - prevShotgunPosZ) > 0.002 ||
+        Math.abs(shotgunPivot.position.y - prevShotgunPosY) > 0.002 ||
+        Math.abs(shotgunPivot.rotation.y - prevShotgunRotY) > 0.005 ||
+        Math.abs(cratePivot.position.y - prevCrateY) > 0.002 ||
+        pumpCycle.active ||
+        shellLoadState.active ||
+        activeFlyingItems.length > 0 ||
+        activeItemAnim !== null;
+      if (moved && renderer.shadowMap.enabled) {
+        renderer.shadowMap.needsUpdate = true;
+      }
+      prevShotgunPosZ = shotgunPivot.position.z;
+      prevShotgunPosY = shotgunPivot.position.y;
+      prevShotgunRotY = shotgunPivot.rotation.y;
+      prevCrateY = cratePivot.position.y;
+
       // 11. Step all 3D particles & muzzle flash
-      if (document.hidden) return;
       perfCtrl?.tick(dt);
       vfx.update(dt);
 
@@ -1241,6 +1497,7 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
     rafId = window.requestAnimationFrame(animate);
 
     return () => {
+      disposed = true;
       window.cancelAnimationFrame(rafId);
       resizeObs.disconnect();
       renderer.domElement.removeEventListener('pointermove', onPointerMove);
@@ -1248,6 +1505,22 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
       vfx.dispose();
       crtTexture.dispose();
       crtScreenMat.dispose();
+      volConeGeo.dispose();
+      volConeMat.dispose();
+      volConeTex.dispose();
+      sleeveGeo.dispose();
+      sleeveMat.dispose();
+      shotgunHitBox.geometry.dispose();
+      (shotgunHitBox.material as THREE.Material).dispose();
+      for (const tpl of templates.values()) {
+        disposeObjectTree(tpl);
+      }
+      templates.clear();
+      disposeObjectTree(scene);
+      envRT?.dispose();
+      envSourceTex?.dispose();
+      pmrem?.dispose();
+      pmrem = null;
       renderer.dispose();
       if (renderer.domElement.parentNode === container) {
         container.removeChild(renderer.domElement);
