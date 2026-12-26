@@ -1159,14 +1159,14 @@ export function MultiplayerHubModal({
 
                   <button
                     type="button"
-                    onClick={() => navigateExternalSite('https://sunstudio.com.tr')}
+                    onClick={() => navigateExternalSite('https://play.sunstudio.com.tr')}
                     className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition cursor-pointer ${
                       isRenderActive && !isAutoSelected
                         ? 'border-[var(--p-accent-border)] bg-[var(--p-accent-soft)] text-[var(--p-text-strong)]'
                         : 'border-[var(--p-border)] bg-[var(--p-surface)]/70 text-[var(--p-text-muted)] hover:text-[var(--p-text-strong)]'
                     }`}
                   >
-                    <span>Ana Siteye Git (sunstudio.com.tr)</span>
+                    <span>Ana Siteye Git (play.sunstudio.com.tr)</span>
                     <ExternalLink className="h-3 w-3 opacity-75" />
                   </button>
 

@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { MpInviteCard, MpPingBadge } from '../../../components/MpRoomTools';
 import { clamp } from '../../../engine/math';
+import { readUnifiedPlayerName, writeUnifiedPlayerName } from '../../../engine/mpProfile';
 import { createNewCampaign } from '../engine';
 import { renderWorldMap, screenToWorld, type MapCamera } from '../mapRenderer';
 import type { ImperiumMpClient } from '../multiplayer/client';
@@ -73,13 +74,9 @@ export const MultiplayerLobby: React.FC<MultiplayerLobbyProps> = ({
   saveData,
   onStartMpCampaign,
 }) => {
-  const [playerName, setPlayerName] = useState(() => {
-    try {
-      return localStorage.getItem('imperium_mp_name') || 'Hükümdar';
-    } catch {
-      return 'Hükümdar';
-    }
-  });
+  const [playerName, setPlayerName] = useState(() =>
+    readUnifiedPlayerName('imperium_mp_name', 'Hükümdar'),
+  );
   const [joinCode, setJoinCode] = useState('');
   const [joinPassword, setJoinPassword] = useState('');
   const [createPassword, setCreatePassword] = useState('');
@@ -95,14 +92,10 @@ export const MultiplayerLobby: React.FC<MultiplayerLobbyProps> = ({
   const isHost = Boolean(room && room.hostId === playerId);
   const me = room?.players.find((p) => p.id === playerId) ?? null;
 
-  // Persist player name locally
+  // Persist player name into central portal mpProfile (migrating legacy key)
   const updateName = (val: string) => {
     setPlayerName(val);
-    try {
-      localStorage.setItem('imperium_mp_name', val);
-    } catch {
-      // ignore
-    }
+    writeUnifiedPlayerName(val, 'imperium_mp_name');
   };
 
   // Build preview state for interactive country selection in room!

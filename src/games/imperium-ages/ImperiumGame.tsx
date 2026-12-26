@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { clamp } from '../../engine/math';
+import { readUnifiedPlayerName } from '../../engine/mpProfile';
 import { consumePendingInvite } from '../../engine/mpUtils';
 import type { GameComponentProps } from '../../engine/types';
 import { useParty } from '../../portal/PartyContext';
@@ -506,12 +507,7 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
         setMpPlayerId(pid);
         // Seamless auto-rejoin if a brief Wi-Fi blip dropped us mid-match!
         if (wasInPlayingMatch && prevRoom) {
-          let myName = 'Hükümdar';
-          try {
-            myName = localStorage.getItem('imperium_mp_name') || 'Hükümdar';
-          } catch {
-            // ignore
-          }
+          const myName = readUnifiedPlayerName('imperium_mp_name', 'Hükümdar');
           client.joinRoom(prevRoom.code, myName);
         }
       },
@@ -678,13 +674,7 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
     const inv = consumePendingInvite('imperium-ages');
     if (!inv) return;
     ensureMpConnected();
-    const myName = (() => {
-      try {
-        return localStorage.getItem('imperium_mp_name') || 'Hükümdar';
-      } catch {
-        return 'Hükümdar';
-      }
-    })();
+    const myName = readUnifiedPlayerName('imperium_mp_name', 'Hükümdar');
     mpClientRef.current?.joinRoomAtHost(
       inv.host ?? '',
       inv.code,

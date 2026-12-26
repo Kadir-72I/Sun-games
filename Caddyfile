@@ -1,4 +1,4 @@
-ev.sunstudio.com.tr {
+play.sunstudio.com.tr, ev.sunstudio.com.tr {
   encode zstd gzip
   reverse_proxy 127.0.0.1:5173 {
     flush_interval -1

@@ -75,6 +75,17 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
         headers: { 'x-admin-password': pw },
         cache: 'no-store',
       });
+      if (res.status === 503) {
+        setError('Admin paneli devre dışı (sunucuda ADMIN_PASSWORD tanımlı değil).');
+        setData(null);
+        setPassword('');
+        try {
+          sessionStorage.removeItem(ADMIN_PW_KEY);
+        } catch {
+          // ignore
+        }
+        return;
+      }
       if (res.status === 401) {
         setError('Admin şifresi hatalı.');
         setData(null);
@@ -192,8 +203,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
               <Shield className="mx-auto h-10 w-10 text-[var(--p-accent)]" />
               <div className="text-base font-bold text-[var(--p-text-strong)]">Admin Girişi</div>
               <p className="text-xs text-[var(--p-text-muted)]">
-                Sunucu ortam değişkenindeki <code className="rounded bg-[var(--p-input)] px-1">ADMIN_PASSWORD</code> şifresini gir.
-                (Ayarlı değilse varsayılan: <code className="rounded bg-[var(--p-input)] px-1">sunstudio2026</code>)
+                Sunucu ortam değişkeninde tanımlı <code className="rounded bg-[var(--p-input)] px-1">ADMIN_PASSWORD</code> şifresini gir.
               </p>
               <input
                 type="password"

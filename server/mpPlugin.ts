@@ -13,6 +13,8 @@ import { attachPartyRoomServer } from './partyMp';
 import { handleMpApiRequest } from './mpApiRouter';
 import { lanDiscovery } from './lanDiscovery';
 import {
+  MAX_WS_CONNECTIONS,
+  MAX_WS_ROOMS,
   cleanChatText,
   cleanEmote,
   cleanPassword,
@@ -117,6 +119,9 @@ export function attachSolarisRoomServer(
   >();
   let nextPlayerSeq = 1;
   const chatLimiter = createRateLimiter(8, 5000);
+  const roomActionLimiter = createRateLimiter(12, 10_000);
+  const emoteLimiter = createRateLimiter(10, 5000);
+  const rtcLimiter = createRateLimiter(80, 10_000);
 
   lanDiscovery.start();
   const syncPort = () => {
@@ -269,6 +274,15 @@ export function attachSolarisRoomServer(
     const url = req.url ?? '';
     if (!url.startsWith('/ws/solaris')) return;
     socket.on('error', () => {});
+    if (wss.clients.size >= MAX_WS_CONNECTIONS) {
+      try {
+        socket.write('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');
+        socket.destroy();
+      } catch {
+        // ignore
+      }
+      return;
+    }
     const netSock = socket as Socket;
     if (typeof netSock.setNoDelay === 'function') netSock.setNoDelay(true);
     try {
@@ -323,6 +337,14 @@ export function attachSolarisRoomServer(
       }
 
       if (type === 'create_room') {
+        if (!roomActionLimiter.allow(playerId)) {
+          sendProtocolError((p) => sendJson(ws, p), 'RATE_LIMIT', 'Çok hızlı oda işlemi yapıyorsun.');
+          return;
+        }
+        if (rooms.size >= MAX_WS_ROOMS) {
+          sendProtocolError((p) => sendJson(ws, p), 'SERVER_FULL', 'Sunucu maksimum oda kapasitesine ulaştı.');
+          return;
+        }
         leaveCurrentRoom(ws, true);
         const code = makeRoomCode(rooms);
         const name = String(msg.name ?? 'Oyuncu').trim().slice(0, 16) || 'Oyuncu';
@@ -345,6 +367,10 @@ export function attachSolarisRoomServer(
       }
 
       if (type === 'join_room' || type === 'join_spectator') {
+        if (!roomActionLimiter.allow(playerId)) {
+          sendProtocolError((p) => sendJson(ws, p), 'RATE_LIMIT', 'Çok hızlı katılım denemesi yapıyorsun.');
+          return;
+        }
         const asSpectator = type === 'join_spectator';
         const code = String(msg.code ?? '').trim().toUpperCase();
         const room = rooms.get(code);
@@ -454,6 +480,10 @@ export function attachSolarisRoomServer(
       }
 
       if (type === 'emote') {
+        if (!emoteLimiter.allow(curId)) {
+          sendProtocolError((p) => sendJson(ws, p), 'RATE_LIMIT', 'Çok hızlı ifade gönderiyorsun.');
+          return;
+        }
         const emote = cleanEmote(msg.emote);
         if (!emote) return;
         const sender =
@@ -610,6 +640,7 @@ export function attachSolarisRoomServer(
       }
 
       if (type === 'rtc_signal' && typeof msg.toId === 'string' && msg.signal) {
+        if (!rtcLimiter.allow(curId)) return;
         const target =
           room.players.find((p) => p.id === msg.toId) ??
           room.spectators.find((s) => s.id === msg.toId);

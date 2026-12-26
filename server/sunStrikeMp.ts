@@ -4,10 +4,13 @@ import type { Duplex } from 'stream';
 import { WebSocketServer, WebSocket } from 'ws';
 import { lanDiscovery } from './lanDiscovery.ts';
 import {
+  attachWsHeartbeat,
   cleanChatText,
   cleanPassword,
   createRateLimiter,
   isSafeAction,
+  MAX_WS_CONNECTIONS,
+  MAX_WS_ROOMS,
   parseClientMessage,
   sendProtocolError,
 } from './mpCommon.ts';
@@ -105,6 +108,8 @@ export function attachSunStrikeRoomServer(
   const rooms = new Map<string, StrikeRoom>();
   const wsMeta = new Map<AliveWs, { id: string; roomCode: string | null; isSpectator: boolean }>();
   const chatLimiter = createRateLimiter(8, 5000);
+  const roomActionLimiter = createRateLimiter(6, 10_000);
+  const rtcLimiter = createRateLimiter(40, 10_000);
   let nextSeq = 1;
 
   const syncPort = () => {
@@ -173,27 +178,9 @@ export function attachSunStrikeRoomServer(
     }
   };
 
-  // 15s Keepalive + stale socket reaper (prevents Render proxy drops!)
+  // Reconnect grace pruner (heartbeat ping/pong handled by attachWsHeartbeat below)
   const timer = setInterval(() => {
     const now = Date.now();
-    for (const ws of wss.clients) {
-      const sock = ws as AliveWs;
-      if (sock.lastSeenAt && now - sock.lastSeenAt > 75_000) {
-        try {
-          sock.terminate();
-        } catch {
-          // ignore
-        }
-        continue;
-      }
-      if (sock.readyState === WebSocket.OPEN) {
-        try {
-          sock.ping();
-        } catch {
-          // ignore
-        }
-      }
-    }
     let changed = false;
     for (const [code, room] of rooms.entries()) {
       const before = room.players.length;
@@ -221,6 +208,15 @@ export function attachSunStrikeRoomServer(
   httpServer.on('upgrade', (req, socket, head) => {
     const pathname = (req.url || '/').split('?')[0];
     if (pathname !== '/ws/strike') return;
+    if (wss.clients.size >= MAX_WS_CONNECTIONS) {
+      try {
+        socket.write('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');
+        socket.destroy();
+      } catch {
+        // ignore
+      }
+      return;
+    }
     try {
       (socket as Socket).setNoDelay?.(true);
     } catch {
@@ -276,6 +272,17 @@ export function attachSunStrikeRoomServer(
     }
     broadcastRoomsList();
   };
+
+  attachWsHeartbeat(
+    wss,
+    httpServer as { on: (event: string, listener: (...args: unknown[]) => void) => void },
+    (deadWs) => leaveRoom(deadWs as AliveWs, false),
+    30_000,
+    90_000,
+  );
+  (httpServer as { on: (event: string, listener: (...args: unknown[]) => void) => void }).on('close', () => {
+    clearInterval(timer);
+  });
 
   wss.on('connection', (rawWs) => {
     const ws = rawWs as AliveWs;
@@ -347,6 +354,14 @@ export function attachSunStrikeRoomServer(
         return;
       }
       if (type === 'create_room') {
+        if (!roomActionLimiter.allow(meta.id)) {
+          sendProtocolError((p) => sendJson(ws, p), 'RATE_LIMITED', 'Çok fazla oda isteği. Lütfen biraz bekle.');
+          return;
+        }
+        if (rooms.size >= MAX_WS_ROOMS) {
+          sendProtocolError((p) => sendJson(ws, p), 'SERVER_FULL', 'Sunucuda maksimum oda sınırına ulaşıldı.');
+          return;
+        }
         leaveRoom(ws, true);
         const code = makeCode(rooms);
         const name = String(msg.name || 'Operatör').trim().slice(0, 18) || 'Operatör';
@@ -383,6 +398,10 @@ export function attachSunStrikeRoomServer(
       }
 
       if (type === 'join_room' || type === 'join_spectator') {
+        if (!roomActionLimiter.allow(meta.id)) {
+          sendProtocolError((p) => sendJson(ws, p), 'RATE_LIMITED', 'Çok fazla katılım isteği. Lütfen biraz bekle.');
+          return;
+        }
         const code = String(msg.code || '').trim().toUpperCase();
         const room = rooms.get(code);
         if (!room) {
@@ -516,6 +535,7 @@ export function attachSunStrikeRoomServer(
 
       // Lightweight WebRTC P2P signaling relay (Essential Mod style direct PC-to-PC!)
       if (type === 'rtc_signal' && typeof msg.toId === 'string' && msg.signal) {
+        if (!rtcLimiter.allow(meta.id)) return;
         const target =
           room.players.find((p) => p.id === msg.toId) ??
           room.spectators.find((s) => s.id === msg.toId);

@@ -4,6 +4,9 @@ import type { Socket } from 'net';
 import { WebSocketServer, WebSocket } from 'ws';
 import { lanDiscovery } from './lanDiscovery';
 import {
+  MAX_WS_CONNECTIONS,
+  MAX_WS_ROOMS,
+  attachWsHeartbeat,
   cleanChatText,
   cleanEmote,
   cleanPassword,
@@ -118,6 +121,9 @@ export function attachBrawlRoomServer(httpServer: HttpServer | null | undefined)
     { playerId: string; roomCode: string | null; isSpectator: boolean }
   >();
   const chatLimiter = createRateLimiter(8, 5000);
+  const roomActionLimiter = createRateLimiter(12, 10_000);
+  const emoteLimiter = createRateLimiter(10, 5000);
+  const rtcLimiter = createRateLimiter(80, 10_000);
   let nextId = 1;
 
   const modeLabel = (m: BrawlRoom['mode']) =>
@@ -283,12 +289,23 @@ export function attachBrawlRoomServer(httpServer: HttpServer | null | undefined)
     const urlPath = (req.url ?? '').split('?')[0];
     if (urlPath !== '/ws/brawl') return;
     socket.on('error', () => {});
+    if (wss.clients.size >= MAX_WS_CONNECTIONS) {
+      try {
+        socket.write('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');
+        socket.destroy();
+      } catch {
+        // ignore
+      }
+      return;
+    }
     const netSock = socket as Socket;
     if (typeof netSock.setNoDelay === 'function') netSock.setNoDelay(true);
     wss.handleUpgrade(req, socket, head, (ws) => {
       wss.emit('connection', ws, req);
     });
   });
+
+  attachWsHeartbeat(wss, httpServer, (deadWs) => leaveRoom(deadWs, false), 30_000, 90_000);
 
   wss.on('connection', (rawWs: WebSocket) => {
     const ws = rawWs as AliveWs;
@@ -332,6 +349,14 @@ export function attachBrawlRoomServer(httpServer: HttpServer | null | undefined)
       if (!meta) return;
 
       if (type === 'create_room') {
+        if (!roomActionLimiter.allow(meta.playerId)) {
+          sendProtocolError((p) => sendJson(ws, p), 'RATE_LIMIT', 'Çok hızlı oda işlemi yapıyorsun.');
+          return;
+        }
+        if (rooms.size >= MAX_WS_ROOMS) {
+          sendProtocolError((p) => sendJson(ws, p), 'SERVER_FULL', 'Sunucu maksimum oda kapasitesine ulaştı.');
+          return;
+        }
         leaveRoom(ws, true);
         const code = makeCode(rooms);
         const mode =
@@ -413,6 +438,10 @@ export function attachBrawlRoomServer(httpServer: HttpServer | null | undefined)
       }
 
       if (type === 'join_room' || type === 'join_spectator') {
+        if (!roomActionLimiter.allow(meta.playerId)) {
+          sendProtocolError((p) => sendJson(ws, p), 'RATE_LIMIT', 'Çok hızlı katılım denemesi yapıyorsun.');
+          return;
+        }
         const asSpectator = type === 'join_spectator';
         const code = String(msg.code || '').trim().toUpperCase();
         const room = rooms.get(code);
@@ -551,7 +580,7 @@ export function attachBrawlRoomServer(httpServer: HttpServer | null | undefined)
       }
 
       if (type === 'emote') {
-        if (!chatLimiter.allow(meta.playerId)) return;
+        if (!emoteLimiter.allow(meta.playerId)) return;
         const emote = cleanEmote(msg.emote);
         if (!emote) return;
         const sender =
@@ -664,6 +693,7 @@ export function attachBrawlRoomServer(httpServer: HttpServer | null | undefined)
       }
 
       if (type === 'rtc_signal' && typeof msg.toId === 'string' && msg.signal) {
+        if (!rtcLimiter.allow(meta.playerId)) return;
         const target =
           room.players.find((p) => p.id === msg.toId) ??
           room.spectators.find((s) => s.id === msg.toId);

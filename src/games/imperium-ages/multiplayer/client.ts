@@ -1,3 +1,4 @@
+import { readUnifiedPlayerName } from '../../../engine/mpProfile';
 import { buildWsUrl, normalizeMpHost } from '../../../engine/mpUtils';
 import { P2PRoomMesh, type P2PSignalPayload } from '../../../engine/p2pMesh';
 import type {
@@ -321,7 +322,7 @@ export class ImperiumMpClient {
         this.joinRoomAtHost(
           data.host,
           data.code,
-          pj?.name || (typeof localStorage !== 'undefined' ? localStorage.getItem('imperium_mp_name') || 'Hükümdar' : 'Hükümdar'),
+          pj?.name || readUnifiedPlayerName('imperium_mp_name', 'Hükümdar'),
           pj?.nationId || '',
           pj?.password || '',
           Boolean(data.spectator ?? pj?.spectator),
@@ -568,12 +569,13 @@ export class ImperiumMpClient {
       this.hostId &&
       this.hostId !== this.playerId &&
       this.myNationId &&
-      this.p2p.isPeerOpen(this.hostId)
+      this.p2p.isPeerOpen(this.hostId, true)
     ) {
       if (
-        this.p2p.sendToPeer(
+        this.p2p.send(
           this.hostId,
           JSON.stringify({ type: 'player_action', nationId: this.myNationId, action }),
+          { reliable: true },
         )
       ) {
         return;

@@ -4,6 +4,9 @@ import type { Socket } from 'net';
 import { WebSocketServer, WebSocket } from 'ws';
 import { lanDiscovery } from './lanDiscovery';
 import {
+  MAX_WS_CONNECTIONS,
+  MAX_WS_ROOMS,
+  attachWsHeartbeat,
   cleanChatText,
   createRateLimiter,
   parseClientMessage,
@@ -105,12 +108,22 @@ export function attachPartyRoomServer(httpServer: {
   const parties = new Map<string, PartyRoom>();
   const socketInfo = new Map<AliveWebSocket, { memberId: string; party: PartyRoom | null }>();
   const chatLimiter = createRateLimiter(8, 5000);
+  const partyActionLimiter = createRateLimiter(12, 10_000);
   let seq = 1;
   let msgSeq = 1;
 
   httpServer.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) => {
     const pathname = (req.url || '/').split('?')[0];
     if (pathname !== '/ws/party') return;
+    if (wss.clients.size >= MAX_WS_CONNECTIONS) {
+      try {
+        socket.write('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');
+        socket.destroy();
+      } catch {
+        // ignore
+      }
+      return;
+    }
     try {
       (socket as Socket).setNoDelay?.(true);
     } catch {
@@ -141,24 +154,14 @@ export function attachPartyRoomServer(httpServer: {
     broadcastParty(party, { type: 'party_state', party: serializeParty(party) });
   };
 
-  const heartbeat = setInterval(() => {
-    const now = Date.now();
-    for (const client of wss.clients) {
-      const aws = client as AliveWebSocket;
-      if (aws.lastSeenAt && now - aws.lastSeenAt > 45_000) {
-        try {
-          aws.terminate();
-        } catch {
-          // ignore
-        }
-      }
-    }
-  }, 15_000);
-  httpServer.on('close', () => clearInterval(heartbeat));
+  attachWsHeartbeat(wss, httpServer, (aws) => leaveCurrentParty(aws), 30_000, 90_000);
 
   wss.on('connection', (rawWs) => {
     const ws = rawWs as AliveWebSocket;
     ws.lastSeenAt = Date.now();
+    ws.on('pong', () => {
+      ws.lastSeenAt = Date.now();
+    });
     const memberId = `pt_${seq++}_${Math.random().toString(36).slice(2, 6)}`;
     socketInfo.set(ws, { memberId, party: null });
 
@@ -183,6 +186,14 @@ export function attachPartyRoomServer(httpServer: {
       if (!info) return;
 
       if (type === 'party_create') {
+        if (!partyActionLimiter.allow(memberId)) {
+          sendProtocolError((p) => sendJson(ws, p), 'RATE_LIMIT', 'Çok hızlı parti işlemi yapıyorsun.');
+          return;
+        }
+        if (parties.size >= MAX_WS_ROOMS) {
+          sendProtocolError((p) => sendJson(ws, p), 'SERVER_FULL', 'Sunucu maksimum parti kapasitesine ulaştı.');
+          return;
+        }
         leaveCurrentParty(ws);
         const code = makePartyCode(parties);
         const name = String(msg.name || 'Oyuncu').trim().slice(0, 22) || 'Oyuncu';
@@ -214,6 +225,10 @@ export function attachPartyRoomServer(httpServer: {
       }
 
       if (type === 'party_join') {
+        if (!partyActionLimiter.allow(memberId)) {
+          sendProtocolError((p) => sendJson(ws, p), 'RATE_LIMIT', 'Çok hızlı katılım denemesi yapıyorsun.');
+          return;
+        }
         const code = String(msg.code || '').trim().toUpperCase();
         const party = parties.get(code);
         if (!party) {

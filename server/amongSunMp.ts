@@ -4,6 +4,9 @@ import type { Socket } from 'net';
 import { WebSocketServer, WebSocket } from 'ws';
 import { lanDiscovery } from './lanDiscovery';
 import {
+  MAX_WS_CONNECTIONS,
+  MAX_WS_ROOMS,
+  attachWsHeartbeat,
   cleanChatText,
   cleanEmote,
   cleanPassword,
@@ -270,6 +273,9 @@ export function attachAmongSunRoomServer(
     { id: string; roomCode: string | null; isSpectator: boolean }
   >();
   const chatLimiter = createRateLimiter(8, 5000);
+  const roomActionLimiter = createRateLimiter(12, 10_000);
+  const emoteLimiter = createRateLimiter(10, 5000);
+  const rtcLimiter = createRateLimiter(80, 10_000);
   let nextPid = 1;
 
   const syncPort = () => {
@@ -391,6 +397,15 @@ export function attachAmongSunRoomServer(
   httpServer.on('upgrade', (req, socket, head) => {
     const pathname = (req.url || '').split('?')[0];
     if (pathname !== '/ws/among') return;
+    if (wss.clients.size >= MAX_WS_CONNECTIONS) {
+      try {
+        socket.write('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');
+        socket.destroy();
+      } catch {
+        // ignore
+      }
+      return;
+    }
     try {
       (socket as Socket).setNoDelay?.(true);
     } catch {
@@ -494,6 +509,14 @@ export function attachAmongSunRoomServer(
     broadcastRoomsList();
   };
 
+  attachWsHeartbeat(
+    wss,
+    httpServer as unknown as { on: (e: string, l: (...a: any[]) => void) => void },
+    (deadWs) => leaveCurrentRoom(deadWs, false),
+    30_000,
+    90_000,
+  );
+
   wss.on('connection', (rawWs) => {
     const ws = rawWs as AliveWebSocket;
     ws.lastSeenAt = Date.now();
@@ -539,6 +562,14 @@ export function attachAmongSunRoomServer(
       }
 
       if (type === 'create_room') {
+        if (!roomActionLimiter.allow(meta.id)) {
+          sendProtocolError((p) => sendJson(ws, p), 'RATE_LIMIT', 'Çok hızlı oda işlemi yapıyorsun.');
+          return;
+        }
+        if (rooms.size >= MAX_WS_ROOMS) {
+          sendProtocolError((p) => sendJson(ws, p), 'SERVER_FULL', 'Sunucu maksimum oda kapasitesine ulaştı.');
+          return;
+        }
         leaveCurrentRoom(ws, true);
         const code = makeCode(rooms);
         const name = String(msg.name || 'Kaptan').trim().slice(0, 16) || 'Kaptan';
@@ -628,6 +659,10 @@ export function attachAmongSunRoomServer(
       }
 
       if (type === 'join_room' || type === 'join_spectator') {
+        if (!roomActionLimiter.allow(meta.id)) {
+          sendProtocolError((p) => sendJson(ws, p), 'RATE_LIMIT', 'Çok hızlı katılım denemesi yapıyorsun.');
+          return;
+        }
         const code = String(msg.code || '').trim().toUpperCase();
         const name = String(msg.name || 'Mürettebat').trim().slice(0, 16) || 'Mürettebat';
         const password = cleanPassword(msg.password);
@@ -782,7 +817,7 @@ export function attachAmongSunRoomServer(
       }
 
       if (type === 'emote') {
-        if (!chatLimiter.allow(meta.id)) return;
+        if (!emoteLimiter.allow(meta.id)) return;
         const emote = cleanEmote(msg.emote);
         if (!emote) return;
         const sender =
@@ -987,6 +1022,7 @@ export function attachAmongSunRoomServer(
       }
 
       if (type === 'rtc_signal' && typeof msg.toId === 'string' && msg.signal) {
+        if (!rtcLimiter.allow(meta.id)) return;
         const target =
           room.players.find((p) => p.id === msg.toId) ??
           room.spectators.find((s) => s.id === msg.toId);

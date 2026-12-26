@@ -1,33 +1,50 @@
 import type { IncomingMessage, ServerResponse } from 'http';
-import { lanDiscovery } from './lanDiscovery';
+import { lanDiscovery } from './lanDiscovery.ts';
 import {
   leaderboardStore,
   type MatchResultInput,
   type MpLeaderboardGame,
-} from './leaderboardStore';
-import { tunnelManager } from './tunnelManager';
+} from './leaderboardStore.ts';
+import {
+  buildCorsHeaders,
+  createRateLimiter,
+  hasProxyForwardHeaders,
+  isStrictLoopbackRequest,
+  validateAdminRequest,
+} from './mpCommon.ts';
+import { tunnelManager } from './tunnelManager.ts';
 
 const MAX_BODY_BYTES = 16 * 1024;
+const matchResultLimiter = createRateLimiter(10, 60_000);
 
-function sendJson(res: ServerResponse, status: number, payload: unknown): void {
+function sendJson(
+  req: IncomingMessage,
+  res: ServerResponse,
+  status: number,
+  payload: unknown,
+): void {
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
-    'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type',
+    ...buildCorsHeaders(req, 'GET, POST, OPTIONS', 'Content-Type, x-admin-password'),
   });
   res.end(JSON.stringify(payload));
 }
 
-function isLocalOrLanRequest(req: IncomingMessage): boolean {
-  const addr = req.socket?.remoteAddress || '';
-  if (!addr) return true;
-  if (addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1') return true;
-  if (addr.startsWith('192.168.') || addr.startsWith('::ffff:192.168.')) return true;
-  if (addr.startsWith('10.') || addr.startsWith('::ffff:10.')) return true;
-  if (/^(::ffff:)?172\.(1[6-9]|2\d|3[0-1])\./.test(addr)) return true;
-  return false;
+function getRequesterKey(req: IncomingMessage): string {
+  const cf = req.headers['cf-connecting-ip'];
+  if (typeof cf === 'string' && cf.trim()) return cf.trim();
+  const xff = req.headers['x-forwarded-for'];
+  if (typeof xff === 'string' && xff.trim()) return xff.split(',')[0].trim();
+  return req.socket?.remoteAddress || 'unknown';
+}
+
+function canUseTunnelApi(req: IncomingMessage): boolean {
+  if (hasProxyForwardHeaders(req)) return false;
+  if (process.env.NODE_ENV === 'production' && process.env.ENABLE_REMOTE_TUNNEL_API !== 'true') {
+    return false;
+  }
+  return isStrictLoopbackRequest(req);
 }
 
 function readJsonBody(req: IncomingMessage): Promise<unknown | null> {
@@ -70,17 +87,18 @@ export function handleMpApiRequest(
   if (!rawPath.startsWith('/api/')) return false;
 
   if (req.method === 'OPTIONS') {
-    sendJson(res, 200, { ok: true });
+    res.writeHead(204, buildCorsHeaders(req, 'GET, POST, OPTIONS', 'Content-Type, x-admin-password'));
+    res.end();
     return true;
   }
 
   if (rawPath === '/api/ping' && req.method === 'GET') {
-    sendJson(res, 200, { ok: true, ts: Date.now() });
+    sendJson(req, res, 200, { ok: true, ts: Date.now() });
     return true;
   }
 
   if (rawPath === '/api/rooms' && req.method === 'GET') {
-    sendJson(res, 200, {
+    sendJson(req, res, 200, {
       ok: true,
       localHost: lanDiscovery.getLocalHostAddress(),
       publicUrl: tunnelManager.getPublicUrl(),
@@ -90,13 +108,16 @@ export function handleMpApiRequest(
   }
 
   if (rawPath === '/api/tunnel/status' && req.method === 'GET') {
-    sendJson(res, 200, { ok: true, ...tunnelManager.getStatus() });
+    sendJson(req, res, 200, { ok: true, ...tunnelManager.getStatus() });
     return true;
   }
 
   if (rawPath === '/api/tunnel/start' && req.method === 'POST') {
-    if (!isLocalOrLanRequest(req)) {
-      sendJson(res, 403, { ok: false, error: 'Tünel yalnızca yerel ağdan başlatılabilir.' });
+    if (!canUseTunnelApi(req)) {
+      sendJson(req, res, 403, {
+        ok: false,
+        error: 'Tünel yalnızca yerel loopback üzerinden ve geliştirme modunda başlatılabilir.',
+      });
       return true;
     }
     const sp = new URLSearchParams(rawQuery);
@@ -105,18 +126,21 @@ export function handleMpApiRequest(
       rawProv === 'ssh' || rawProv === 'cloudflared' ? rawProv : 'auto';
     tunnelManager
       .start(httpPort, provider)
-      .then((status) => sendJson(res, 200, { ok: status.phase === 'running', ...status }))
-      .catch(() => sendJson(res, 500, { ok: false, error: 'Tünel başlatılırken hata oluştu.' }));
+      .then((status) => sendJson(req, res, 200, { ok: status.phase === 'running', ...status }))
+      .catch(() => sendJson(req, res, 500, { ok: false, error: 'Tünel başlatılırken hata oluştu.' }));
     return true;
   }
 
   if (rawPath === '/api/tunnel/stop' && req.method === 'POST') {
-    if (!isLocalOrLanRequest(req)) {
-      sendJson(res, 403, { ok: false, error: 'Tünel yalnızca yerel ağdan durdurulabilir.' });
+    if (!canUseTunnelApi(req)) {
+      sendJson(req, res, 403, {
+        ok: false,
+        error: 'Tünel yalnızca yerel loopback üzerinden ve geliştirme modunda durdurulabilir.',
+      });
       return true;
     }
     const status = tunnelManager.stop();
-    sendJson(res, 200, { ok: true, ...status });
+    sendJson(req, res, 200, { ok: true, ...status });
     return true;
   }
 
@@ -124,27 +148,64 @@ export function handleMpApiRequest(
     const sp = new URLSearchParams(rawQuery);
     const gameParam = (sp.get('game') || 'all') as 'all' | MpLeaderboardGame;
     const limit = Number(sp.get('limit') || 25);
-    const allowedGames = new Set(['all', 'among', 'brawl', 'imperium', 'solaris', 'buckshot', 'monopoly', 'strike']);
+    const allowedGames = new Set([
+      'all',
+      'among',
+      'brawl',
+      'imperium',
+      'solaris',
+      'buckshot',
+      'monopoly',
+      'strike',
+    ]);
     const game = allowedGames.has(gameParam) ? gameParam : 'all';
     const data = leaderboardStore.getLeaderboard(game, limit);
-    sendJson(res, 200, { ok: true, game, ...data });
+    sendJson(req, res, 200, { ok: true, game, ...data });
     return true;
   }
 
   if (rawPath === '/api/match-result' && req.method === 'POST') {
+    const ipKey = getRequesterKey(req);
+    if (!matchResultLimiter.allow(ipKey)) {
+      sendJson(req, res, 429, { ok: false, error: 'Çok fazla maç sonucu isteği gönderildi.' });
+      return true;
+    }
+    const isTrustedInternal =
+      isStrictLoopbackRequest(req) || validateAdminRequest(req) === 'ok';
+    if (!isTrustedInternal && process.env.NODE_ENV === 'production') {
+      sendJson(req, res, 403, {
+        ok: false,
+        error: 'Doğrulanmamış dış maç sonucu yazımı üretimde kapalıdır.',
+      });
+      return true;
+    }
     readJsonBody(req)
       .then((body) => {
         if (!body || typeof body !== 'object') {
-          sendJson(res, 400, { ok: false, error: 'Geçersiz JSON gövdesi.' });
+          sendJson(req, res, 400, { ok: false, error: 'Geçersiz JSON gövdesi.' });
           return;
         }
-        const result = leaderboardStore.recordMatch(body as MatchResultInput);
-        sendJson(res, result.ok ? 200 : 400, result);
+        const rec = body as MatchResultInput & { roomCode?: string };
+        if (!isTrustedInternal) {
+          const code = typeof rec.roomCode === 'string' ? rec.roomCode.trim().toUpperCase() : '';
+          const hasMatchingRoom =
+            code.length >= 4 &&
+            lanDiscovery.listAllRooms().some((r) => r.code === code && r.game === rec.game);
+          if (!hasMatchingRoom) {
+            sendJson(req, res, 403, {
+              ok: false,
+              error: 'Maç sonucu yalnızca doğrulanmış aktif oda oturumundan kaydedilebilir.',
+            });
+            return;
+          }
+        }
+        const result = leaderboardStore.recordMatch(rec);
+        sendJson(req, res, result.ok ? 200 : 400, result);
       })
-      .catch(() => sendJson(res, 500, { ok: false, error: 'Maç sonucu kaydedilemedi.' }));
+      .catch(() => sendJson(req, res, 500, { ok: false, error: 'Maç sonucu kaydedilemedi.' }));
     return true;
   }
 
-  sendJson(res, 404, { ok: false, error: 'API uç noktası bulunamadı.' });
+  sendJson(req, res, 404, { ok: false, error: 'API uç noktası bulunamadı.' });
   return true;
 }

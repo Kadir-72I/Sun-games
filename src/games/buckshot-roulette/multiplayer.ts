@@ -384,8 +384,8 @@ export class BuckshotMpClient {
   }
 
   sendClientAction(action: BuckshotPlayerAction): void {
-    if (this.hostId && this.hostId !== this.playerId && this.p2p.isPeerOpen(this.hostId)) {
-      if (this.p2p.sendToPeer(this.hostId, JSON.stringify({ type: 'client_action', action }))) return;
+    if (this.hostId && this.hostId !== this.playerId && this.p2p.isPeerOpen(this.hostId, true)) {
+      if (this.p2p.send(this.hostId, JSON.stringify({ type: 'client_action', action }), { reliable: true })) return;
     }
     this.send({ type: 'client_action', action });
   }
@@ -397,12 +397,12 @@ export class BuckshotMpClient {
   sendHostView(view: PublicBuckshotView, targetPlayerId?: string): void {
     const raw = JSON.stringify({ type: 'host_view', view });
     if (targetPlayerId && targetPlayerId !== '__SPECTATORS__') {
-      if (this.p2p.sendToPeer(targetPlayerId, raw)) return;
+      if (this.p2p.send(targetPlayerId, raw, { reliable: true })) return;
       this.send({ type: 'host_view', view, targetPlayerId });
       return;
     }
     if (!targetPlayerId) {
-      const sent = this.p2p.broadcast(raw);
+      const sent = this.p2p.broadcast(raw, { reliable: true });
       if (sent >= this.expectedPeers && this.expectedPeers > 0) return;
     }
     this.send({ type: 'host_view', view, targetPlayerId });

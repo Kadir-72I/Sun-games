@@ -459,8 +459,16 @@ export class AmongMpClient {
   }
 
   sendClientAction(action: AmongClientAction, droppable = false): void {
-    if (this.hostId && this.hostId !== this.playerId && this.p2p.isPeerOpen(this.hostId)) {
-      if (this.p2p.sendToPeer(this.hostId, JSON.stringify({ type: 'client_action', action }), 24 * 1024)) return;
+    const reliable = !droppable;
+    if (this.hostId && this.hostId !== this.playerId && this.p2p.isPeerOpen(this.hostId, reliable)) {
+      if (
+        this.p2p.send(this.hostId, JSON.stringify({ type: 'client_action', action }), {
+          reliable,
+          maxBuffered: 24 * 1024,
+        })
+      ) {
+        return;
+      }
     }
     this.send({ type: 'client_action', action }, droppable);
   }

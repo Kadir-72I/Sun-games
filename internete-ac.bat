@@ -1,10 +1,10 @@
 @echo off
-title SUN GAMES - sunstudio.com.tr CANLI SUNUCU MONITORU
+title SUN GAMES - play.sunstudio.com.tr CANLI SUNUCU MONITORU
 cd /d "%~dp0"
 
 echo.
 echo ==============================================================
-echo   SUN GAMES - sunstudio.com.tr CANLI SUNUCU MONITORU
+echo   SUN GAMES - play.sunstudio.com.tr CANLI SUNUCU MONITORU
 echo ==============================================================
 echo.
 
@@ -34,10 +34,11 @@ if errorlevel 1 (
 
 if exist "%USERPROFILE%\.cloudflared\config.yml" (
   echo [1/2] Kalici Cloudflare Tuneli ^(sunstudio - IPv4 QUIC^) arka planda baslatiliyor...
-  start "Cloudflare Tunnel (sunstudio.com.tr)" /min "%CF_BIN%" tunnel --edge-ip-version 4 --protocol quic run sunstudio
+  start "Cloudflare Tunnel (play.sunstudio.com.tr)" /min "%CF_BIN%" tunnel --edge-ip-version 4 --protocol quic run sunstudio
   echo.
   echo  ==============================================================
-  echo   ARKADASLARIN ICIN :  https://sunstudio.com.tr
+  echo   ARKADASLARIN ICIN :  https://play.sunstudio.com.tr
+  echo   EV SUNUCUSU       :  https://ev.sunstudio.com.tr
   echo   SENIN KENDI PC'N  :  http://localhost:5173  ^(1 ms!^)
   echo.
   echo   ASAGIDA TUM BAGLANAN PC'LER, IP'LER, OYUNLAR VE ODALAR

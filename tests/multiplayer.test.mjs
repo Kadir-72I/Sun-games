@@ -7,9 +7,15 @@ import {
   cleanPassword,
   cleanChatText,
   cleanEmote,
+  validateAdminRequest,
+  resolveAllowedCorsOrigin,
   MAX_CLIENT_MESSAGE_BYTES,
 } from '../server/mpCommon.ts';
+import { handleMpApiRequest } from '../server/mpApiRouter.ts';
+import { isSupportedLanGame } from '../server/lanDiscovery.ts';
 import { normalizeMpHost, buildWsUrl, getPingQuality } from '../src/engine/mpUtils.ts';
+import { CANONICAL_PLAY_HOST, isSameOriginHost } from '../src/engine/mpServerPool.ts';
+import { isSunStudioHttpsDomain } from '../src/engine/supabaseClient.ts';
 import { generateQrMatrix } from '../src/engine/qrSvg.ts';
 import { BuckshotEngine } from '../src/games/buckshot-roulette/engine.ts';
 
@@ -112,4 +118,72 @@ test('BuckshotEngine supports 3-4 player tables and spectator views', () => {
   assert.equal(eng.state.finished, false);
   // Turn advances clockwise skipping dead seat 1 -> seat 2
   assert.equal(eng.state.turnSeat, 2);
+});
+
+test('security: POST /api/tunnel/start rejects proxy-forwarded requests with 403', () => {
+  const makeMockRes = () => {
+    const out = { status: 0, headers: {}, body: '' };
+    return {
+      out,
+      res: {
+        writeHead(status, headers) {
+          out.status = status;
+          out.headers = headers || {};
+        },
+        end(chunk) {
+          out.body = String(chunk || '');
+        },
+      },
+    };
+  };
+
+  for (const headerName of ['x-forwarded-for', 'cf-connecting-ip', 'forwarded']) {
+    const { out, res } = makeMockRes();
+    const req = {
+      method: 'POST',
+      url: '/api/tunnel/start',
+      headers: { [headerName]: '203.0.113.42' },
+      socket: { remoteAddress: '127.0.0.1' },
+    };
+    const handled = handleMpApiRequest(req, res, 5173);
+    assert.equal(handled, true);
+    assert.equal(out.status, 403, `expected 403 when ${headerName} header is present`);
+  }
+});
+
+test('security: validateAdminRequest fails closed (disabled) when ADMIN_PASSWORD is missing or short', () => {
+  const prev = process.env.ADMIN_PASSWORD;
+  try {
+    delete process.env.ADMIN_PASSWORD;
+    assert.equal(validateAdminRequest({ headers: { 'x-admin-password': 'sunstudio2026' } }), 'disabled');
+
+    process.env.ADMIN_PASSWORD = 'short7';
+    assert.equal(validateAdminRequest({ headers: { 'x-admin-password': 'short7' } }), 'disabled');
+
+    process.env.ADMIN_PASSWORD = 'very-strong-admin-password';
+    assert.equal(validateAdminRequest({ headers: { 'x-admin-password': 'wrong' } }), 'unauthorized');
+    assert.equal(validateAdminRequest({ headers: { 'x-admin-password': 'very-strong-admin-password' } }), 'ok');
+  } finally {
+    if (prev === undefined) delete process.env.ADMIN_PASSWORD;
+    else process.env.ADMIN_PASSWORD = prev;
+  }
+});
+
+test('security & domain readiness: CORS allowlist, LAN strike discovery, canonical play host and SSO domain', () => {
+  assert.equal(resolveAllowedCorsOrigin('https://play.sunstudio.com.tr'), 'https://play.sunstudio.com.tr');
+  assert.equal(resolveAllowedCorsOrigin('https://sunify.sunstudio.com.tr'), 'https://sunify.sunstudio.com.tr');
+  assert.equal(resolveAllowedCorsOrigin('http://localhost:5173'), 'http://localhost:5173');
+  assert.equal(resolveAllowedCorsOrigin('https://evil.example.com'), null);
+
+  assert.equal(isSupportedLanGame('strike'), true);
+  assert.equal(isSupportedLanGame('unknown_game'), false);
+
+  assert.equal(CANONICAL_PLAY_HOST, 'wss://play.sunstudio.com.tr');
+  assert.equal(isSameOriginHost('wss://play.sunstudio.com.tr', 'play.sunstudio.com.tr'), true);
+  assert.equal(isSameOriginHost('wss://ev.sunstudio.com.tr', 'play.sunstudio.com.tr'), false);
+
+  assert.equal(isSunStudioHttpsDomain('https:', 'play.sunstudio.com.tr'), true);
+  assert.equal(isSunStudioHttpsDomain('https:', 'sunify.sunstudio.com.tr'), true);
+  assert.equal(isSunStudioHttpsDomain('http:', 'play.sunstudio.com.tr'), false);
+  assert.equal(isSunStudioHttpsDomain('http:', 'localhost'), false);
 });

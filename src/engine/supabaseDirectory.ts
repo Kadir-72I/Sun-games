@@ -317,18 +317,32 @@ export async function recordCloudMatchResult(params: {
   }
 }
 
-export async function pushCloudGameSave(gameId: string, data: unknown): Promise<boolean> {
+export interface CloudGameSaveRecord {
+  data: unknown;
+  updatedAtMs: number;
+}
+
+export async function pushCloudGameSave(
+  gameId: string,
+  data: unknown,
+  updatedAtMs?: number,
+): Promise<boolean> {
   const client = getSupabaseClient();
   if (!client) return false;
   const uid = await getSignedInUserId();
   if (!uid) return false;
   try {
+    const iso = new Date(
+      typeof updatedAtMs === 'number' && Number.isFinite(updatedAtMs) && updatedAtMs > 0
+        ? updatedAtMs
+        : Date.now(),
+    ).toISOString();
     const { error } = await client.from('sun_game_saves').upsert(
       {
         user_id: uid,
         game_id: gameId,
         save_data: data,
-        updated_at: new Date().toISOString(),
+        updated_at: iso,
       },
       { onConflict: 'user_id,game_id' },
     );
@@ -338,7 +352,7 @@ export async function pushCloudGameSave(gameId: string, data: unknown): Promise<
   }
 }
 
-export async function pullAllCloudGameSaves(): Promise<Record<string, unknown>> {
+export async function pullAllCloudGameSavesWithMeta(): Promise<Record<string, CloudGameSaveRecord>> {
   const client = getSupabaseClient();
   if (!client) return {};
   const uid = await getSignedInUserId();
@@ -346,19 +360,32 @@ export async function pullAllCloudGameSaves(): Promise<Record<string, unknown>> 
   try {
     const { data, error } = await client
       .from('sun_game_saves')
-      .select('game_id,save_data')
+      .select('game_id,save_data,updated_at')
       .eq('user_id', uid);
     if (error || !Array.isArray(data)) return {};
-    const out: Record<string, unknown> = {};
-    for (const row of data as Array<{ game_id?: string; save_data?: unknown }>) {
-      if (row.game_id && row.save_data && typeof row.save_data === 'object') {
-        out[row.game_id] = row.save_data;
+    const out: Record<string, CloudGameSaveRecord> = {};
+    for (const row of data as Array<{ game_id?: string; save_data?: unknown; updated_at?: string }>) {
+      if (row.game_id && row.save_data && typeof row.save_data === 'object' && !Array.isArray(row.save_data)) {
+        const parsedTs = row.updated_at ? Date.parse(row.updated_at) : 0;
+        out[row.game_id] = {
+          data: row.save_data,
+          updatedAtMs: Number.isFinite(parsedTs) && parsedTs > 0 ? parsedTs : 0,
+        };
       }
     }
     return out;
   } catch {
     return {};
   }
+}
+
+export async function pullAllCloudGameSaves(): Promise<Record<string, unknown>> {
+  const withMeta = await pullAllCloudGameSavesWithMeta();
+  const out: Record<string, unknown> = {};
+  for (const [gameId, rec] of Object.entries(withMeta)) {
+    out[gameId] = rec.data;
+  }
+  return out;
 }
 
 export async function clearCloudGameSaves(gameId?: string): Promise<void> {

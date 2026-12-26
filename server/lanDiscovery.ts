@@ -3,6 +3,18 @@ import os from 'os';
 
 export type SunGameMpKind = 'solaris' | 'imperium' | 'brawl' | 'buckshot' | 'among' | 'monopoly' | 'strike';
 
+export function isSupportedLanGame(game: unknown): game is SunGameMpKind {
+  return (
+    game === 'solaris' ||
+    game === 'imperium' ||
+    game === 'brawl' ||
+    game === 'buckshot' ||
+    game === 'among' ||
+    game === 'monopoly' ||
+    game === 'strike'
+  );
+}
+
 export interface PublicRoomListing {
   game: SunGameMpKind;
   code: string;
@@ -154,16 +166,7 @@ class LanDiscoveryHub {
           // Replace rooms previously advertised by this remote instance
           const incomingKeys = new Set<string>();
           for (const r of data.rooms ?? []) {
-            if (
-              !r ||
-              !r.code ||
-              (r.game !== 'solaris' &&
-                r.game !== 'imperium' &&
-                r.game !== 'brawl' &&
-                r.game !== 'buckshot' &&
-                r.game !== 'among' &&
-                r.game !== 'monopoly')
-            ) {
+            if (!r || !r.code || !isSupportedLanGame(r.game)) {
               continue;
             }
             const key = `${r.game}:${r.code}:${data.instanceId}`;

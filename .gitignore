@@ -5,6 +5,8 @@ SunGames
 SunGames.zip
 release
 _backups
+.env
 .env.local
 .env.*.local
+!.env.example
 data/sun-mp-leaderboard.json

@@ -35,15 +35,15 @@ const POOL_STORAGE_KEY = 'sun_games_mp_server_pool_v1';
 const MANUAL_HOST_KEY = 'sun_games_mp_manual_host_v1';
 
 const LEGACY_RENDER_HOST = 'sun-games.onrender.com';
-const CANONICAL_RENDER_HOST = 'wss://sunstudio.com.tr';
+export const CANONICAL_PLAY_HOST = 'wss://play.sunstudio.com.tr';
 const CANONICAL_HOME_HOST = 'wss://ev.sunstudio.com.tr';
 
 /**
  * Built-in default servers aligned to the live custom HTTPS domains:
- * Render Cloud (7/24) at sunstudio.com.tr and Home Server at ev.sunstudio.com.tr.
+ * Primary Sun Games portal at play.sunstudio.com.tr and Home Server at ev.sunstudio.com.tr.
  */
 export const DEFAULT_POOL_HOSTS: string[] = [
-  CANONICAL_RENDER_HOST,
+  CANONICAL_PLAY_HOST,
   CANONICAL_HOME_HOST,
 ];
 
@@ -57,10 +57,15 @@ function cleanHostUrl(raw: string): string {
     .replace(/\/.*$/, '');
   if (!cleaned) return '';
 
-  // Auto-upgrade legacy broken sun-games.onrender.com references to live sunstudio.com.tr
+  // Auto-upgrade legacy sun-games.onrender.com / root sunstudio.com.tr references to play.sunstudio.com.tr
   const lower = cleaned.toLowerCase();
-  if (lower === LEGACY_RENDER_HOST || lower === 'www.sunstudio.com.tr') {
-    return CANONICAL_RENDER_HOST;
+  if (
+    lower === LEGACY_RENDER_HOST ||
+    lower === 'sunstudio.com.tr' ||
+    lower === 'www.sunstudio.com.tr' ||
+    lower === 'play.sunstudio.com.tr'
+  ) {
+    return CANONICAL_PLAY_HOST;
   }
 
   const isLocal =
@@ -82,6 +87,7 @@ export function isRenderServerHost(host: string | null | undefined): boolean {
   if (!host) return false;
   const domain = hostToLabel(host).toLowerCase();
   return (
+    domain === 'play.sunstudio.com.tr' ||
     domain === 'sunstudio.com.tr' ||
     domain === 'www.sunstudio.com.tr' ||
     domain === LEGACY_RENDER_HOST
@@ -97,11 +103,16 @@ export function getServerDisplayInfo(host: string): MpServerDisplayInfo {
   const norm = cleanHostUrl(host);
   const domain = hostToLabel(norm || host);
   const lower = domain.toLowerCase();
-  if (lower === 'sunstudio.com.tr' || lower === 'www.sunstudio.com.tr' || lower === LEGACY_RENDER_HOST) {
+  if (
+    lower === 'play.sunstudio.com.tr' ||
+    lower === 'sunstudio.com.tr' ||
+    lower === 'www.sunstudio.com.tr' ||
+    lower === LEGACY_RENDER_HOST
+  ) {
     return {
-      title: 'Render Bulut (7/24)',
-      domain: 'sunstudio.com.tr',
-      siteUrl: 'https://sunstudio.com.tr',
+      title: 'Sun Games Bulut (7/24)',
+      domain: 'play.sunstudio.com.tr',
+      siteUrl: 'https://play.sunstudio.com.tr',
       isBuiltIn: true,
       kind: 'render',
     };
@@ -128,13 +139,19 @@ export function getServerDisplayInfo(host: string): MpServerDisplayInfo {
   };
 }
 
-function isSameOriginHost(host: string): boolean {
-  if (typeof window === 'undefined') return false;
-  const currentHost = window.location.host.toLowerCase();
+export function isSameOriginHost(host: string, currentWindowHost?: string): boolean {
+  const currentHost = (
+    currentWindowHost ?? (typeof window !== 'undefined' ? window.location.host : '')
+  ).toLowerCase();
   const targetDomain = hostToLabel(host).toLowerCase();
   if (!currentHost || !targetDomain) return false;
   if (currentHost === targetDomain) return true;
-  if (currentHost === 'www.sunstudio.com.tr' && targetDomain === 'sunstudio.com.tr') return true;
+  if (
+    (currentHost === 'www.sunstudio.com.tr' || currentHost === 'sunstudio.com.tr') &&
+    (targetDomain === 'sunstudio.com.tr' || targetDomain === 'play.sunstudio.com.tr')
+  ) {
+    return true;
+  }
   return false;
 }
 

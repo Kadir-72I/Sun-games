@@ -127,6 +127,52 @@ export function updateMpProfile(patch: Partial<Pick<MpPlayerProfile, 'name' | 'a
   return next;
 }
 
+/**
+ * Reads the unified portal multiplayer name from `sun-games:v1:mp-profile`.
+ * If a legacy per-game name key exists (e.g. `sun_brawl_name` or `imperium_mp_name`),
+ * performs a one-time migration into the central profile when the profile still has the default name.
+ */
+export function readUnifiedPlayerName(legacyKey?: string, fallback = 'Oyuncu'): string {
+  const profile = loadMpProfile();
+  const current = profile.name?.trim() || '';
+  if (legacyKey && typeof localStorage !== 'undefined') {
+    try {
+      const legacy = (localStorage.getItem(legacyKey) || '').trim().slice(0, 22);
+      if (legacy) {
+        if (!current || current === 'Oyuncu') {
+          updateMpProfile({ name: legacy });
+          localStorage.removeItem(legacyKey);
+          return legacy;
+        }
+        localStorage.removeItem(legacyKey);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }
+  if (current && current !== 'Oyuncu') return current;
+  return current || fallback;
+}
+
+/**
+ * Writes the player's multiplayer display name to the central `mpProfile`
+ * and cleans up any legacy per-game localStorage key.
+ */
+export function writeUnifiedPlayerName(name: string, legacyKey?: string): string {
+  const cleaned = name.trim().slice(0, 22);
+  if (cleaned) {
+    updateMpProfile({ name: cleaned });
+  }
+  if (legacyKey && typeof localStorage !== 'undefined') {
+    try {
+      localStorage.removeItem(legacyKey);
+    } catch {
+      // ignore
+    }
+  }
+  return cleaned || loadMpProfile().name;
+}
+
 function maybeUnlockTitles(profile: MpPlayerProfile): void {
   const add = (t: string) => {
     if (!profile.unlockedTitles.includes(t)) profile.unlockedTitles.push(t);

@@ -35,6 +35,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { MpChatBox, MpInviteCard, MpPingBadge } from '../../../components/MpRoomTools';
+import { readUnifiedPlayerName, writeUnifiedPlayerName } from '../../../engine/mpProfile';
 import type { MpChatMessage } from '../../../engine/mpUtils';
 import { brawlAudio } from '../audio';
 import {
@@ -182,13 +183,9 @@ export const BrawlLobby: React.FC<BrawlLobbyProps> = ({
   }, [overlay]);
 
   const [editingName, setEditingName] = useState(false);
-  const [playerName, setPlayerName] = useState(() => {
-    try {
-      return localStorage.getItem('sun_brawl_name') || 'YıldızTR';
-    } catch {
-      return 'YıldızTR';
-    }
-  });
+  const [playerName, setPlayerName] = useState(() =>
+    readUnifiedPlayerName('sun_brawl_name', 'YıldızTR'),
+  );
   const [joinCode, setJoinCode] = useState('');
   const [joinPassword, setJoinPassword] = useState('');
   const [createPassword, setCreatePassword] = useState('');
@@ -298,11 +295,7 @@ export const BrawlLobby: React.FC<BrawlLobbyProps> = ({
 
   const handleSaveName = (val: string) => {
     setPlayerName(val);
-    try {
-      localStorage.setItem('sun_brawl_name', val);
-    } catch {
-      // ignore
-    }
+    writeUnifiedPlayerName(val, 'sun_brawl_name');
   };
 
   return (

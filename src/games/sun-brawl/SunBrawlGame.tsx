@@ -15,7 +15,7 @@ import { MpReconnectBanner } from '../../components/MpReconnectBanner';
 import { MpChatBox, MpPingBadge } from '../../components/MpRoomTools';
 import { InputManager } from '../../engine/input';
 import { damp } from '../../engine/math';
-import { loadMpProfile, reportMpMatchResult } from '../../engine/mpProfile';
+import { loadMpProfile, readUnifiedPlayerName, reportMpMatchResult } from '../../engine/mpProfile';
 import { consumePendingInvite, type MpChatMessage } from '../../engine/mpUtils';
 import type { GameComponentProps } from '../../engine/types';
 import { useParty } from '../../portal/PartyContext';
@@ -322,13 +322,7 @@ export const SunBrawlGame: React.FC<GameComponentProps> = () => {
     if (!inv) return;
     setAutoOpenMp(true);
     ensureMpConnected();
-    const savedName = (() => {
-      try {
-        return localStorage.getItem('sun_brawl_name') || 'YıldızTR';
-      } catch {
-        return 'YıldızTR';
-      }
-    })();
+    const savedName = readUnifiedPlayerName('sun_brawl_name', 'YıldızTR');
     mpClientRef.current?.joinRoomAtHost(
       inv.host ?? '',
       inv.code,

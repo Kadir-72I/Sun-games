@@ -1,38 +1,155 @@
+import { GAME_REGISTRY } from '../games/registry';
+
 const KEY_PREFIX = 'sun-games:v1:game:';
 const SAVE_SCHEMA_VERSION = 1;
 const cloudSyncTimers = new Map<string, number>();
+const pendingCloudSaves = new Map<string, { data: unknown; updatedAt: number }>();
 
-function scheduleCloudPush(gameId: string, data: unknown): void {
+function isQuotaExceededError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as { name?: string; code?: number };
+  return (
+    e.name === 'QuotaExceededError' ||
+    e.name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
+    e.code === 22 ||
+    e.code === 1014
+  );
+}
+
+function scheduleCloudPush(gameId: string, data: unknown, updatedAt: number): void {
   if (typeof window === 'undefined') return;
+  pendingCloudSaves.set(gameId, { data, updatedAt });
   const prev = cloudSyncTimers.get(gameId);
   if (prev !== undefined) window.clearTimeout(prev);
   const t = window.setTimeout(() => {
     cloudSyncTimers.delete(gameId);
+    const pending = pendingCloudSaves.get(gameId);
+    pendingCloudSaves.delete(gameId);
+    const payload = pending ?? { data, updatedAt };
     void import('./supabaseDirectory')
-      .then((m) => m.pushCloudGameSave(gameId, data))
+      .then((m) => m.pushCloudGameSave(gameId, payload.data, payload.updatedAt))
       .catch(() => {});
   }, 1500);
   cloudSyncTimers.set(gameId, t);
 }
 
-/** Pulls all saved game progress from Supabase Cloud into the fast local cache. */
+/**
+ * Immediately flushes all debounced cloud save writes (e.g. on pagehide / tab hide)
+ * so the final 1.5s of progress is never lost when a user closes the tab.
+ */
+export async function flushPendingCloudSaves(): Promise<number> {
+  if (pendingCloudSaves.size === 0) return 0;
+  for (const timerId of cloudSyncTimers.values()) {
+    if (typeof window !== 'undefined' && typeof window.clearTimeout === 'function') {
+      window.clearTimeout(timerId);
+    }
+  }
+  cloudSyncTimers.clear();
+  const entries = [...pendingCloudSaves.entries()];
+  pendingCloudSaves.clear();
+  try {
+    const m = await import('./supabaseDirectory');
+    await Promise.allSettled(
+      entries.map(([gameId, entry]) => m.pushCloudGameSave(gameId, entry.data, entry.updatedAt)),
+    );
+    return entries.length;
+  } catch {
+    return 0;
+  }
+}
+
+let lifecycleFlushBound = false;
+function ensureLifecycleFlushHooks(): void {
+  if (lifecycleFlushBound || typeof window === 'undefined') return;
+  lifecycleFlushBound = true;
+  if (typeof window.addEventListener === 'function') {
+    window.addEventListener('pagehide', () => {
+      void flushPendingCloudSaves();
+    });
+  }
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden' || document.hidden) {
+        void flushPendingCloudSaves();
+      }
+    });
+  }
+}
+ensureLifecycleFlushHooks();
+
+function readLocalSaveEnvelope(gameId: string): { exists: boolean; updatedAt: number; data: unknown } {
+  try {
+    const raw = localStorage.getItem(`${KEY_PREFIX}${gameId}`);
+    if (!raw) return { exists: false, updatedAt: 0, data: null };
+    const parsed = JSON.parse(raw) as Record<string, unknown> | null;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { exists: false, updatedAt: 0, data: null };
+    }
+    const data = parsed.schemaVersion === undefined ? parsed : parsed.data;
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      return { exists: false, updatedAt: 0, data: null };
+    }
+    const updatedAt =
+      typeof parsed.updatedAt === 'number' && Number.isFinite(parsed.updatedAt) && parsed.updatedAt > 0
+        ? parsed.updatedAt
+        : 1;
+    return { exists: true, updatedAt, data };
+  } catch {
+    return { exists: false, updatedAt: 0, data: null };
+  }
+}
+
+/**
+ * Smart bidirectional timestamp-aware sync between localStorage and Supabase Cloud:
+ * - If cloud save is newer (or local does not exist), pulls cloud into localStorage.
+ * - If local save is newer (e.g. played offline), keeps local and pushes it up to cloud!
+ */
 export async function syncSavesFromCloud(): Promise<number> {
   try {
     const m = await import('./supabaseDirectory');
-    const cloud = await m.pullAllCloudGameSaves();
-    let count = 0;
-    for (const [gameId, data] of Object.entries(cloud)) {
-      if (!data || typeof data !== 'object' || Array.isArray(data)) continue;
-      localStorage.setItem(
-        `${KEY_PREFIX}${gameId}`,
-        JSON.stringify({ schemaVersion: SAVE_SCHEMA_VERSION, data }),
-      );
-      count += 1;
+    const cloud = await m.pullAllCloudGameSavesWithMeta();
+    const allGameIds = new Set<string>(Object.keys(cloud));
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key && key.startsWith(KEY_PREFIX)) {
+        allGameIds.add(key.slice(KEY_PREFIX.length));
+      }
     }
-    if (count > 0 && typeof window !== 'undefined') {
+
+    let pulledCount = 0;
+    const pushPromises: Promise<unknown>[] = [];
+
+    for (const gameId of allGameIds) {
+      const cloudEntry = cloud[gameId];
+      const localEntry = readLocalSaveEnvelope(gameId);
+
+      const hasCloud = Boolean(
+        cloudEntry && cloudEntry.data && typeof cloudEntry.data === 'object' && !Array.isArray(cloudEntry.data),
+      );
+      const cloudUpdatedAt = hasCloud ? cloudEntry.updatedAtMs : 0;
+
+      if (hasCloud && (!localEntry.exists || cloudUpdatedAt > localEntry.updatedAt)) {
+        localStorage.setItem(
+          `${KEY_PREFIX}${gameId}`,
+          JSON.stringify({
+            schemaVersion: SAVE_SCHEMA_VERSION,
+            updatedAt: cloudUpdatedAt || Date.now(),
+            data: cloudEntry.data,
+          }),
+        );
+        pulledCount += 1;
+      } else if (localEntry.exists && localEntry.updatedAt > cloudUpdatedAt) {
+        pushPromises.push(m.pushCloudGameSave(gameId, localEntry.data, localEntry.updatedAt));
+      }
+    }
+
+    if (pushPromises.length > 0) {
+      await Promise.allSettled(pushPromises);
+    }
+    if (pulledCount > 0 && typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('sun-games-save-updated', { detail: { gameId: '*' } }));
     }
-    return count;
+    return pulledCount;
   } catch {
     return 0;
   }
@@ -57,20 +174,35 @@ export function loadGameSave<T>(gameId: string, fallback: T): T {
 }
 
 export function saveGameSave<T>(gameId: string, data: T): boolean {
+  const updatedAt = Date.now();
   try {
-    localStorage.setItem(`${KEY_PREFIX}${gameId}`, JSON.stringify({ schemaVersion: SAVE_SCHEMA_VERSION, data }));
-    scheduleCloudPush(gameId, data);
+    localStorage.setItem(
+      `${KEY_PREFIX}${gameId}`,
+      JSON.stringify({ schemaVersion: SAVE_SCHEMA_VERSION, updatedAt, data }),
+    );
+    scheduleCloudPush(gameId, data, updatedAt);
     queueMicrotask(() => {
       window.dispatchEvent(new CustomEvent('sun-games-save-updated', { detail: { gameId } }));
     });
     return true;
-  } catch {
+  } catch (err) {
+    if (isQuotaExceededError(err) && typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('sun-games-storage-quota', {
+          detail: { gameId, message: 'Tarayıcı depolama alanı doldu. Kayıt yazılamadı.' },
+        }),
+      );
+    }
     return false;
   }
 }
 
 export function clearGameSave(gameId: string): void {
   try {
+    const prev = cloudSyncTimers.get(gameId);
+    if (prev !== undefined && typeof window !== 'undefined') window.clearTimeout(prev);
+    cloudSyncTimers.delete(gameId);
+    pendingCloudSaves.delete(gameId);
     localStorage.removeItem(`${KEY_PREFIX}${gameId}`);
     void import('./supabaseDirectory')
       .then((m) => m.clearCloudGameSaves(gameId))
@@ -86,6 +218,11 @@ export function clearGameSave(gameId: string): void {
 export function clearAllSaves(): number {
   let removed = 0;
   try {
+    for (const t of cloudSyncTimers.values()) {
+      if (typeof window !== 'undefined') window.clearTimeout(t);
+    }
+    cloudSyncTimers.clear();
+    pendingCloudSaves.clear();
     const keysToDelete: string[] = [];
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i);
@@ -151,6 +288,7 @@ export function importAllSaves(jsonString: string): { ok: boolean; count: number
     }
     const knownIds = new Set(GAME_REGISTRY.map((game) => game.id));
     let count = 0;
+    const now = Date.now();
     for (const [gameId, data] of Object.entries(parsed.games)) {
       if (gameId === 'mp-profile' && data && typeof data === 'object' && !Array.isArray(data)) {
         localStorage.setItem('sun-games:v1:mp-profile', JSON.stringify(data));
@@ -161,7 +299,10 @@ export function importAllSaves(jsonString: string): { ok: boolean; count: number
       const manifest = GAME_REGISTRY.find((game) => game.id === gameId);
       if (!manifest) continue;
       const clean = sanitizeBackupGame(gameId, data);
-      localStorage.setItem(`${KEY_PREFIX}${gameId}`, JSON.stringify({ schemaVersion: SAVE_SCHEMA_VERSION, data: clean }));
+      localStorage.setItem(
+        `${KEY_PREFIX}${gameId}`,
+        JSON.stringify({ schemaVersion: SAVE_SCHEMA_VERSION, updatedAt: now, data: clean }),
+      );
       count++;
     }
     window.dispatchEvent(new CustomEvent('sun-games-save-updated', { detail: { gameId: '*' } }));
@@ -171,11 +312,18 @@ export function importAllSaves(jsonString: string): { ok: boolean; count: number
   }
 }
 
-import { GAME_REGISTRY } from '../games/registry';
-
 function sanitizeBackupGame(gameId: string, value: unknown): unknown {
   const source = value as Record<string, unknown>;
-  const allowed = new Set(['buckshot-roulette', 'sun-brawl', 'imperium-ages', 'solaris-eclipse', 'among-sun', 'sun-monopoly']);
+  const allowed = new Set<string>([
+    'sun-strike-2',
+    'sun-monopoly',
+    'among-sun',
+    'buckshot-roulette',
+    'sun-brawl',
+    'imperium-ages',
+    'solaris-eclipse',
+    ...GAME_REGISTRY.map((g) => g.id),
+  ]);
   if (!allowed.has(gameId)) return {};
   // Restrict imported fields to the known save object's own keys; loaders perform enum/range validation.
   const raw = source.schemaVersion === undefined ? source : source.data;

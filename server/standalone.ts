@@ -1,5 +1,4 @@
 import http from 'http';
-import crypto from 'crypto';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -14,6 +13,7 @@ import { attachMonopolyRoomServer } from './monopolyMp';
 import { attachSunStrikeRoomServer } from './sunStrikeMp';
 import { attachPartyRoomServer } from './partyMp';
 import { handleMpApiRequest } from './mpApiRouter';
+import { buildCorsHeaders, validateAdminRequest } from './mpCommon';
 import { lanDiscovery } from './lanDiscovery';
 
 const MIME: Record<string, string> = {
@@ -250,25 +250,18 @@ const activeConns = new Map<number, ActiveConnInfo>();
 const recentWebVisits = new Map<string, number>();
 let nextConnLogId = 1;
 
-const ADMIN_PASSWORD = String(process.env.ADMIN_PASSWORD || 'sunstudio2026');
 let liveAnnouncement: { text: string; createdAt: number; expiresAt: number } | null = null;
 
-function isAuthorizedAdmin(req: http.IncomingMessage): boolean {
-  const hdr = req.headers['x-admin-password'];
-  const provided = typeof hdr === 'string' ? hdr.trim() : '';
-  if (!provided) return false;
-  const a = Buffer.from(provided, 'utf8');
-  const b = Buffer.from(ADMIN_PASSWORD, 'utf8');
-  return a.length === b.length && crypto.timingSafeEqual(a, b);
-}
-
-function sendCorsJson(res: http.ServerResponse, status: number, payload: unknown): void {
+function sendCorsJson(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  status: number,
+  payload: unknown,
+): void {
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
-    'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, x-admin-password',
+    ...buildCorsHeaders(req, 'GET, POST, OPTIONS', 'Content-Type, x-admin-password'),
   });
   res.end(JSON.stringify(payload));
 }
@@ -278,11 +271,7 @@ const server = http.createServer((req, res) => {
     const rawUrl = (req.url || '/').split('?')[0];
 
     if (req.method === 'OPTIONS' && rawUrl.startsWith('/api/admin/')) {
-      res.writeHead(204, {
-        'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type, x-admin-password',
-      });
+      res.writeHead(204, buildCorsHeaders(req, 'GET, POST, OPTIONS', 'Content-Type, x-admin-password'));
       res.end();
       return;
     }
@@ -292,14 +281,19 @@ const server = http.createServer((req, res) => {
       if (liveAnnouncement && Date.now() > liveAnnouncement.expiresAt) {
         liveAnnouncement = null;
       }
-      sendCorsJson(res, 200, { announcement: liveAnnouncement });
+      sendCorsJson(req, res, 200, { announcement: liveAnnouncement });
       return;
     }
 
-    // Protected Web Admin status endpoint
+    // Protected Web Admin status endpoint (fail-closed if ADMIN_PASSWORD is missing or < 8 chars)
     if (rawUrl === '/api/admin/status') {
-      if (!isAuthorizedAdmin(req)) {
-        sendCorsJson(res, 401, { ok: false, error: 'Yetkisiz.' });
+      const authState = validateAdminRequest(req);
+      if (authState === 'disabled') {
+        sendCorsJson(req, res, 503, { ok: false, error: 'Admin panel disabled.' });
+        return;
+      }
+      if (authState !== 'ok') {
+        sendCorsJson(req, res, 401, { ok: false, error: 'Yetkisiz.' });
         return;
       }
       if (liveAnnouncement && Date.now() > liveAnnouncement.expiresAt) {
@@ -314,7 +308,7 @@ const server = http.createServer((req, res) => {
         durationSec: Math.max(1, Math.round((now - c.connectedAt) / 1000)),
       }));
       const uniqueIps = new Set(clients.map((c) => c.ip)).size;
-      sendCorsJson(res, 200, {
+      sendCorsJson(req, res, 200, {
         ok: true,
         uptimeSec: Math.round(process.uptime()),
         memoryMb: Math.round(process.memoryUsage().rss / (1024 * 1024)),
@@ -336,10 +330,15 @@ const server = http.createServer((req, res) => {
       return;
     }
 
-    // Protected Web Admin announcement broadcast endpoint
+    // Protected Web Admin announcement broadcast endpoint (fail-closed)
     if (rawUrl === '/api/admin/announce' && req.method === 'POST') {
-      if (!isAuthorizedAdmin(req)) {
-        sendCorsJson(res, 401, { ok: false, error: 'Yetkisiz.' });
+      const authState = validateAdminRequest(req);
+      if (authState === 'disabled') {
+        sendCorsJson(req, res, 503, { ok: false, error: 'Admin panel disabled.' });
+        return;
+      }
+      if (authState !== 'ok') {
+        sendCorsJson(req, res, 401, { ok: false, error: 'Yetkisiz.' });
         return;
       }
       const chunks: Buffer[] = [];
@@ -365,9 +364,9 @@ const server = http.createServer((req, res) => {
               expiresAt: Date.now() + mins * 60_000,
             };
           }
-          sendCorsJson(res, 200, { ok: true, announcement: liveAnnouncement });
+          sendCorsJson(req, res, 200, { ok: true, announcement: liveAnnouncement });
         } catch {
-          sendCorsJson(res, 400, { ok: false, error: 'Gecersiz JSON.' });
+          sendCorsJson(req, res, 400, { ok: false, error: 'Gecersiz JSON.' });
         }
       });
       return;
@@ -388,11 +387,7 @@ const server = http.createServer((req, res) => {
     // Health check endpoint for diagnostics, load-balanced multi-server probing & readiness check
     if (rawUrl === '/health') {
       if (req.method === 'OPTIONS') {
-        res.writeHead(204, {
-          'Access-Control-Allow-Origin': '*',
-          'Access-Control-Allow-Methods': 'GET, OPTIONS',
-          'Access-Control-Allow-Headers': 'Content-Type',
-        });
+        res.writeHead(204, buildCorsHeaders(req, 'GET, OPTIONS', 'Content-Type'));
         res.end();
         return;
       }
@@ -401,9 +396,7 @@ const server = http.createServer((req, res) => {
       res.writeHead(200, {
         'Content-Type': 'application/json; charset=utf-8',
         'Cache-Control': 'no-store',
-        'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Methods': 'GET, OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type',
+        ...buildCorsHeaders(req, 'GET, OPTIONS', 'Content-Type'),
       });
       res.end(
         JSON.stringify({

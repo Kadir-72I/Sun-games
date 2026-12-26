@@ -27,11 +27,36 @@ export interface P2PMeshCallbacks {
   onStatusChange?: (activeP2PPeers: number, icePath?: P2PIcePath) => void;
 }
 
-const RTC_CONFIG: RTCConfiguration = {
-  iceServers: [
+function readTurnIceServers(): RTCIceServer[] {
+  const servers: RTCIceServer[] = [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
-  ],
+  ];
+  try {
+    const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
+    const rawUrls = String(env?.VITE_TURN_URL ?? '').trim();
+    if (rawUrls) {
+      const urls = rawUrls
+        .split(/[\s,;]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (urls.length > 0) {
+        const turn: RTCIceServer = { urls: urls.length === 1 ? urls[0] : urls };
+        const username = String(env?.VITE_TURN_USERNAME ?? '').trim();
+        const credential = String(env?.VITE_TURN_CREDENTIAL ?? '').trim();
+        if (username) turn.username = username;
+        if (credential) turn.credential = credential;
+        servers.push(turn);
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return servers;
+}
+
+const RTC_CONFIG: RTCConfiguration = {
+  iceServers: readTurnIceServers(),
 };
 
 // Shared global status store so any HUD/Modal can display live WebRTC & NAT badges
@@ -393,9 +418,16 @@ export async function probeLocalNatType(timeoutMs = 3500): Promise<P2PLiveStatus
 interface PeerEntry {
   pc: RTCPeerConnection;
   fastDc: RTCDataChannel | null;
+  reliableDc: RTCDataChannel | null;
   open: boolean;
+  reliableOpen: boolean;
   icePath: P2PIcePath;
   pendingIce: RTCIceCandidateInit[];
+}
+
+export interface P2PSendOptions {
+  reliable?: boolean;
+  maxBuffered?: number;
 }
 
 /**
@@ -415,14 +447,18 @@ export class P2PRoomMesh {
   getOpenPeerCount(): number {
     let n = 0;
     for (const p of this.peers.values()) {
-      if (p.open && p.fastDc?.readyState === 'open') n += 1;
+      const fastOk = p.open && p.fastDc?.readyState === 'open';
+      const relOk = p.reliableOpen && p.reliableDc?.readyState === 'open';
+      if (fastOk || relOk) n += 1;
     }
     return n;
   }
 
-  isPeerOpen(peerId: string): boolean {
+  isPeerOpen(peerId: string, reliable = false): boolean {
     const p = this.peers.get(peerId);
-    return Boolean(p && p.open && p.fastDc?.readyState === 'open');
+    if (!p) return false;
+    if (reliable) return Boolean(p.reliableOpen && p.reliableDc?.readyState === 'open');
+    return Boolean(p.open && p.fastDc?.readyState === 'open');
   }
 
   private getDominantIcePath(): P2PIcePath {
@@ -471,7 +507,15 @@ export class P2PRoomMesh {
     if (existing) return existing;
 
     const pc = new RTCPeerConnection(RTC_CONFIG);
-    const entry: PeerEntry = { pc, fastDc: null, open: false, icePath: 'none', pendingIce: [] };
+    const entry: PeerEntry = {
+      pc,
+      fastDc: null,
+      reliableDc: null,
+      open: false,
+      reliableOpen: false,
+      icePath: 'none',
+      pendingIce: [],
+    };
     this.peers.set(peerId, entry);
 
     pc.onicecandidate = (ev) => {
@@ -485,35 +529,46 @@ export class P2PRoomMesh {
         void this.inspectCandidatePair(entry);
       } else if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
         entry.open = false;
+        entry.reliableOpen = false;
         entry.icePath = 'none';
         this.notify();
         this.closePeer(peerId);
       } else if (pc.connectionState === 'disconnected') {
         entry.open = false;
+        entry.reliableOpen = false;
         this.notify();
       }
     };
 
     pc.ondatachannel = (ev) => {
-      this.attachChannel(peerId, entry, ev.channel);
+      this.attachChannel(peerId, entry, ev.channel, ev.channel.label === 'reliable');
     };
 
     return entry;
   }
 
-  private attachChannel(peerId: string, entry: PeerEntry, dc: RTCDataChannel): void {
-    entry.fastDc = dc;
+  private attachChannel(
+    peerId: string,
+    entry: PeerEntry,
+    dc: RTCDataChannel,
+    isReliable = false,
+  ): void {
+    if (isReliable) entry.reliableDc = dc;
+    else entry.fastDc = dc;
     dc.onopen = () => {
-      entry.open = true;
+      if (isReliable) entry.reliableOpen = true;
+      else entry.open = true;
       void this.inspectCandidatePair(entry);
       this.notify();
     };
     dc.onclose = () => {
-      entry.open = false;
+      if (isReliable) entry.reliableOpen = false;
+      else entry.open = false;
       this.notify();
     };
     dc.onerror = () => {
-      entry.open = false;
+      if (isReliable) entry.reliableOpen = false;
+      else entry.open = false;
       this.notify();
     };
     dc.onmessage = (ev) => {
@@ -523,17 +578,21 @@ export class P2PRoomMesh {
     };
   }
 
-  /** Host calls this for each human guest in the room to initiate direct P2P */
+  /** Host calls this for each human guest in the room to initiate dual-channel (fast + reliable) P2P */
   async connectToPeer(peerId: string): Promise<void> {
     if (this.peers.has(peerId)) return;
     const entry = this.ensurePeer(peerId);
     if (!entry) return;
     try {
-      const dc = entry.pc.createDataChannel('fast', {
+      const fastDc = entry.pc.createDataChannel('fast', {
         ordered: false,
         maxRetransmits: 0,
       });
-      this.attachChannel(peerId, entry, dc);
+      this.attachChannel(peerId, entry, fastDc, false);
+      const reliableDc = entry.pc.createDataChannel('reliable', {
+        ordered: true,
+      });
+      this.attachChannel(peerId, entry, reliableDc, true);
       const offer = await entry.pc.createOffer();
       await entry.pc.setLocalDescription(offer);
       if (offer.sdp) {
@@ -577,10 +636,30 @@ export class P2PRoomMesh {
     }
   }
 
-  sendToPeer(peerId: string, raw: string, maxBuffered = 16 * 1024): boolean {
+  /**
+   * Sends a message over either the unreliable low-latency channel (default, for position snapshots)
+   * or the ordered reliable DataChannel (`reliable: true`, for turn/vote/action events).
+   * In reliable mode, packets > 16 KB or exceeding buffer return `false` so callers route cleanly to WebSocket fallback!
+   */
+  send(peerId: string, raw: string, opts?: P2PSendOptions): boolean {
+    const reliable = Boolean(opts?.reliable);
+    const maxBuffered = opts?.maxBuffered ?? 16 * 1024;
     const p = this.peers.get(peerId);
-    if (!p || !p.open || !p.fastDc || p.fastDc.readyState !== 'open') return false;
-    if (p.fastDc.bufferedAmount > maxBuffered) return true; // drop frame instead of bloating
+    if (!p) return false;
+
+    if (reliable) {
+      if (!p.reliableOpen || !p.reliableDc || p.reliableDc.readyState !== 'open') return false;
+      if (raw.length > 16 * 1024 || p.reliableDc.bufferedAmount > maxBuffered) return false;
+      try {
+        p.reliableDc.send(raw);
+        return true;
+      } catch {
+        return false;
+      }
+    }
+
+    if (!p.open || !p.fastDc || p.fastDc.readyState !== 'open') return false;
+    if (p.fastDc.bufferedAmount > maxBuffered) return true; // drop fast frame instead of bloating
     try {
       p.fastDc.send(raw);
       return true;
@@ -589,10 +668,21 @@ export class P2PRoomMesh {
     }
   }
 
-  broadcast(raw: string, maxBuffered = 16 * 1024): number {
+  sendToPeer(peerId: string, raw: string, maxBufferedOrOpts: number | P2PSendOptions = 16 * 1024): boolean {
+    if (typeof maxBufferedOrOpts === 'object') {
+      return this.send(peerId, raw, maxBufferedOrOpts);
+    }
+    return this.send(peerId, raw, { reliable: false, maxBuffered: maxBufferedOrOpts });
+  }
+
+  broadcast(raw: string, maxBufferedOrOpts: number | P2PSendOptions = 16 * 1024): number {
+    const opts: P2PSendOptions =
+      typeof maxBufferedOrOpts === 'object'
+        ? maxBufferedOrOpts
+        : { reliable: false, maxBuffered: maxBufferedOrOpts };
     let sent = 0;
     for (const [id] of this.peers) {
-      if (this.sendToPeer(id, raw, maxBuffered)) sent += 1;
+      if (this.send(id, raw, opts)) sent += 1;
     }
     return sent;
   }
@@ -603,6 +693,11 @@ export class P2PRoomMesh {
     this.peers.delete(peerId);
     try {
       p.fastDc?.close();
+    } catch {
+      // ignore
+    }
+    try {
+      p.reliableDc?.close();
     } catch {
       // ignore
     }
