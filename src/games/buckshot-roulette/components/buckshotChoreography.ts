@@ -370,24 +370,24 @@ export function stepItemChoreography(
   const sign = anim.isPlayer ? 1 : -1; // +Z is Player, -Z is Dealer
 
   if (anim.itemId === 'magnifying_glass') {
-    if (u < 0.58) {
-      const p = Math.min(1, u / 0.35);
+    if (u < 0.68) {
+      const p = Math.min(1, u / 0.28);
       anim.obj.position.set(
-        THREE.MathUtils.lerp(0.2 * sign, -0.02, p),
-        THREE.MathUtils.lerp(0.05, 0.25, p),
-        THREE.MathUtils.lerp(0.45 * sign, 0.04, p),
+        THREE.MathUtils.lerp(0.18 * sign, shotgunPos.x - 0.01, p),
+        THREE.MathUtils.lerp(0.06, shotgunPos.y + 0.24, p),
+        THREE.MathUtils.lerp(0.45 * sign, shotgunPos.z + 0.06 * sign, p),
       );
-      anim.obj.rotation.set(0.35 * sign, Math.sin(u * 12) * 0.15, 0.12);
+      anim.obj.rotation.set(0.32 * sign, Math.sin(u * 9) * 0.12, 0.08);
     } else {
       // Smash down onto table & shatter!
-      const smash = (u - 0.58) / 0.16;
+      const smash = (u - 0.68) / 0.16;
       if (smash < 1) {
-        anim.obj.position.y = THREE.MathUtils.lerp(0.25, 0.02, smash * smash);
+        anim.obj.position.y = THREE.MathUtils.lerp(shotgunPos.y + 0.24, 0.02, smash * smash);
       } else {
         anim.obj.visible = false;
         if (!anim.midTriggered) {
           anim.midTriggered = true;
-          vfx.spawnGlassShards(new THREE.Vector3(-0.02, 0.04, 0.04));
+          vfx.spawnGlassShards(new THREE.Vector3(shotgunPos.x - 0.01, 0.04, shotgunPos.z + 0.06 * sign));
           onMidAction?.('magnifying_glass');
         }
       }
@@ -425,25 +425,25 @@ export function stepItemChoreography(
       onMidAction?.('drink');
     }
   } else if (anim.itemId === 'hand_saw') {
-    // Hand Saw: locks on front shotgun barrel, saws 4x spraying orange sparks!
+    // Hand Saw: locks right onto front shotgun barrel, saws 4x spraying orange sparks toward camera!
     const sawStroke = Math.sin(u * Math.PI * 8) * 0.095;
     anim.obj.position.set(
-      shotgunPos.x + 0.36,
-      shotgunPos.y + 0.075,
+      shotgunPos.x + 0.42,
+      shotgunPos.y + 0.135,
       shotgunPos.z + sawStroke,
     );
-    anim.obj.rotation.set(0, Math.PI / 2, -0.18);
-    if (u > 0.12 && u < 0.85 && Math.random() < 0.65) {
+    anim.obj.rotation.set(0, Math.PI / 2, -0.16);
+    if (u > 0.10 && u < 0.84 && Math.random() < 0.72) {
       vfx.spawnSparks(
-        new THREE.Vector3(shotgunPos.x + 0.36, shotgunPos.y + 0.04, shotgunPos.z),
+        new THREE.Vector3(shotgunPos.x + 0.42, shotgunPos.y + 0.115, shotgunPos.z + 0.02),
         0xffaa22,
-        3,
-        1.7,
+        4,
+        2.1,
       );
     }
     if (u >= 0.78 && !anim.midTriggered) {
       anim.midTriggered = true;
-      vfx.spawnSeveredBarrel(new THREE.Vector3(shotgunPos.x + 0.46, shotgunPos.y + 0.05, shotgunPos.z));
+      vfx.spawnSeveredBarrel(new THREE.Vector3(shotgunPos.x + 0.50, shotgunPos.y + 0.11, shotgunPos.z));
       onMidAction?.('hand_saw');
     }
   } else if (anim.itemId === 'handcuffs') {
@@ -468,14 +468,23 @@ export function stepItemChoreography(
       onMidAction?.('inverter');
     }
   } else if (anim.itemId === 'burner_phone') {
-    // Retro Nokia lifts to ear/camera side
+    // Retro brick phone lifts smoothly to camera left side with glowing green LCD
     const arc = Math.sin(u * Math.PI);
-    anim.obj.position.set(
-      0.28 * sign,
-      0.10 + arc * 0.38,
-      anim.isPlayer ? 0.56 + arc * 0.26 : -0.56 - arc * 0.12,
-    );
-    anim.obj.rotation.set(-0.95 * arc * sign, 0.35 * sign, 0.15);
+    if (anim.isPlayer) {
+      anim.obj.position.set(
+        THREE.MathUtils.lerp(-0.18, -0.26, arc),
+        0.16 + arc * 0.42,
+        0.58 + arc * 0.44,
+      );
+      anim.obj.rotation.set(-1.12 * arc, 0.38 * arc, -0.18 * arc);
+    } else {
+      anim.obj.position.set(
+        -0.24,
+        0.12 + arc * 0.36,
+        -0.56 - arc * 0.12,
+      );
+      anim.obj.rotation.set(0.95 * arc, -0.35, -0.15);
+    }
   } else if (anim.itemId === 'adrenaline') {
     // Crimson Syringe lifts and plunges downward sharply!
     const jab = u < 0.45 ? u / 0.45 : 1 - (u - 0.45) / 0.55;

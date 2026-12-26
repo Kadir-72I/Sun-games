@@ -36,6 +36,8 @@ export const BuckshotGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
   const [screenShake, setScreenShake] = useState(false);
   const [revivePhase, setRevivePhase] = useState<'none' | 'blackout' | 'shock' | 'recover'>('none');
   const [doctorRevivePhase, setDoctorRevivePhase] = useState<'none' | 'flatline' | 'shock' | 'bathroom'>('none');
+  const [hitImpactFlash, setHitImpactFlash] = useState(false);
+  const [aimSelectMode, setAimSelectMode] = useState(false);
   const [poisonBlur, setPoisonBlur] = useState(false);
   const [ps1Mode, setPs1Mode] = useState(false);
   const [busyAnimating, setBusyAnimating] = useState(false);
@@ -75,12 +77,14 @@ export const BuckshotGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
   const prevAnimSeqRef = useRef(0);
   const crateSeqRef = useRef(1);
   const crateQueueRef = useRef<CrateQueueEntry[]>([]);
+  const aimSelectModeRef = useRef(false);
   const timersRef = useRef<number[]>([]);
 
   mpRoomRef.current = mpRoom;
   mpPlayerIdRef.current = mpPlayerId;
   focusedOppSeatRef.current = focusedOppSeat;
   crateQueueRef.current = crateQueue;
+  aimSelectModeRef.current = aimSelectMode;
 
   useEffect(() => {
     if (mpRoom && mpRoom.hostId === mpPlayerId && !mpRoom.inGame && partyNotifiedCodeRef.current !== mpRoom.code) {
@@ -229,13 +233,19 @@ export const BuckshotGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
         const hitMe = next.lastShotOutcome.target === next.mySeat;
         buckshotAudio.playLiveBlast(sawedBefore || next.lastShotOutcome.damage >= 2);
 
-        // Signature Buckshot Roulette Blackout -> Ear Ringing -> Defibrillator Shock Revive when YOU get blasted!
+        // Signature Buckshot Roulette 80ms Impact Flash -> CRT Static Tear -> EKG -> 200J Defibrillator Shock -> Eyelid Recovery!
+        if (hitMe) {
+          setHitImpactFlash(true);
+          scheduleTimer(() => setHitImpactFlash(false), 85);
+        }
         if (hitMe && !next.finished) {
-          setRevivePhase('blackout');
-          buckshotAudio.playDefibRevive();
-          scheduleTimer(() => setRevivePhase('shock'), 880);
-          scheduleTimer(() => setRevivePhase('recover'), 1320);
-          scheduleTimer(() => setRevivePhase('none'), 1620);
+          scheduleTimer(() => {
+            setRevivePhase('blackout');
+            buckshotAudio.playDefibRevive();
+          }, 80);
+          scheduleTimer(() => setRevivePhase('shock'), 960);
+          scheduleTimer(() => setRevivePhase('recover'), 1400);
+          scheduleTimer(() => setRevivePhase('none'), 1980);
         }
 
         // If Stage 3 wire cut triggered simultaneously, layer a defib cut spark right after!
@@ -498,6 +508,8 @@ export const BuckshotGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
         prevAnimSeqRef.current = 0;
         setNewlyUnlockedAchievements([]);
         setLocalAimDirection('neutral');
+        setAimSelectMode(false);
+        setHitImpactFlash(false);
         setFlashKind('none');
         setEjectedShell(null);
         setCrateQueue([]);
@@ -656,6 +668,8 @@ export const BuckshotGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
       prevAnimSeqRef.current = 0;
       setNewlyUnlockedAchievements([]);
       setLocalAimDirection('neutral');
+      setAimSelectMode(false);
+      setHitImpactFlash(false);
       setFlashKind('none');
       setEjectedShell(null);
       setDoctorRevivePhase('none');
@@ -819,7 +833,36 @@ export const BuckshotGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
     [busyAnimating, runAuthoritativeAction, view],
   );
 
-  // Keyboard shortcuts during tabletop match ([Q] Opponent, [E] Self, [1-8] Item/Steal, [SPACE] Rack)
+  // Auto-lower shotgun whenever turn ends, modal/rack/crate opens, or animation locks input
+  useEffect(() => {
+    if (
+      screen !== 'table' ||
+      !view ||
+      view.isSpectator ||
+      view.finished ||
+      view.awaitingCashOutChoice ||
+      view.showRackReveal ||
+      view.awaitingStealTarget ||
+      crateQueue.length > 0 ||
+      busyAnimating ||
+      view.turnSeat !== view.mySeat
+    ) {
+      setAimSelectMode(false);
+    }
+  }, [
+    screen,
+    view?.isSpectator,
+    view?.finished,
+    view?.awaitingCashOutChoice,
+    view?.showRackReveal,
+    view?.awaitingStealTarget,
+    view?.turnSeat,
+    view?.mySeat,
+    crateQueue.length,
+    busyAnimating,
+  ]);
+
+  // Keyboard shortcuts during tabletop match ([SPACE]/[F] Aim, [Q/1] Opponent, [E/2] Self, [ESC] Lower/Cancel, [1-8] Item/Steal)
   useEffect(() => {
     if (screen !== 'table' || !view) return;
 
@@ -861,16 +904,43 @@ export const BuckshotGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
             ((mySeat === 0 ? 1 : 0) as SeatIndex));
       const key = ev.key.toLowerCase();
 
-      if (!view.awaitingStealTarget && key === 'q') {
+      if (ev.code === 'Escape') {
+        if (aimSelectModeRef.current) {
+          ev.preventDefault();
+          setAimSelectMode(false);
+          return;
+        }
+        if (view.awaitingStealTarget) {
+          ev.preventDefault();
+          handlePlayerAction({ type: 'cancel_steal' });
+          return;
+        }
+      }
+
+      if (!view.awaitingStealTarget && (ev.code === 'Space' || key === 'f')) {
         ev.preventDefault();
+        setAimSelectMode((prev) => {
+          const next = !prev;
+          if (next) buckshotAudio.playAimCock();
+          return next;
+        });
+        return;
+      }
+
+      if (!view.awaitingStealTarget && (key === 'q' || (aimSelectModeRef.current && key === '1'))) {
+        ev.preventDefault();
+        setAimSelectMode(false);
         handlePlayerAction({ type: 'shoot', targetSeat: oppSeat });
         return;
       }
-      if (!view.awaitingStealTarget && key === 'e') {
+      if (!view.awaitingStealTarget && (key === 'e' || (aimSelectModeRef.current && key === '2'))) {
         ev.preventDefault();
+        setAimSelectMode(false);
         handlePlayerAction({ type: 'shoot', targetSeat: mySeat });
         return;
       }
+
+      if (aimSelectModeRef.current) return;
 
       const num = Number(ev.key);
       if (num >= 1 && num <= 8) {
@@ -944,6 +1014,8 @@ export const BuckshotGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
 
   const handleExitTable = () => {
     clearTimers();
+    setAimSelectMode(false);
+    setHitImpactFlash(false);
     if (view?.mode === 'pvp_lan' && mpRoomRef.current) {
       if (mpRoomRef.current.hostId === mpPlayerIdRef.current) {
         mpClientRef.current?.returnLobby();
@@ -974,7 +1046,9 @@ export const BuckshotGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
         view={view}
         focusedOppSeat={focusedOppSeat}
         localAimDirection={localAimDirection}
+        aimSelectMode={aimSelectMode}
         flashKind={flashKind}
+        hitImpactFlash={hitImpactFlash}
         ejectedShell={ejectedShell}
         screenShake={screenShake}
         revivePhase={revivePhase}
@@ -996,6 +1070,10 @@ export const BuckshotGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
         errorBanner={errorBanner}
         newlyUnlockedAchievements={newlyUnlockedAchievements}
         onSelectOppSeat={setFocusedOppSeat}
+        onSetAimSelectMode={(next) => {
+          setAimSelectMode(next);
+          if (next) buckshotAudio.playAimCock();
+        }}
         onPullFromCrate={handlePullFromCrate}
         onPullAllFromCrate={handlePullAllFromCrate}
         onTogglePs1Mode={() => setPs1Mode((v) => !v)}
@@ -1003,7 +1081,6 @@ export const BuckshotGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
         onToggleDrone={handleToggleDrone}
         onDismissRack={handleDismissRack}
         onAction={handlePlayerAction}
-        onPickAimMode={() => buckshotAudio.playAimCock()}
         onSendChat={(text) => mpClientRef.current?.sendChat(text)}
         onSendEmote={(em) => mpClientRef.current?.sendEmote(em)}
         onVoteRematch={() => mpClientRef.current?.voteRematch()}

@@ -22,6 +22,7 @@ interface Buckshot3DViewportProps {
   focusedOppSeat?: SeatIndex;
   localAimDirection: 'neutral' | 'opponent' | 'self';
   aimSelectMode: boolean;
+  aimPreviewTarget?: 'none' | 'opponent' | 'self';
   ps1Mode?: boolean;
   flashKind: 'none' | 'live' | 'blank' | 'eject';
   ejectedShell: ShellType | null;
@@ -96,6 +97,7 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
   focusedOppSeat,
   localAimDirection,
   aimSelectMode,
+  aimPreviewTarget = 'none',
   ps1Mode = false,
   flashKind,
   ejectedShell,
@@ -119,6 +121,7 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
     focusedOppSeat,
     localAimDirection,
     aimSelectMode,
+    aimPreviewTarget,
     ps1Mode,
     flashKind,
     ejectedShell,
@@ -138,6 +141,7 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
     focusedOppSeat,
     localAimDirection,
     aimSelectMode,
+    aimPreviewTarget,
     ps1Mode,
     flashKind,
     ejectedShell,
@@ -281,29 +285,45 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
     scene.add(overheadSpot);
     scene.add(overheadSpot.target);
 
-    // Soft smoky volumetric tungsten cone beneath pendant lamp (depthWrite: false)
-    const coneCanvas = document.createElement('canvas');
-    coneCanvas.width = 64;
-    coneCanvas.height = 128;
-    const coneCtx = coneCanvas.getContext('2d');
-    if (coneCtx) {
-      const cg = coneCtx.createLinearGradient(0, 0, 0, 128);
-      cg.addColorStop(0, 'rgba(255, 198, 120, 0.24)');
-      cg.addColorStop(0.45, 'rgba(255, 180, 95, 0.08)');
-      cg.addColorStop(1, 'rgba(255, 170, 80, 0)');
-      coneCtx.fillStyle = cg;
-      coneCtx.fillRect(0, 0, 64, 128);
-    }
-    const volConeTex = new THREE.CanvasTexture(coneCanvas);
-    volConeTex.colorSpace = THREE.SRGBColorSpace;
-    const volConeGeo = new THREE.ConeGeometry(0.92, 1.38, 22, 1, true);
-    const volConeMat = new THREE.MeshBasicMaterial({
-      map: volConeTex,
+    // Soft Fresnel-faded smoky volumetric tungsten light cone (ZERO sharp pyramid edges!)
+    const volConeGeo = new THREE.ConeGeometry(0.96, 1.44, 28, 1, true);
+    const volConeMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uColor: { value: new THREE.Color(0xffba6b) },
+        uOpacity: { value: 0.13 },
+        uTime: { value: 0 },
+      },
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        varying vec3 vNormalView;
+        varying vec3 vViewDir;
+        void main() {
+          vUv = uv;
+          vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+          vNormalView = normalize(normalMatrix * normal);
+          vViewDir = normalize(-mvPos.xyz);
+          gl_Position = projectionMatrix * mvPos;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uColor;
+        uniform float uOpacity;
+        uniform float uTime;
+        varying vec2 vUv;
+        varying vec3 vNormalView;
+        varying vec3 vViewDir;
+        void main() {
+          float verticalFade = smoothstep(0.0, 0.72, vUv.y) * smoothstep(1.0, 0.84, vUv.y);
+          float fresnel = pow(clamp(abs(dot(normalize(vNormalView), normalize(vViewDir))), 0.0, 1.0), 2.6);
+          float wisp = 0.88 + 0.12 * sin(vUv.x * 18.84 + uTime * 0.45) * cos(vUv.y * 8.0 - uTime * 0.35);
+          float alpha = verticalFade * fresnel * wisp * uOpacity;
+          gl_FragColor = vec4(uColor, alpha);
+        }
+      `,
       transparent: true,
-      opacity: 0.55,
-      blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide,
       depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.FrontSide,
     });
     const volConeMesh = new THREE.Mesh(volConeGeo, volConeMat);
     volConeMesh.position.set(0, -1.72, 0);
@@ -317,10 +337,10 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
       shadowIntervalFrames: gpuTier === 'high' ? 2 : 3,
     });
 
-    // Layer 3: Soft Dealer face key spot (target dynamically locked to dealerHead world pos!) + eerie rim backlight
-    const dealerFaceSpot = new THREE.SpotLight(0xffcf9e, 3.2, 3.8, Math.PI * 0.28, 0.78, 1.45);
-    dealerFaceSpot.position.set(0, 1.18, -0.24);
-    dealerFaceSpot.target.position.set(0, 0.58, -0.80);
+    // Layer 3: Steeper top-down Rembrandt horror face spot (deep brow & eye socket contrast!) + cool rim
+    const dealerFaceSpot = new THREE.SpotLight(0xffc994, 2.25, 3.6, Math.PI * 0.21, 0.86, 1.62);
+    dealerFaceSpot.position.set(0, 1.46, -0.52);
+    dealerFaceSpot.target.position.set(0, 0.56, -0.80);
     scene.add(dealerFaceSpot);
     scene.add(dealerFaceSpot.target);
 
@@ -413,6 +433,15 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
 
     const activeFlyingItems: FlyingItemAnim[] = [];
     let activeItemAnim: ActiveItemChoreography | null = null;
+    let wireCutCloseupTimer = 0;
+
+    // 3D shell revealed physically inside the open shotgun bolt during Magnifying Glass inspection!
+    const peekShellGroup = new THREE.Group();
+    peekShellGroup.visible = false;
+    shotgunPivot.add(peekShellGroup);
+    const peekLight = new THREE.PointLight(0xff4444, 0, 0.55, 2.0);
+    peekLight.position.set(-0.02, 0.14, 0.08);
+    shotgunPivot.add(peekLight);
 
     const flyingShellPivot = new THREE.Group();
     flyingShellPivot.visible = false;
@@ -455,11 +484,34 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
     const templates = new Map<string, THREE.Group>();
     const interactiveRoots: { obj: THREE.Object3D; tag: InteractiveTag }[] = [];
 
-    const prepGlb = (root: THREE.Object3D) => {
+    const prepGlb = (root: THREE.Object3D, fileName = '') => {
+      const isInverter = fileName === 'item_inverter.glb';
       root.traverse((child) => {
         if ((child as THREE.Mesh).isMesh) {
           child.castShadow = true;
           child.receiveShadow = true;
+          if (isInverter) {
+            const mesh = child as THREE.Mesh;
+            const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+            const isEnergyTube =
+              /tube|glow/i.test(mesh.name) ||
+              mats.some((m) => /tube|glow/i.test(m?.name ?? ''));
+            for (const m of mats) {
+              const std = m as THREE.MeshStandardMaterial;
+              if (!std || !std.isMeshStandardMaterial) continue;
+              if (isEnergyTube) {
+                std.color.setHex(0x4cb8c4);
+                std.emissive.setHex(0x22d3ee);
+                std.emissiveIntensity = 0.34;
+                std.roughness = Math.max(0.32, std.roughness);
+              } else {
+                std.color.multiplyScalar(0.56);
+                std.roughness = Math.max(0.58, std.roughness);
+                std.emissiveIntensity = Math.min(0.18, std.emissiveIntensity ?? 0);
+              }
+              std.needsUpdate = true;
+            }
+          }
         }
       });
       applyTextureFilterMode(root, propsRef.current.ps1Mode);
@@ -473,7 +525,7 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
             disposeObjectTree(gltf.scene);
             return;
           }
-          prepGlb(gltf.scene);
+          prepGlb(gltf.scene, file);
           templates.set(file, gltf.scene);
           onLoaded(gltf.scene);
           setLoadedModelsCount((c) => c + 1);
@@ -686,10 +738,12 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
       if ((cutMask & 1) && !(prevCutMaskRef.current & 1)) {
         vfx.spawnSparks(new THREE.Vector3(0.76, 0.18, -0.20), 0x34d399, 24, 2.2);
         vfx.spawnSparks(new THREE.Vector3(0.76, 0.18, -0.20), 0xfef08a, 16, 1.8);
+        wireCutCloseupTimer = 1.25;
       }
       if ((cutMask & 2) && !(prevCutMaskRef.current & 2)) {
         vfx.spawnSparks(new THREE.Vector3(0.83, 0.18, -0.20), 0xf87171, 24, 2.2);
         vfx.spawnSparks(new THREE.Vector3(0.83, 0.18, -0.20), 0xfef08a, 16, 1.8);
+        wireCutCloseupTimer = 1.25;
       }
       prevCutMaskRef.current = cutMask;
 
@@ -868,19 +922,41 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
       clone.scale.setScalar(1.55);
       activeItemAnimGroup.add(clone);
 
-      const dur =
-        fx.itemId === 'hand_saw'
-          ? 0.92
-          : fx.itemId === 'magnifying_glass'
-            ? 0.95
-            : fx.itemId === 'medkit' || fx.itemId === 'drink'
-              ? 0.88
-              : 0.78;
-
       if (fx.itemId === 'hand_saw' && fullShotgunRig && sawedShotgunRig) {
         fullShotgunRig.root.visible = true;
         sawedShotgunRig.root.visible = false;
       }
+
+      // If Player uses Magnifying Glass, physically expose the real red/blue shell inside the open bolt!
+      clearGroup(peekShellGroup);
+      peekShellGroup.visible = false;
+      if (
+        fx.itemId === 'magnifying_glass' &&
+        fx.actorSeat === p.view.mySeat &&
+        (fx.outcome === 'live' || fx.outcome === 'blank')
+      ) {
+        const shTpl = templates.get(fx.outcome === 'live' ? 'shell_live.glb' : 'shell_blank.glb');
+        if (shTpl) {
+          const shClone = shTpl.clone(true);
+          shClone.scale.setScalar(1.55);
+          shClone.rotation.set(0, 0, Math.PI / 2);
+          shClone.position.set(0.02, 0.096, 0.024);
+          peekShellGroup.add(shClone);
+          peekShellGroup.visible = true;
+          peekLight.color.setHex(fx.outcome === 'live' ? 0xef4444 : 0x38bdf8);
+        }
+      }
+
+      const dur =
+        fx.itemId === 'hand_saw'
+          ? 0.96
+          : fx.itemId === 'magnifying_glass'
+            ? 1.28
+            : fx.itemId === 'burner_phone'
+              ? 1.05
+              : fx.itemId === 'medkit' || fx.itemId === 'drink'
+                ? 0.88
+                : 0.78;
 
       activeItemAnim = {
         itemId: fx.itemId,
@@ -1069,16 +1145,24 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
     const resizeObs = new ResizeObserver(onResize);
     resizeObs.observe(container);
 
-    // ================= 60 FPS CINEMATIC CHOREOGRAPHY LOOP =================
+    // ================= 60 FPS CINEMATIC CAMERA DIRECTOR & CHOREOGRAPHY LOOP =================
     let rafId = 0;
     let lastCrtBlink = false;
     const clock = new THREE.Clock();
     const tmpHeadWorld = new THREE.Vector3();
+    const tmpGazeTarget = new THREE.Vector3();
+    const tmpGazeDelta = new THREE.Vector3();
     const tmpSleeveMid = new THREE.Vector3();
     const tmpSleeveDir = new THREE.Vector3();
     const tmpUpAxis = new THREE.Vector3(0, 1, 0);
     const tmpShoulderPos = new THREE.Vector3();
     const tmpWristPos = new THREE.Vector3();
+    const camCurPos = new THREE.Vector3(0, 1.04, 1.66);
+    const camCurLook = new THREE.Vector3(0.05, 0.14, -0.18);
+    const camTargetPos = new THREE.Vector3();
+    const camTargetLook = new THREE.Vector3();
+    let camCurRoll = 0;
+    let prevShotgunPosX = shotgunPivot.position.x;
     let prevShotgunPosZ = shotgunPivot.position.z;
     let prevShotgunPosY = shotgunPivot.position.y;
     let prevShotgunRotY = shotgunPivot.rotation.y;
@@ -1092,7 +1176,6 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
       if (!shoulder || !hand) return;
       tmpShoulderPos.copy(shoulder.position);
       tmpWristPos.copy(hand.position);
-      // Connect cleanly into the back of the glove cuff
       tmpWristPos.z -= 0.055;
       tmpWristPos.y += 0.015;
       tmpSleeveDir.subVectors(tmpWristPos, tmpShoulderPos);
@@ -1116,6 +1199,9 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
       const crateOpen = p.crateQueue.length > 0;
       const showBriefcase =
         v.awaitingCashOutChoice || (v.finished && v.winnerSeat === v.mySeat && v.cashPot > 0);
+      const isDealerTurn = v.turnSeat === oppSeat && !v.finished && !v.showRackReveal;
+
+      if (wireCutCloseupTimer > 0) wireCutCloseupTimer = Math.max(0, wireCutCloseupTimer - dt);
 
       // Periodic CRT hazard blink redraw when cables are cut
       const blinkNow = Math.floor(t * 2.5) % 2 === 0;
@@ -1127,14 +1213,15 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
         }
       }
 
-      // 1. Flickering overhead tungsten spotlight + physical swinging lamp + subtle CRT phosphor hum
+      // 1. Flickering overhead tungsten spotlight + Fresnel volumetric shader + CRT glow
       const flicker =
         0.93 +
         Math.sin(t * 7.8) * 0.028 +
         Math.sin(t * 21.4) * 0.018 +
         (Math.random() < 0.01 ? -0.13 : 0);
       overheadSpot.intensity = 12.5 * flicker;
-      volConeMat.opacity = 0.50 * flicker;
+      volConeMat.uniforms.uOpacity.value = 0.13 * flicker;
+      volConeMat.uniforms.uTime.value = t;
       crtGlow.intensity = 1.58 + Math.sin(t * 17.5) * 0.09;
 
       lampSwingVel += (-lampSwingAngle * 6.5 - lampSwingVel * 1.4) * dt;
@@ -1146,10 +1233,10 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
 
       muzzleLight.intensity = THREE.MathUtils.lerp(
         muzzleLight.intensity,
-        p.flashKind === 'live' ? 22.0 : 0.0,
-        p.flashKind === 'live' ? 0.72 : 0.22,
+        p.flashKind === 'live' ? 24.0 : 0.0,
+        p.flashKind === 'live' ? 0.75 : 0.22,
       );
-      recoilKick = Math.max(0, recoilKick - dt * 3.8);
+      recoilKick = Math.max(0, recoilKick - dt * 3.6);
 
       // 2. 3D Item Crate rises cleanly from the REAL recessed mechanical table pit (zero clipping!)
       const targetCrateY = crateOpen ? 0.002 : -0.26;
@@ -1157,7 +1244,6 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
       cratePivot.visible = crateOpen || cratePivot.position.y > -0.24;
       crateSpot.intensity = THREE.MathUtils.lerp(crateSpot.intensity, crateOpen ? 2.6 : 0.0, 0.14);
       if (crateLidPivot) {
-        // Opens -85 deg (-1.48 rad) cleanly away from shotgun resting on rear gun mat (z=-0.34)!
         crateLidPivot.rotation.x = THREE.MathUtils.lerp(
           crateLidPivot.rotation.x,
           crateOpen ? -1.48 : 0.0,
@@ -1200,12 +1286,24 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
         }
       }
 
-      // 4. Active 9-Item 3D Choreography!
+      // 4. Active 9-Item 3D Choreography + 3D Magnifier Chamber Shell Peek!
       let boltPeekOffset = 0;
+      const isMagnifierPeek =
+        activeItemAnim?.itemId === 'magnifying_glass' &&
+        activeItemAnim.t / Math.max(0.01, activeItemAnim.duration) < 0.68;
+      if (isMagnifierPeek) {
+        boltPeekOffset = -0.078;
+      }
+      if (peekShellGroup.visible) {
+        peekShellGroup.visible = Boolean(isMagnifierPeek);
+      }
+      peekLight.intensity = THREE.MathUtils.lerp(
+        peekLight.intensity,
+        isMagnifierPeek && peekShellGroup.children.length > 0 ? 1.45 : 0,
+        0.22,
+      );
+
       if (activeItemAnim) {
-        if (activeItemAnim.itemId === 'magnifying_glass' && activeItemAnim.t < 0.55) {
-          boltPeekOffset = -0.055;
-        }
         const alive = stepItemChoreography(
           activeItemAnim,
           dt,
@@ -1214,7 +1312,6 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
           (usedId) => {
             if (usedId === 'drink') triggerPumpCycle();
             if (usedId === 'hand_saw') {
-              // Exact cut moment (u >= 0.78): swap full barrel -> sawed-off right as severed barrel drops!
               if (fullShotgunRig && sawedShotgunRig && propsRef.current.view.sawedOff) {
                 fullShotgunRig.root.visible = false;
                 sawedShotgunRig.root.visible = true;
@@ -1226,6 +1323,8 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
         );
         if (!alive) {
           clearGroup(activeItemAnimGroup);
+          clearGroup(peekShellGroup);
+          peekShellGroup.visible = false;
           activeItemAnim = null;
           if (fullShotgunRig && sawedShotgunRig) {
             fullShotgunRig.root.visible = !propsRef.current.view.sawedOff;
@@ -1262,63 +1361,183 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
         }
       }
 
-      // 6. Camera parallax + Adrenaline FOV rush + Self-aim tilt + Blast Recoil Shake
-      const focusTable = crateOpen || v.showRackReveal || showBriefcase;
-      const adrenalineZoom = v.awaitingStealTarget || activeItemAnim?.itemId === 'adrenaline';
-      const targetFov = adrenalineZoom ? 43 : p.localAimDirection === 'self' ? 46 : 50;
-      camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, 0.12);
+      // === RESOLVE EFFECTIVE AIM STATE (Player Aiming, Self-Aim Dread, or Dealer Aiming) ===
+      const dealerAimingAtPlayer = isDealerTurn && p.localAimDirection === 'self';
+      const dealerAimingAtSelf = isDealerTurn && p.localAimDirection === 'opponent';
+      const playerAimSelf =
+        (!isDealerTurn && p.localAimDirection === 'self') ||
+        (p.aimSelectMode && p.aimPreviewTarget === 'self');
+      const playerAimOpponent =
+        (!isDealerTurn && p.localAimDirection === 'opponent') ||
+        (p.aimSelectMode && p.aimPreviewTarget !== 'self');
+
+      // 3-4 Player LAN horizontal seat camera shift (-1 / 0 / +1)
+      let lanShift = 0;
+      if (v.seats.length > 2) {
+        const oppList = v.seats.filter((s) => s.seat !== v.mySeat);
+        const idx = oppList.findIndex((s) => s.seat === oppSeat);
+        if (oppList.length === 2) lanShift = idx === 0 ? -0.75 : 0.75;
+        else if (oppList.length >= 3) lanShift = idx === 0 ? -1 : idx === 2 ? 1 : 0;
+      }
+
+      // 6. MULTI-STATE CINEMATIC FIRST-PERSON CAMERA DIRECTOR (Exp-Decay Spring Damp!)
+      let targetFov = 50;
+      let targetRoll = 0;
+      let allowParallax = false;
+
+      if (wireCutCloseupTimer > 0) {
+        // Dramatic 1.2s cut to CRT & sparking severed defibrillator wires
+        camTargetPos.set(0.46, 0.62, 0.72);
+        camTargetLook.set(0.84, 0.20, -0.22);
+        targetFov = 40;
+      } else if (isMagnifierPeek && activeItemAnim?.isPlayer) {
+        // Close-up straight into shotgun ejection port so red/blue shell is physically readable in 3D!
+        camTargetPos.set(0.02, 0.44, 0.56);
+        camTargetLook.set(shotgunPivot.position.x - 0.01, shotgunPivot.position.y + 0.11, shotgunPivot.position.z);
+        targetFov = 37;
+      } else if (activeItemAnim?.itemId === 'hand_saw') {
+        camTargetPos.set(0.28, 0.56, 0.88);
+        camTargetLook.set(shotgunPivot.position.x + 0.36, shotgunPivot.position.y + 0.11, shotgunPivot.position.z);
+        targetFov = 42;
+      } else if (activeItemAnim?.itemId === 'burner_phone' && activeItemAnim.isPlayer) {
+        camTargetPos.set(-0.14, 0.88, 1.44);
+        camTargetLook.set(-0.08, 0.34, 0.15);
+        targetFov = 46;
+      } else if (dealerAimingAtPlayer) {
+        // Dealer pointing dark shotgun bore directly into your face!
+        camTargetPos.set(0.0, 0.96, 1.72);
+        camTargetLook.set(0.0, 0.36, -0.35);
+        targetFov = 45;
+      } else if (playerAimSelf) {
+        // Maximum dread: shotgun turned 180 deg straight at your own face/chin!
+        camTargetPos.set(0.0, 0.90, 1.56);
+        camTargetLook.set(0.01, 0.42, 0.56);
+        targetFov = 42;
+        targetRoll = -0.025 + Math.sin(t * 14) * 0.004;
+      } else if (playerAimOpponent) {
+        // Reference first-person right-shoulder aiming pose toward Dealer!
+        camTargetPos.set(0.08 + lanShift * 0.14, 0.91, 1.45);
+        camTargetLook.set(0.0 + lanShift * 0.12, 0.44, -0.78);
+        targetFov = 45;
+        allowParallax = true;
+      } else if (crateOpen) {
+        // Lean forward & down right into the open 4-compartment pit crate
+        camTargetPos.set(0.0, 0.84, 1.08);
+        camTargetLook.set(0.0, 0.08, 0.21);
+        targetFov = 44;
+      } else if (v.showRackReveal || shellLoadState.active) {
+        // Focus cleanly on the open shell rack / loading gate
+        camTargetPos.set(0.0, 0.88, 1.24);
+        camTargetLook.set(0.0, shellLoadState.active ? 0.18 : 0.05, shellLoadState.active ? -0.22 : -0.02);
+        targetFov = 45;
+      } else if (showBriefcase) {
+        camTargetPos.set(0.0, 0.88, 1.24);
+        camTargetLook.set(0.0, 0.10, 0.04);
+        targetFov = 44;
+      } else {
+        // Table idle + subtle 3-4P LAN focus shift
+        camTargetPos.set(lanShift * 0.22, 1.02, 1.64);
+        camTargetLook.set(0.04 + lanShift * 0.16, 0.14, -0.18);
+        targetFov = v.awaitingStealTarget || activeItemAnim?.itemId === 'adrenaline' ? 43 : 50;
+        allowParallax = true;
+      }
+
+      if (allowParallax) {
+        camTargetPos.x += pointerNormX * 0.055;
+        camTargetPos.y += pointerNormY * 0.032 + Math.sin(t * 1.4) * 0.006;
+      } else {
+        camTargetPos.y += Math.sin(t * 1.6) * 0.004;
+      }
+
+      const camDamp = 1 - Math.exp(-6.5 * dt);
+      camCurPos.lerp(camTargetPos, camDamp);
+      camCurLook.lerp(camTargetLook, camDamp);
+      camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, 1 - Math.exp(-7.0 * dt));
       camera.updateProjectionMatrix();
 
-      const baseCamZ = crateOpen ? 1.42 : v.showRackReveal ? 1.38 : 1.66;
-      const baseCamY = crateOpen ? 0.98 : v.showRackReveal ? 0.95 : 1.04;
-      const targetCamX = pointerNormX * 0.068;
-      const targetCamY = baseCamY + pointerNormY * 0.036 + Math.sin(t * 1.4) * 0.008;
-      const shakeMag = p.screenShake ? 0.095 : recoilKick * 0.06;
+      // Violent blast throw / recoil camera shake
+      const hitMeNow =
+        p.flashKind === 'live' && v.lastShotOutcome?.target === v.mySeat;
+      const shakeMag = hitMeNow ? 0.14 : p.screenShake ? 0.095 : recoilKick * 0.055;
       const shakeX = shakeMag > 0.002 ? (Math.random() - 0.5) * shakeMag : 0;
       const shakeY = shakeMag > 0.002 ? (Math.random() - 0.5) * shakeMag : 0;
+      if (hitMeNow) targetRoll += 0.14;
+      camCurRoll = THREE.MathUtils.lerp(camCurRoll, targetRoll, 1 - Math.exp(-9.0 * dt));
 
-      camera.position.x = THREE.MathUtils.lerp(camera.position.x, targetCamX, 0.08) + shakeX;
-      camera.position.y = THREE.MathUtils.lerp(camera.position.y, targetCamY, 0.08) + shakeY;
-      camera.position.z = THREE.MathUtils.lerp(camera.position.z, baseCamZ, 0.08);
-      camera.lookAt(0.05, focusTable ? 0.06 : 0.14, focusTable ? 0.08 : -0.18);
+      camera.position.set(camCurPos.x + shakeX, camCurPos.y + shakeY, camCurPos.z);
+      camera.lookAt(camCurLook);
+      if (Math.abs(camCurRoll) > 0.0005) {
+        camera.rotateZ(camCurRoll);
+      }
 
-      // 7. Shotgun flush on TableSurface (Y=0.003), rear gun mat retreat (Z=-0.34) when crate opens!
-      let targetGunRotY = 0;
-      let targetGunRotX = loadTilt;
-      let targetGunRotZ = 0;
+      // 7. REALISTIC FIRST-PERSON SHOTGUN POSES & HEAVY RECOIL!
+      let targetGunX = 0.0;
       let targetGunY = 0.003;
       let targetGunZ = -0.32;
+      let targetGunRotX = loadTilt;
+      let targetGunRotY = 0;
+      let targetGunRotZ = 0;
 
       if (showBriefcase || crateOpen || v.showRackReveal) {
         targetGunZ = -0.34;
         targetGunY = 0.004;
+      } else if (isMagnifierPeek) {
+        // Hold shotgun tilted slightly toward player camera so open bolt + 3D shell gleam clearly!
+        targetGunX = 0.0;
+        targetGunY = 0.09;
+        targetGunZ = -0.18;
+        targetGunRotX = 0.24;
+        targetGunRotY = 0.08;
       } else if (shellLoadState.active) {
         targetGunY = 0.22 + loadHandPulse * 0.015;
         targetGunZ = -0.22;
         targetGunRotY = 0.18;
-      } else if (p.localAimDirection === 'opponent') {
-        targetGunRotY = Math.PI / 2;
-        targetGunY = 0.24;
-        targetGunZ = 0.08 + recoilKick * 0.16;
-        targetGunRotZ = recoilKick * 0.20;
-      } else if (p.localAimDirection === 'self') {
+      } else if (dealerAimingAtPlayer) {
+        // Dealer points dark bore straight up toward player camera!
+        targetGunX = -0.02;
+        targetGunY = 0.36;
+        targetGunZ = -0.24 - recoilKick * 0.14;
         targetGunRotY = -Math.PI / 2;
-        targetGunY = 0.34;
-        targetGunZ = 0.48 - recoilKick * 0.16;
-        targetGunRotZ = -0.12 - recoilKick * 0.20;
-      } else if (p.aimSelectMode) {
-        targetGunY = 0.16 + Math.sin(t * 4.5) * 0.012;
-        targetGunZ = -0.02;
+        targetGunRotZ = 0.18 + recoilKick * 0.20;
+      } else if (dealerAimingAtSelf) {
+        // Dealer turns barrel toward himself!
+        targetGunX = 0.02;
+        targetGunY = 0.36;
+        targetGunZ = -0.38 + recoilKick * 0.12;
+        targetGunRotY = Math.PI / 2;
+        targetGunRotZ = 0.14 + recoilKick * 0.18;
+      } else if (playerAimSelf) {
+        // Dramatic 180-deg self-aim: dark muzzle bore tilted upward straight into player's face/chin with nervous tremor!
+        const tremorX = Math.sin(t * 21.0) * 0.0045;
+        const tremorY = Math.cos(t * 17.5) * 0.0045;
+        targetGunX = 0.02 + tremorX;
+        targetGunY = 0.48 + tremorY;
+        targetGunZ = 0.92 - recoilKick * 0.16;
+        targetGunRotY = -Math.PI / 2 + 0.05;
+        targetGunRotZ = 0.38 + recoilKick * 0.24;
+        targetGunRotX = 0.03;
+      } else if (playerAimOpponent) {
+        // Reference first-person right-lower shoulder aiming pose toward Dealer's chest/face!
+        const swayX = Math.sin(t * 2.2) * 0.005 + Math.sin(t * 13.0) * 0.0018;
+        const swayY = Math.cos(t * 1.9) * 0.0045;
+        targetGunX = 0.21 + swayX;
+        targetGunY = 0.40 + swayY;
+        targetGunZ = 0.84 + recoilKick * 0.18;
+        targetGunRotY = Math.PI / 2 + 0.17;
+        targetGunRotZ = 0.06 + recoilKick * 0.24;
+        targetGunRotX = -0.04;
       } else if (hoveredTag?.kind === 'shotgun' && p.canInteract) {
-        targetGunY = 0.055;
+        targetGunY = 0.045;
         targetGunZ = -0.24;
       }
 
-      shotgunPivot.rotation.x = THREE.MathUtils.lerp(shotgunPivot.rotation.x, targetGunRotX, 0.16);
-      shotgunPivot.rotation.y = THREE.MathUtils.lerp(shotgunPivot.rotation.y, targetGunRotY, 0.18);
-      shotgunPivot.rotation.z = THREE.MathUtils.lerp(shotgunPivot.rotation.z, targetGunRotZ, 0.22);
-      shotgunPivot.position.y = THREE.MathUtils.lerp(shotgunPivot.position.y, targetGunY, 0.18);
-      shotgunPivot.position.z = THREE.MathUtils.lerp(shotgunPivot.position.z, targetGunZ, 0.18);
+      const gunDamp = 1 - Math.exp(-10.5 * dt);
+      shotgunPivot.position.x = THREE.MathUtils.lerp(shotgunPivot.position.x, targetGunX, gunDamp);
+      shotgunPivot.position.y = THREE.MathUtils.lerp(shotgunPivot.position.y, targetGunY, gunDamp);
+      shotgunPivot.position.z = THREE.MathUtils.lerp(shotgunPivot.position.z, targetGunZ, gunDamp);
+      shotgunPivot.rotation.x = THREE.MathUtils.lerp(shotgunPivot.rotation.x, targetGunRotX, gunDamp);
+      shotgunPivot.rotation.y = THREE.MathUtils.lerp(shotgunPivot.rotation.y, targetGunRotY, gunDamp);
+      shotgunPivot.rotation.z = THREE.MathUtils.lerp(shotgunPivot.rotation.z, targetGunRotZ, gunDamp);
 
       // Animate PumpForendGroup + Bolt!
       let pumpOffset = 0;
@@ -1337,30 +1556,26 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
         if (rig.bolt) rig.bolt.position.x = rig.boltBaseX + boltOffset;
       }
 
-      // 8. Articulated Trenchcoat Dealer + Clamped Hit Recoil + Dynamic Sleeves + Locked Handcuffs!
+      // 8. Articulated Trenchcoat Dealer + Eerie Gaze Tracking + Asymmetric Natural Weapon Grip!
       const oppDead = oppState.hp <= 0;
       const oppHurt =
         v.dealerMood === 'hurt' ||
         (p.flashKind === 'live' && v.lastShotOutcome?.target === oppSeat);
-      const isDealerTurn = v.turnSeat === oppSeat && !v.finished && !v.showRackReveal;
-      const dealerAiming =
-        isDealerTurn && (p.localAimDirection === 'self' || p.localAimDirection === 'opponent');
 
       const targetDealerY = oppDead
         ? -0.74
         : oppHurt
           ? -0.10
-          : 0.02 + Math.sin(t * 1.65) * 0.016;
+          : 0.02 + Math.sin(t * 1.65) * 0.014;
       const targetDealerZ = oppHurt ? -1.04 : isDealerTurn ? -0.78 : -0.84;
-      // Clamped recoil (-0.16 rad max) so skull face & jaw NEVER break or clip!
-      const targetDealerRotX = oppHurt ? -0.16 : v.dealerMood === 'grin' ? 0.09 : 0;
+      const targetDealerRotX = oppHurt ? -0.16 : v.dealerMood === 'grin' ? 0.08 : 0;
 
       dealerPivot.position.y = THREE.MathUtils.lerp(dealerPivot.position.y, targetDealerY, 0.12);
       dealerPivot.position.z = THREE.MathUtils.lerp(dealerPivot.position.z, targetDealerZ, 0.12);
       dealerPivot.rotation.x = THREE.MathUtils.lerp(dealerPivot.rotation.x, targetDealerRotX, 0.14);
       dealerPivot.rotation.y = THREE.MathUtils.lerp(
         dealerPivot.rotation.y,
-        pointerNormX * 0.14,
+        lanShift * -0.12,
         0.06,
       );
 
@@ -1369,42 +1584,76 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
         const jawTarget = oppHurt
           ? 0.09
           : v.dealerMood === 'grin'
-            ? 0.08 + Math.sin(t * 5.5) * 0.02
-            : 0.015 + Math.sin(t * 1.9) * 0.01;
+            ? 0.075 + Math.sin(t * 5.5) * 0.018
+            : 0.015 + Math.sin(t * 1.9) * 0.008;
         dealerJawNode.rotation.x = THREE.MathUtils.lerp(dealerJawNode.rotation.x, jawTarget, 0.15);
       }
+
+      // Eerie Gaze Tracking on DealerHead (watches hovered item, lifted shotgun, or stares into player's eyes!)
       if (dealerHeadNode) {
-        dealerHeadNode.rotation.z = THREE.MathUtils.lerp(
-          dealerHeadNode.rotation.z,
-          v.dealerMood === 'grin' ? Math.sin(t * 2.2) * 0.05 : 0,
-          0.08,
-        );
-        // Lock soft dealerFaceSpot directly onto DealerHead world position!
         dealerHeadNode.getWorldPosition(tmpHeadWorld);
         dealerFaceSpot.target.position.copy(tmpHeadWorld);
         dealerFaceSpot.target.updateMatrixWorld();
+
+        if (playerAimOpponent || playerAimSelf) {
+          tmpGazeTarget.copy(shotgunPivot.position);
+        } else if (hoveredTag?.kind === 'my_item' && hoveredTag.slotIndex !== undefined) {
+          tmpGazeTarget.set(-0.77 + hoveredTag.slotIndex * 0.22, 0.05, 0.52);
+        } else if (hoveredTag?.kind === 'opp_item' && hoveredTag.slotIndex !== undefined) {
+          tmpGazeTarget.set(-0.77 + hoveredTag.slotIndex * 0.22, 0.05, -0.54);
+        } else if (crateOpen) {
+          tmpGazeTarget.set(0, 0.16, 0.22);
+        } else if (isDealerTurn) {
+          tmpGazeTarget.copy(camera.position);
+        } else {
+          tmpGazeTarget.set(pointerNormX * 0.85, 0.55 + pointerNormY * 0.35, 1.4);
+        }
+
+        tmpGazeDelta.subVectors(tmpGazeTarget, tmpHeadWorld);
+        const yawRaw = Math.atan2(tmpGazeDelta.x, Math.max(0.25, tmpGazeDelta.z));
+        const horizDist = Math.max(0.25, Math.hypot(tmpGazeDelta.x, tmpGazeDelta.z));
+        const pitchRaw = -Math.atan2(tmpGazeDelta.y, horizDist);
+
+        const targetHeadYaw = THREE.MathUtils.clamp(yawRaw * 0.65, -0.34, 0.34);
+        const targetHeadPitch = THREE.MathUtils.clamp(pitchRaw * 0.55, -0.20, 0.24);
+        const targetHeadTilt =
+          playerAimOpponent
+            ? 0.075 // Menacing slight head tilt when stared down the barrel!
+            : v.dealerMood === 'grin'
+              ? Math.sin(t * 2.2) * 0.06
+              : isDealerTurn
+                ? -0.055
+                : 0;
+
+        const gazeDamp = 1 - Math.exp(-5.5 * dt);
+        dealerHeadNode.rotation.y = THREE.MathUtils.lerp(dealerHeadNode.rotation.y, targetHeadYaw, gazeDamp);
+        dealerHeadNode.rotation.x = THREE.MathUtils.lerp(dealerHeadNode.rotation.x, targetHeadPitch, gazeDamp);
+        dealerHeadNode.rotation.z = THREE.MathUtils.lerp(dealerHeadNode.rotation.z, targetHeadTilt, gazeDamp);
       }
 
-      // Articulated Gloved Hands + Handcuff Wrist Lock + Dynamic Trenchcoat Sleeves
+      // Articulated Gloved Hands — Asymmetric Natural Shotgun Grip (Right=Grip/Trigger, Left=Wooden Forend!)
       if (dealerHandL && dealerHandR) {
         const targetL = handLBase.clone();
         const targetR = handRBase.clone();
         if (oppState.handcuffed) {
-          // Pull both wrists closely together in front so handcuffs lock cleanly onto both wrists!
           targetL.set(-0.072, 0.055, 0.25);
           targetR.set( 0.072, 0.055, 0.25);
         } else if (shellLoadState.active) {
           targetL.set(-0.14, 0.20, 0.44);
           targetR.set(0.06, 0.14 + loadHandPulse * 0.08, 0.42 + loadHandPulse * 0.06);
-        } else if (dealerAiming) {
-          targetL.set(-0.08, 0.22, 0.48);
-          targetR.set(0.08, 0.20, 0.44);
+        } else if (dealerAimingAtPlayer) {
+          // Asymmetric: Dealer's RIGHT hand (viewer left, -X) on rear grip/trigger, LEFT hand (+X) forward on pump!
+          targetL.set(-0.06, 0.27, 0.40);
+          targetR.set( 0.05, 0.31, 0.62);
+        } else if (dealerAimingAtSelf) {
+          targetL.set(-0.08, 0.30, 0.44);
+          targetR.set( 0.06, 0.33, 0.30);
         } else if (activeItemAnim && !activeItemAnim.isPlayer) {
           targetR.set(0.04, 0.22, 0.38);
           targetL.set(-0.22, 0.08, 0.26);
         } else if (isDealerTurn) {
-          targetL.set(-0.20, 0.09 + Math.sin(t * 2.8) * 0.012, 0.30);
-          targetR.set(0.20, 0.09 + Math.cos(t * 2.8) * 0.012, 0.30);
+          targetL.set(-0.21, 0.08 + Math.sin(t * 2.8) * 0.010, 0.29);
+          targetR.set( 0.21, 0.08 + Math.cos(t * 2.8) * 0.010, 0.29);
         } else {
           targetL.y += Math.sin(t * 1.8) * 0.008;
           targetR.y += Math.sin(t * 1.8 + 1.1) * 0.008;
@@ -1412,11 +1661,9 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
         dealerHandL.position.lerp(targetL, 0.14);
         dealerHandR.position.lerp(targetR, 0.14);
 
-        // Bridge dark trenchcoat sleeves seamlessly from shoulders to wrists every frame!
         updateCoatSleeve(dealerSleeveL, dealerShoulderL, dealerHandL);
         updateCoatSleeve(dealerSleeveR, dealerShoulderR, dealerHandR);
 
-        // Lock handcuff mesh precisely to the midpoint of both cuffed wrists!
         if (dealerCuffsObj && oppState.handcuffed) {
           dealerCuffsObj.position
             .addVectors(dealerHandL.position, dealerHandR.position)
@@ -1472,6 +1719,7 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
 
       // Instant shadow refresh on motion so shotgun/crate shadows NEVER lag behind!
       const moved =
+        Math.abs(shotgunPivot.position.x - prevShotgunPosX) > 0.002 ||
         Math.abs(shotgunPivot.position.z - prevShotgunPosZ) > 0.002 ||
         Math.abs(shotgunPivot.position.y - prevShotgunPosY) > 0.002 ||
         Math.abs(shotgunPivot.rotation.y - prevShotgunRotY) > 0.005 ||
@@ -1483,6 +1731,7 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
       if (moved && renderer.shadowMap.enabled) {
         renderer.shadowMap.needsUpdate = true;
       }
+      prevShotgunPosX = shotgunPivot.position.x;
       prevShotgunPosZ = shotgunPivot.position.z;
       prevShotgunPosY = shotgunPivot.position.y;
       prevShotgunRotY = shotgunPivot.rotation.y;
@@ -1507,7 +1756,6 @@ export const Buckshot3DViewport: React.FC<Buckshot3DViewportProps> = ({
       crtScreenMat.dispose();
       volConeGeo.dispose();
       volConeMat.dispose();
-      volConeTex.dispose();
       sleeveGeo.dispose();
       sleeveMat.dispose();
       shotgunHitBox.geometry.dispose();
