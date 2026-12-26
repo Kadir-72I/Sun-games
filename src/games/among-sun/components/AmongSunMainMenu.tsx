@@ -212,7 +212,11 @@ export const AmongSunMainMenu: React.FC<AmongSunMainMenuProps> = ({
 
   const toggleMute = () => {
     coreAudio.toggleMute();
-    setMuted(coreAudio.getSettings().muted);
+    const isNowMuted = coreAudio.getSettings().muted;
+    setMuted(isNowMuted);
+    if (!isNowMuted) {
+      void amongAudio.unlock();
+    }
   };
 
   return (

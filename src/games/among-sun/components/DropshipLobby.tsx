@@ -158,12 +158,9 @@ export const DropshipLobby: React.FC<DropshipLobbyProps> = ({
     onSendDropshipPose,
   };
 
-  // Calm sci-fi Dropship lobby music
+  // Lobby music is managed seamlessly by parent AmongSunGame across Main Menu <-> Dropship
   useEffect(() => {
     amongAudio.setMusicMode('lobby');
-    return () => {
-      amongAudio.setMusicMode('none');
-    };
   }, []);
 
   // Compute live dropship roster (humans + filler bots up to maxPlayers)

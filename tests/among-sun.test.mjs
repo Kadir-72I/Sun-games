@@ -1,5 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  AMONG_MUSIC_TRACKS,
+  AmongSunAudio,
+  getCrossfadeSeconds,
+} from '../src/games/among-sun/audio.ts';
 import {
   ACTOR_RADIUS,
   CAFETERIA_TABLE,
@@ -1431,5 +1438,332 @@ test('2.5D static ship canvas bakes ONCE (2800x1600) and dynamic frustum-culled 
   } finally {
     resetStaticShipCache();
     globalThis.document = prevDoc;
+  }
+});
+
+function createMockWebAudioEnv(initialState = 'running') {
+  const createdSources = [];
+  const createdGains = [];
+  const musicBusConnections = [];
+  const sfxBusConnections = [];
+
+  function makeParam(initial = 1) {
+    const param = {
+      value: initial,
+      ramps: [],
+      cancelled: 0,
+      setValueAtTime(v) {
+        this.value = v;
+      },
+      linearRampToValueAtTime(v, t) {
+        this.ramps.push({ v, t });
+        this.value = v;
+      },
+      exponentialRampToValueAtTime(v, t) {
+        this.ramps.push({ v, t });
+        this.value = v;
+      },
+      cancelScheduledValues() {
+        this.cancelled++;
+      },
+    };
+    return param;
+  }
+
+  function makeGain(tag = 'gain') {
+    const node = {
+      tag,
+      gain: makeParam(1),
+      connectedTo: [],
+      disconnected: false,
+      connect(dest) {
+        this.connectedTo.push(dest);
+        if (dest === musicNode) musicBusConnections.push(this);
+        if (dest === sfxNode) sfxBusConnections.push(this);
+        return dest;
+      },
+      disconnect() {
+        this.disconnected = true;
+      },
+    };
+    createdGains.push(node);
+    return node;
+  }
+
+  const musicNode = { tag: 'core_music_bus' };
+  const sfxNode = { tag: 'core_sfx_bus' };
+
+  const ctx = {
+    state: initialState,
+    currentTime: 10,
+    sampleRate: 44100,
+    resumeCalls: 0,
+    async resume() {
+      this.resumeCalls++;
+      this.state = 'running';
+    },
+    createGain() {
+      return makeGain();
+    },
+    createBuffer(channels, length, sampleRate) {
+      return {
+        numberOfChannels: channels,
+        length,
+        sampleRate,
+        getChannelData() {
+          return new Float32Array(length);
+        },
+      };
+    },
+    createBufferSource() {
+      const src = {
+        buffer: null,
+        loop: false,
+        playbackRate: makeParam(1),
+        started: false,
+        stopped: false,
+        disconnected: false,
+        connectedTo: [],
+        connect(dest) {
+          this.connectedTo.push(dest);
+          return dest;
+        },
+        disconnect() {
+          this.disconnected = true;
+        },
+        start() {
+          this.started = true;
+        },
+        stop() {
+          this.stopped = true;
+        },
+      };
+      createdSources.push(src);
+      return src;
+    },
+    createOscillator() {
+      return {
+        type: 'sine',
+        frequency: makeParam(440),
+        connect(dest) {
+          return dest;
+        },
+        start() {},
+        stop() {},
+      };
+    },
+    createBiquadFilter() {
+      return {
+        type: 'lowpass',
+        frequency: makeParam(1000),
+        Q: makeParam(1),
+        connect(dest) {
+          return dest;
+        },
+      };
+    },
+    createDynamicsCompressor() {
+      return {
+        threshold: makeParam(-14),
+        knee: makeParam(10),
+        ratio: makeParam(4),
+        attack: makeParam(0.004),
+        release: makeParam(0.14),
+        connect(dest) {
+          if (dest === sfxNode) sfxBusConnections.push(this);
+          return dest;
+        },
+      };
+    },
+    createConvolver() {
+      return {
+        buffer: null,
+        connect(dest) {
+          return dest;
+        },
+      };
+    },
+    async decodeAudioData(buf) {
+      return {
+        byteLength: buf.byteLength,
+        sampleRate: 44100,
+        duration: 180,
+      };
+    },
+  };
+
+  return { ctx, musicNode, sfxNode, createdSources, createdGains, musicBusConnections, sfxBusConnections };
+}
+
+test('AMONG SUN 4 studio MP3 assets exist, are non-empty, and match track normalization & crossfade spec', () => {
+  const audioDir = path.resolve(process.cwd(), 'public', 'assets', 'among-sun', 'audio');
+  const expected = [
+    ['lobby', 'bgm_lobby.mp3', 0.5],
+    ['explore', 'bgm_explore.mp3', 0.34],
+    ['crisis', 'bgm_crisis.mp3', 0.44],
+    ['meeting', 'bgm_meeting.mp3', 0.36],
+  ];
+
+  for (const [id, file, gain] of expected) {
+    const cfg = AMONG_MUSIC_TRACKS[id];
+    assert.ok(cfg, `Missing track config for ${id}`);
+    assert.equal(cfg.file, file);
+    assert.equal(cfg.url, `/assets/among-sun/audio/${file}`);
+    assert.equal(cfg.targetGain, gain);
+
+    const fullPath = path.join(audioDir, file);
+    assert.equal(fs.existsSync(fullPath), true, `Missing MP3 asset: ${fullPath}`);
+    const stat = fs.statSync(fullPath);
+    assert.ok(stat.size > 100_000, `MP3 asset ${file} is unexpectedly small (${stat.size} bytes)`);
+  }
+
+  assert.equal(getCrossfadeSeconds('lobby', 'explore'), 1.1);
+  assert.equal(getCrossfadeSeconds('explore', 'crisis'), 0.35);
+  assert.equal(getCrossfadeSeconds('crisis', 'explore'), 0.85);
+  assert.equal(getCrossfadeSeconds('explore', 'meeting'), 0.45);
+  assert.equal(getCrossfadeSeconds('crisis', 'meeting'), 0.45);
+});
+
+test('AMONG SUN hybrid MP3 music engine: single-flight preload, idempotency, crossfade, ducking, autoplay unlock, fallback, and clean dispose', async () => {
+  const env = createMockWebAudioEnv('running');
+  const fetchCounts = new Map();
+
+  const mockFetch = async (url) => {
+    fetchCounts.set(url, (fetchCounts.get(url) ?? 0) + 1);
+    return {
+      ok: true,
+      async arrayBuffer() {
+        return new ArrayBuffer(64);
+      },
+    };
+  };
+
+  const audio = new AmongSunAudio({
+    ensureContext: () => env.ctx,
+    getMusicNode: () => env.musicNode,
+    getSfxNode: () => env.sfxNode,
+    isMuted: () => false,
+    fetchFn: mockFetch,
+  });
+
+  try {
+    // 1) Single-flight preload lock: concurrent calls fetch each URL at most once
+    const [b1, b2] = await Promise.all([
+      audio.preloadTrack('lobby'),
+      audio.preloadTrack('lobby'),
+    ]);
+    assert.ok(b1 && b1 === b2, 'Concurrent preloadTrack must share one AudioBuffer');
+    assert.equal(fetchCounts.get('/assets/among-sun/audio/bgm_lobby.mp3'), 1);
+
+    await Promise.all([
+      audio.preloadTrack('explore'),
+      audio.preloadTrack('crisis'),
+      audio.preloadTrack('meeting'),
+    ]);
+
+    // 2) Lobby playback connects strictly to music bus, loops seamlessly, and is strictly idempotent
+    audio.setMusicMode('lobby');
+    assert.equal(audio.getMusicState().activeMp3Track, 'lobby');
+    assert.equal(audio.getMusicState().usingFallback, false);
+    assert.equal(env.createdSources.length, 1);
+    assert.equal(env.createdSources[0].loop, true);
+    assert.equal(env.createdSources[0].started, true);
+    assert.ok(env.musicBusConnections.length > 0, 'Music bus must route to coreAudio.getMusicNode()');
+    assert.equal(env.sfxBusConnections.length, 0, 'Music playback must never touch coreAudio.getSfxNode()');
+
+    // Repeated lobby calls (e.g. Main Menu -> Dropship) must NOT restart the source
+    audio.setMusicMode('lobby');
+    audio.setMusicState('lobby');
+    assert.equal(env.createdSources.length, 1, 'Idempotent lobby call must not restart AudioBufferSourceNode');
+
+    // 3) Smart crossfade: lobby -> explore (1.1s), explore -> crisis (0.35s), crisis -> explore (0.85s), explore -> meeting (0.45s)
+    audio.setMusicMode('explore');
+    assert.equal(audio.getMusicState().activeMp3Track, 'explore');
+    assert.equal(env.createdSources.length, 2);
+    // Procedural ambience hum must stay suppressed while real MP3 is active
+    audio.startAmbience();
+    assert.equal(env.createdSources.length, 2, 'Procedural 52/104Hz hum must stay suppressed during real MP3 playback');
+
+    // Repeated explore calls in 60 FPS loop must NOT create extra sources
+    audio.setMusicMode('explore');
+    assert.equal(env.createdSources.length, 2);
+
+    audio.setMusicMode('crisis', true);
+    assert.equal(audio.getMusicState().activeMp3Track, 'crisis');
+    audio.setMusicMode('meeting', false);
+    assert.equal(audio.getMusicState().activeMp3Track, 'meeting');
+
+    // 4) Dynamic ducking composition (TaskModal 0.72 + Kill cutscene 0.15 timed duck)
+    audio.setDuckChannel('task_modal', 0.72, 350);
+    assert.equal(audio.getMusicState().duckFactor, 0.72);
+
+    audio.duckMusic(0.15, 25, 40);
+    assert.equal(audio.getMusicState().duckFactor, 0.15);
+
+    await new Promise((r) => setTimeout(r, 60));
+    assert.equal(audio.getMusicState().duckFactor, 0.72, 'After timed duck expires, persistent task_modal duck must remain');
+
+    audio.setDuckChannel('task_modal', null, 350);
+    assert.equal(audio.getMusicState().duckFactor, 1, 'Clearing all duck channels must restore gain factor to 1');
+
+    // 5) Optional external SFX hook issues zero unsolicited fetch calls when unregistered
+    const beforeFetchCount = Array.from(fetchCounts.values()).reduce((a, b) => a + b, 0);
+    assert.equal(audio.playExternalSfx('nonexistent_sfx'), false);
+    const afterFetchCount = Array.from(fetchCounts.values()).reduce((a, b) => a + b, 0);
+    assert.equal(afterFetchCount, beforeFetchCount);
+
+    // 6) Clean dispose stops and disconnects every active/fading AudioBufferSourceNode
+    audio.dispose();
+    const stateAfterDispose = audio.getMusicState();
+    assert.equal(stateAfterDispose.desiredTrack, 'none');
+    assert.equal(stateAfterDispose.activeMp3Track, null);
+    assert.equal(stateAfterDispose.activeVoiceCount, 0);
+    for (const src of env.createdSources) {
+      assert.equal(src.stopped, true, 'All AudioBufferSourceNodes must be stopped on dispose()');
+      assert.equal(src.disconnected, true, 'All AudioBufferSourceNodes must be disconnected on dispose()');
+    }
+  } finally {
+    audio.dispose();
+  }
+
+  // 7) Autoplay safety: suspended AudioContext retains desiredTrack and starts on unlock()
+  const suspEnv = createMockWebAudioEnv('suspended');
+  const suspAudio = new AmongSunAudio({
+    ensureContext: () => suspEnv.ctx,
+    getMusicNode: () => suspEnv.musicNode,
+    getSfxNode: () => suspEnv.sfxNode,
+    isMuted: () => false,
+    fetchFn: mockFetch,
+  });
+  try {
+    await suspAudio.preloadTrack('lobby');
+    suspAudio.setMusicMode('lobby');
+    assert.equal(suspAudio.getMusicState().desiredTrack, 'lobby');
+    assert.equal(suspAudio.getMusicState().activeMp3Track, null, 'Must wait for unlock while suspended');
+    await suspAudio.unlock();
+    assert.equal(suspEnv.ctx.resumeCalls, 1);
+    assert.equal(suspAudio.getMusicState().activeMp3Track, 'lobby', 'unlock() must start pending lobby MP3');
+  } finally {
+    suspAudio.dispose();
+  }
+
+  // 8) Procedural fallback when MP3 fetch fails (e.g. offline/missing)
+  const failEnv = createMockWebAudioEnv('running');
+  const failAudio = new AmongSunAudio({
+    ensureContext: () => failEnv.ctx,
+    getMusicNode: () => failEnv.musicNode,
+    getSfxNode: () => failEnv.sfxNode,
+    isMuted: () => false,
+    fetchFn: async () => ({ ok: false, async arrayBuffer() { return new ArrayBuffer(0); } }),
+  });
+  try {
+    failAudio.setMusicMode('explore');
+    assert.equal(failAudio.getMusicState().activeMp3Track, null);
+    assert.equal(failAudio.getMusicState().usingFallback, true, 'Missing MP3 must fall back silently to procedural music loop');
+    failAudio.stopMusic(true);
+    assert.equal(failAudio.getMusicState().usingFallback, false);
+    assert.equal(failAudio.getMusicState().desiredTrack, 'none');
+  } finally {
+    failAudio.dispose();
   }
 });

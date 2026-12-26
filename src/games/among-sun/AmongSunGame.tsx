@@ -400,6 +400,7 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
         }
       },
       onMeetingStarted: (reason: 'emergency' | 'body') => {
+        amongAudio.setDuckChannel('meeting_splash', 0.12, 350);
         if (reason === 'body') amongAudio.playReportHorn();
         else amongAudio.playEmergencyKlaxon();
       },
@@ -698,7 +699,7 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
     }
 
     return () => {
-      amongAudio.stopAll();
+      amongAudio.dispose();
       client.disconnect();
     };
   }, [buildSimulationHooks, closeAllPanels, notifyRoomReady]);
@@ -844,6 +845,7 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
       seenMeetingAlertAtRef.current = mt.startedAt;
       setActiveKillCutscene(null);
       setActiveMeetingAlertAt(mt.startedAt);
+      amongAudio.setDuckChannel('meeting_splash', 0.12, 350);
       if (!simRef.current) {
         if (mt.reason === 'body') amongAudio.playReportHorn();
         else amongAudio.playEmergencyKlaxon();
@@ -863,6 +865,7 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
       }
       if (view.phase === 'game_over' && view.gameOver && !matchRecordedRef.current) {
         matchRecordedRef.current = true;
+        amongAudio.duckMusic(0.18, 2400, 900);
         const isJesterWin = view.gameOver.winner === 'neutral';
         const won =
           !view.isSpectator &&
@@ -991,6 +994,98 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
     return () => window.clearInterval(iv);
   }, [screen]);
 
+  // === CENTRALIZED HYBRID MP3 MUSIC STATE & SMART CROSSFADE ===
+  const viewPhase = view?.phase ?? null;
+  const hasSabotage = Boolean(view?.sabotage);
+  const sabotageUrgent = Boolean(
+    view?.sabotage &&
+      view.sabotage.deadlineAt !== null &&
+      view.sabotage.deadlineAt - view.simTime <= 15,
+  );
+  const meetingUrgent = Boolean(
+    view?.meeting && view.meeting.votingEndsAt - view.simTime <= 10,
+  );
+  const isMeetingSplash = Boolean(
+    screen === 'game' &&
+      viewPhase === 'meeting' &&
+      view?.meeting &&
+      activeMeetingAlertAt === view.meeting.startedAt,
+  );
+  const isTaskConsoleOpen = Boolean(
+    screen === 'game' &&
+      view &&
+      (openTask ||
+        (openSabotagePanelId &&
+          view.sabotage &&
+          !view.sabotage.fixedPanels.includes(openSabotagePanelId))),
+  );
+
+  useEffect(() => {
+    if (screen === 'menu' || screen === 'dropship') {
+      amongAudio.setMusicMode('lobby', false);
+      amongAudio.setDuckChannel('task_modal', null, 250);
+      amongAudio.setDuckChannel('kill_cutscene', null, 250);
+      amongAudio.setDuckChannel('meeting_splash', null, 250);
+      amongAudio.setDuckChannel('ejection', null, 250);
+      amongAudio.setDuckChannel('role_reveal', null, 250);
+      return;
+    }
+
+    if (!viewPhase) return;
+
+    if (viewPhase === 'role_reveal') {
+      // 1.1s lobby -> explore crossfade under the ŞŞŞT! duck
+      amongAudio.setMusicMode('explore', false);
+    } else if (viewPhase === 'playing') {
+      amongAudio.startAmbience();
+      if (hasSabotage) {
+        amongAudio.setMusicMode('crisis', sabotageUrgent);
+      } else {
+        amongAudio.setMusicMode('explore', false);
+      }
+    } else if (viewPhase === 'meeting') {
+      // Hold off switching to bgm_meeting until the 1.85s report/emergency splash finishes
+      if (!isMeetingSplash) {
+        amongAudio.setMusicMode('meeting', meetingUrgent);
+      }
+    } else if (viewPhase === 'ejecting') {
+      // Keep low ducked background ambience beneath airlock vacuum & typewriter ticks
+      amongAudio.stopAmbience();
+    } else if (viewPhase === 'game_over') {
+      // Transition cleanly into calm lobby ambience underneath victory/defeat fanfare duck
+      amongAudio.stopAmbience();
+      amongAudio.setMusicMode('lobby', false);
+    }
+  }, [screen, viewPhase, hasSabotage, sabotageUrgent, meetingUrgent, isMeetingSplash]);
+
+  // === DYNAMIC DUCKING FOR CINEMATICS & INTERACTIVE CONSOLES ===
+  useEffect(() => {
+    amongAudio.setDuckChannel('kill_cutscene', activeKillCutscene ? 0.15 : null, 600);
+    return () => amongAudio.setDuckChannel('kill_cutscene', null, 600);
+  }, [activeKillCutscene]);
+
+  useEffect(() => {
+    amongAudio.setDuckChannel('meeting_splash', isMeetingSplash ? 0.12 : null, 350);
+    return () => amongAudio.setDuckChannel('meeting_splash', null, 350);
+  }, [isMeetingSplash]);
+
+  useEffect(() => {
+    const isEjecting = screen === 'game' && viewPhase === 'ejecting';
+    amongAudio.setDuckChannel('ejection', isEjecting ? 0.16 : null, 550);
+    return () => amongAudio.setDuckChannel('ejection', null, 550);
+  }, [screen, viewPhase]);
+
+  useEffect(() => {
+    const isRoleReveal = screen === 'game' && viewPhase === 'role_reveal';
+    amongAudio.setDuckChannel('role_reveal', isRoleReveal ? 0.18 : null, 550);
+    return () => amongAudio.setDuckChannel('role_reveal', null, 550);
+  }, [screen, viewPhase]);
+
+  useEffect(() => {
+    amongAudio.setDuckChannel('task_modal', isTaskConsoleOpen ? 0.72 : null, 350);
+    return () => amongAudio.setDuckChannel('task_modal', null, 350);
+  }, [isTaskConsoleOpen]);
+
   // Main 60 FPS Simulation + Render + 30 Hz MP Broadcast + Failover Checkpoint + Live Footsteps & Music
   useEffect(() => {
     if (screen !== 'game') return;
@@ -1093,29 +1188,6 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
 
       const curView = viewRef.current;
       if (curView) {
-        // 4-State Dynamic Tension Music + Ship Ambience
-        if (curView.phase === 'playing') {
-          amongAudio.startAmbience();
-          if (curView.sabotage) {
-            const urgent =
-              curView.sabotage.deadlineAt !== null &&
-              curView.sabotage.deadlineAt - curView.simTime <= 15;
-            amongAudio.setMusicMode('crisis', urgent);
-          } else {
-            amongAudio.setMusicMode('explore', false);
-          }
-        } else if (curView.phase === 'meeting') {
-          const urgent = Boolean(
-            curView.meeting && curView.meeting.votingEndsAt - curView.simTime <= 10,
-          );
-          amongAudio.setMusicMode('meeting', urgent);
-        } else if (curView.phase === 'game_over' || curView.phase === 'ejecting') {
-          amongAudio.setMusicMode('none');
-          amongAudio.stopAmbience();
-        } else {
-          amongAudio.setMusicMode('none');
-        }
-
         // Live Footsteps (self + audible nearby walking players within <320px; ghosts are completely silent!)
         if (curView.phase === 'playing') {
           const localA = curView.actors.find((a) => a.id === curView.myId);
