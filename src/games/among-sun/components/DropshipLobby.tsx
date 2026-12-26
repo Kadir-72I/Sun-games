@@ -385,7 +385,9 @@ export const DropshipLobby: React.FC<DropshipLobbyProps> = ({
         const spawnElapsed = simTime - a.spawnedAt;
         if (spawnElapsed >= 0 && !a.beamSoundPlayed) {
           a.beamSoundPlayed = true;
-          amongAudio.playDropshipBeam();
+          if (a.isHuman && !a.isMe) {
+            amongAudio.playDropshipBeam();
+          }
         }
 
         // Initial beam-in & bench hop-out (ONLY runs once per newly arrived actor!)

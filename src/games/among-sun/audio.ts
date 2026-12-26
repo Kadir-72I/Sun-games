@@ -19,6 +19,15 @@ class AmongSunAudio {
   private musicTimer: number | null = null;
   private musicNextNoteTime = 0;
   private musicStep = 0;
+  private lastUiSoundAt: Record<string, number> = {};
+
+  private canPlayThrottled(key: string, minIntervalMs: number): boolean {
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const prev = this.lastUiSoundAt[key] ?? -Infinity;
+    if (nowMs - prev < minIntervalMs) return false;
+    this.lastUiSoundAt[key] = nowMs;
+    return true;
+  }
 
   private ensureSfxBus(ctx: AudioContext): { dry: AudioNode; wet: AudioNode | null } | null {
     const out = coreAudio.getSfxNode();
@@ -643,6 +652,7 @@ class AmongSunAudio {
   }
 
   playDropshipBeam() {
+    if (!this.canPlayThrottled('dropship_beam', 240)) return;
     this.playTone(280, 960, 0.26, 'sine', 0.11, 0, true);
     this.playTone(420, 1280, 0.22, 'triangle', 0.07, 0.06, true);
   }
@@ -691,6 +701,7 @@ class AmongSunAudio {
   }
 
   playChatPop() {
+    if (!this.canPlayThrottled('chat_pop', 200)) return;
     this.playTone(580, 760, 0.055, 'sine', 0.07);
   }
 
@@ -767,6 +778,7 @@ class AmongSunAudio {
   }
 
   playClick() {
+    if (!this.canPlayThrottled('ui_click', 180)) return;
     // Crisp damped glass/console micro-click
     this.playNoise(0.018, 'bandpass', 2600, 2.6, 0.045, 0, 1400);
     this.playWarmSynth(640, 510, 0.035, 'sine', 0.04, 0, 1800, 800, false);

@@ -85,7 +85,7 @@ export function reconcileDropshipActors(
       return existing;
     }
 
-    if (!isInitial && !spec.isMe) {
+    if (!isInitial && spec.isHuman && !spec.isMe) {
       newlyArrivedName = spec.name;
     }
 
@@ -96,6 +96,8 @@ export function reconcileDropshipActors(
     const spawnDelay = remote ? -2 : isInitial ? idx * 0.16 : 0.03;
     const landX = spec.isMe ? 460 : remote ? remote.x : seat.x;
     const landY = spec.isMe ? 292 : remote ? remote.y : seat.hopY;
+    // Play join chime ONLY when a new real human joins an already-open lobby (never on mount/return/bots!)
+    const shouldPlayJoinBeam = !isInitial && spec.isHuman && !spec.isMe && !remote;
 
     return {
       ...spec,
@@ -116,7 +118,7 @@ export function reconcileDropshipActors(
       spawnedAt: nowSim + spawnDelay,
       seatX: seat.x,
       seatY: seat.y,
-      beamSoundPlayed: Boolean(remote),
+      beamSoundPlayed: !shouldPlayJoinBeam,
     };
   });
 

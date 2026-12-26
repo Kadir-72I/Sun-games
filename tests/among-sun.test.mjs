@@ -13,6 +13,14 @@ import {
 } from '../src/games/among-sun/map.ts';
 import { computeVisibilityPolygon, hasLineOfSight } from '../src/games/among-sun/visibility.ts';
 import { AMONG_PETS, AMONG_SKINS } from '../src/games/among-sun/constants.ts';
+import {
+  applyClaimToBotBrains,
+  MAX_BOT_MESSAGES_PER_MEETING,
+  parseFreeChatForBots,
+  queueBotReply,
+  recordBotSentMeetingMessage,
+  resetBotForMeeting,
+} from '../src/games/among-sun/botAi.ts';
 import { PetFollowerTracker } from '../src/games/among-sun/cosmeticsRenderer.ts';
 import { reconcileDropshipActors } from '../src/games/among-sun/dropshipState.ts';
 import { computeAmongCameraZoom, screenToWorldAmong } from '../src/games/among-sun/renderer.ts';
@@ -1050,4 +1058,163 @@ test('Server mpCommon parseClientMessage accepts dropship_pose, host_checkpoint,
 
   const rtcMsg = parseClientMessage(JSON.stringify({ type: 'rtc_signal', toId: 'p2', payload: {} }));
   assert.equal(rtcMsg?.type, 'rtc_signal');
+});
+
+test('Meeting bot deduplication blocks duplicate text, duplicate (intent, target), and respects per-meeting quota', () => {
+  const sim = new AmongSunSimulation({
+    humans: [{ id: 'p1', name: 'Kaptan', colorId: 'blue', hatId: 'none' }],
+    settings: { maxPlayers: 6, impostorCount: 1, discussionSec: 15, votingSec: 20 },
+    forcedRoleForFirstHuman: 'crewmate',
+  });
+  advance(sim, 4);
+  const bot = sim.actors.find((a) => a.isBot && a.alive);
+  assert.ok(bot);
+  const brain = sim.getBrain(bot.id);
+  assert.ok(brain);
+  resetBotForMeeting(brain, 10, 15, 0);
+
+  // First queue of support:targetA succeeds; duplicate intent OR duplicate text is rejected!
+  assert.equal(queueBotReply(brain, 10, 'Katılıyorum, Nova şüpheli!', 2, 'support:targetA'), true);
+  assert.equal(queueBotReply(brain, 10.5, 'Nova bence de şüpheli!', 2, 'support:targetA'), false);
+  assert.equal(queueBotReply(brain, 10.5, 'Katılıyorum, Nova şüpheli!', 2, 'support:targetB'), false);
+
+  // Mark sent, then verify neither exact text nor same (intent, target) can ever be re-queued!
+  const [sent] = brain.pendingReplies.splice(0, 1);
+  recordBotSentMeetingMessage(brain, sent.intentKey, sent.text, 12);
+  assert.equal(queueBotReply(brain, 15, 'Nova yine şüpheli!', 2, 'support:targetA'), false);
+  assert.equal(queueBotReply(brain, 15, 'Katılıyorum, Nova şüpheli!', 2, 'other_intent'), false);
+
+  // Enforce MAX_BOT_MESSAGES_PER_MEETING hard cap
+  for (let i = 0; i < MAX_BOT_MESSAGES_PER_MEETING + 2; i++) {
+    if (queueBotReply(brain, 20 + i * 6, `Farklı mesaj ${i}`, 1, `unique_intent_${i}`)) {
+      const [m] = brain.pendingReplies.splice(0, 1);
+      recordBotSentMeetingMessage(brain, m.intentKey, m.text, 21 + i * 6);
+    }
+  }
+  assert.equal(brain.meetingMessagesSent, MAX_BOT_MESSAGES_PER_MEETING);
+});
+
+test('Meeting bots NEVER generate self-referencing support or accusation messages mentioning their own name', () => {
+  const sim = new AmongSunSimulation({
+    humans: [{ id: 'p1', name: 'Tara', colorId: 'cyan', hatId: 'none' }],
+    settings: { maxPlayers: 7, impostorCount: 1, discussionSec: 15, votingSec: 20 },
+    forcedRoleForFirstHuman: 'crewmate',
+  });
+  advance(sim, 4);
+
+  // Force a bot to share the exact name 'Tara' to test both ID and name self-reference guards!
+  const crewBots = sim.actors.filter((a) => a.isBot && a.alive && a.team === 'crew');
+  assert.ok(crewBots.length >= 2);
+  const taraBot = crewBots[0];
+  const suspectBot = crewBots[1];
+  taraBot.name = 'Tara';
+
+  const taraBrain = sim.getBrain(taraBot.id);
+  assert.ok(taraBrain);
+  resetBotForMeeting(taraBrain, 10, 15, 0);
+  taraBrain.suspicion[suspectBot.id] = 65;
+  taraBrain.suspicion[taraBot.id] = 80;
+
+  // Attempt claims from both same-ID speaker AND same-name human speaker, AND targeting taraBot itself!
+  for (let i = 0; i < 20; i++) {
+    resetBotForMeeting(taraBrain, 10, 15, 0);
+    taraBrain.suspicion[suspectBot.id] = 65;
+    applyClaimToBotBrains(sim.brains, sim.actors, taraBot.id, 'accuse', suspectBot.id, 10, true);
+    applyClaimToBotBrains(sim.brains, sim.actors, 'p1', 'accuse', suspectBot.id, 10, true);
+    applyClaimToBotBrains(sim.brains, sim.actors, suspectBot.id, 'accuse', taraBot.id, 10, true);
+    for (const r of taraBrain.pendingReplies) {
+      assert.equal(
+        r.text.toLocaleLowerCase('tr').includes('tara'),
+        false,
+        `Bot 'Tara' must NEVER refer to itself in message: "${r.text}"`,
+      );
+    }
+  }
+});
+
+test('Shapeshifter double-copy warning slashes cloned innocent suspicion by 60% and biases bots to Skip', () => {
+  const sim = new AmongSunSimulation({
+    humans: [{ id: 'p1', name: 'MasumKlon', colorId: 'green', hatId: 'none' }],
+    settings: { maxPlayers: 6, impostorCount: 1, discussionSec: 2, votingSec: 15, enableShapeshifter: true },
+    forcedRoleForFirstHuman: 'crewmate',
+  });
+  advance(sim, 4);
+
+  const human = sim.getActor('p1');
+  const crewBots = sim.actors.filter((a) => a.isBot && a.alive && a.team === 'crew');
+  assert.ok(human && crewBots.length >= 2);
+
+  // Start emergency meeting
+  sim.emergencyCooldownUntil = 0;
+  human.x = 1330;
+  human.y = 215;
+  sim.applyAction(human.id, { type: 'call_emergency' });
+  assert.equal(sim.phase, 'meeting');
+
+  // Give crewBot[1] strong visual-eyewitness suspicion (80) on human (as if disguised Shifter framed human)
+  const warnerBot = crewBots[0];
+  const witnessBot = crewBots[1];
+  const witnessBrain = sim.getBrain(witnessBot.id);
+  assert.ok(witnessBrain);
+  witnessBrain.suspicion[human.id] = 80;
+  witnessBrain.sawKillTargetIds.add(human.id);
+
+  // warnerBot announces double-copy Shapeshifter sighting in meeting chat!
+  parseFreeChatForBots(
+    sim.brains,
+    sim.actors,
+    warnerBot.id,
+    `DİKKAT! Aynı anda iki tane ${human.name} gördüm! Kesin Şekil Değiştiren var, hemen körlemesine oy vermeyelim!`,
+    sim.simTime,
+    true,
+    true,
+    sim.settings,
+  );
+
+  // Suspicion on cloned innocent MUST drop ~60% (from 80 -> 32), NEVER rise from 'kesin'!
+  assert.equal(witnessBrain.shapeshifterWarnedInMeeting, true);
+  assert.equal(witnessBrain.shapeshiftedTargetIdsInMeeting.has(human.id), true);
+  assert.ok(
+    witnessBrain.suspicion[human.id] <= 36,
+    `Expected suspicion on cloned innocent to drop ~60% (<=36), got ${witnessBrain.suspicion[human.id]}`,
+  );
+
+  // Advance to voting & confirm witnessBot votes 'skip' rather than blindly ejecting the cloned innocent!
+  witnessBrain.meetingVoteAt = sim.simTime + 2.1;
+  advance(sim, 2.5);
+  assert.equal(sim.meeting?.votes[witnessBot.id], 'skip');
+});
+
+test('Dropship initial mount and filler bots do NOT burst join beam sounds; only late human joins chime', () => {
+  const specs = [
+    { id: 'me', name: 'Astronot', colorId: 'green', hatId: 'none', skinId: 'none', petId: 'none', isMe: true, isHuman: true },
+    { id: 'ds_bot_0', name: 'Nova', colorId: 'cyan', hatId: 'none', skinId: 'none', petId: 'none', isMe: false, isHuman: false },
+    { id: 'ds_bot_1', name: 'Komet', colorId: 'red', hatId: 'none', skinId: 'none', petId: 'none', isMe: false, isHuman: false },
+  ];
+  const initial = reconcileDropshipActors([], specs, 0, true, {});
+  for (const a of initial.actors) {
+    assert.equal(a.beamSoundPlayed, true, `Initial actor ${a.id} must NOT fire join sound burst`);
+  }
+
+  // Adding another filler bot while open stays silent
+  const withBot = reconcileDropshipActors(
+    initial.actors,
+    [...specs, { id: 'ds_bot_2', name: 'Valkir', colorId: 'yellow', hatId: 'none', skinId: 'none', petId: 'none', isMe: false, isHuman: false }],
+    5,
+    false,
+    {},
+  );
+  assert.equal(withBot.newlyArrivedName, null);
+  assert.equal(withBot.actors.find((a) => a.id === 'ds_bot_2')?.beamSoundPlayed, true);
+
+  // A new real human joining an already-open room gets ONE clean beam chime + toast!
+  const withHuman = reconcileDropshipActors(
+    withBot.actors,
+    [...specs, { id: 'p_new', name: 'Kuzey', colorId: 'orange', hatId: 'none', skinId: 'none', petId: 'none', isMe: false, isHuman: true }],
+    12,
+    false,
+    {},
+  );
+  assert.equal(withHuman.newlyArrivedName, 'Kuzey');
+  assert.equal(withHuman.actors.find((a) => a.id === 'p_new')?.beamSoundPlayed, false);
 });

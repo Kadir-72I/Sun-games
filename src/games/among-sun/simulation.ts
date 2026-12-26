@@ -587,7 +587,7 @@ export class AmongSunSimulation {
         return;
       }
 
-      const minChatGap = this.settings.discussionSec <= 5 ? 0.15 : 2.65;
+      const minChatGap = this.settings.discussionSec <= 5 ? 0.15 : 4.5;
       for (const a of this.actors) {
         if (!this.isBotControlled(a)) continue;
         const brain = this.brains.get(a.id);
@@ -1656,7 +1656,7 @@ export class AmongSunSimulation {
         const botMsgCount = this.meeting.chat.filter(
           (m) => m.fromId !== 'system' && this.getActor(m.fromId) && this.isBotControlled(this.getActor(m.fromId)!),
         ).length;
-        const allowDebateReplies = !this.isBotControlled(actor) || botMsgCount < 14;
+        const allowDebateReplies = !this.isBotControlled(actor) || botMsgCount < 10;
         parseFreeChatForBots(
           this.brains,
           this.actors,

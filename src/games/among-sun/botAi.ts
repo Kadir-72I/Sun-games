@@ -105,24 +105,46 @@ export interface BotBrain {
   clearedVisualTasks: Map<string, TaskKind>;
   jesterBaitIds: Set<string>;
   duplicateSightingName: string | null;
+  duplicateSightingActorId: string | null;
+  shapeshifterWarnedInMeeting: boolean;
+  shapeshiftedTargetIdsInMeeting: Set<string>;
+  hardNonVisualEvidenceIds: Set<string>;
   lastObservedTaskWatch: Map<string, { startedAt: number; totalTasksAtStart: number; stationX: number; stationY: number }>;
   flaggedFakeTaskIds: Set<string>;
   suspicion: Record<string, number>;
   claimedRoomsInMeeting: Map<string, string>;
+  sentInMeeting: Set<string>;
+  meetingMessagesSent: number;
+  meetingLastSentAt: number;
   meetingSpoke: boolean;
   meetingSpeakAt: number;
   meetingVoteAt: number;
   meetingVoted: boolean;
   pendingReportAt: number | null;
-  pendingReplies: { text: string; speakAt: number }[];
+  pendingReplies: { text: string; speakAt: number; intentKey: string }[];
   defendedCount: number;
   lastReplyAt: number;
   deductionEvaluatedAt: number;
   detectiveLeadLine: string | null;
 }
 
+export const MAX_BOT_MESSAGES_PER_MEETING = 3;
+
 function isBotControlled(actor: AmongActor, botTakeoverIds?: Set<string>): boolean {
   return actor.isBot || Boolean(botTakeoverIds?.has(actor.id));
+}
+
+function isSameIdentity(a: AmongActor, b?: AmongActor | null): boolean {
+  if (!b) return false;
+  if (a.id === b.id) return true;
+  const na = normalizeTurkish(a.name);
+  const nb = normalizeTurkish(b.name);
+  return na.length > 0 && na === nb;
+}
+
+function formatVocative(bot: AmongActor, speaker?: AmongActor): string {
+  if (!speaker || isSameIdentity(bot, speaker)) return '';
+  return ` ${speaker.name}`;
 }
 
 function pickOne<T>(items: readonly T[]): T {
@@ -197,16 +219,53 @@ function visualTaskProofText(kind?: TaskKind): string {
   return "Revir'de sağlık taraması yaptı";
 }
 
+export function hasBotSentMeetingMessage(
+  brain: BotBrain,
+  intentKey: string,
+  text: string,
+): boolean {
+  const normKey = `txt:${normalizeTurkish(text)}`;
+  if (brain.sentInMeeting.has(intentKey) || brain.sentInMeeting.has(normKey)) {
+    return true;
+  }
+  return brain.pendingReplies.some(
+    (r) => r.intentKey === intentKey || `txt:${normalizeTurkish(r.text)}` === normKey,
+  );
+}
+
+export function recordBotSentMeetingMessage(
+  brain: BotBrain,
+  intentKey: string,
+  text: string,
+  simTime: number,
+): void {
+  brain.sentInMeeting.add(intentKey);
+  brain.sentInMeeting.add(`txt:${normalizeTurkish(text)}`);
+  brain.meetingMessagesSent += 1;
+  brain.meetingLastSentAt = simTime;
+  brain.lastReplyAt = simTime;
+}
+
 export function queueBotReply(
   brain: BotBrain,
   simTime: number,
   text: string,
   delaySec: number,
-): void {
-  if (!text || brain.defendedCount >= 4 || brain.pendingReplies.length >= 2) return;
-  if (brain.pendingReplies.some((r) => r.text === text)) return;
+  intentKey = 'reply',
+): boolean {
+  const clean = text.trim();
+  if (!clean) return false;
+  if (
+    brain.meetingMessagesSent + brain.pendingReplies.length >= MAX_BOT_MESSAGES_PER_MEETING ||
+    brain.defendedCount >= MAX_BOT_MESSAGES_PER_MEETING ||
+    brain.pendingReplies.length >= 2
+  ) {
+    return false;
+  }
+  if (hasBotSentMeetingMessage(brain, intentKey, clean)) return false;
   brain.defendedCount += 1;
-  brain.pendingReplies.push({ text, speakAt: simTime + delaySec });
+  brain.pendingReplies.push({ text: clean, speakAt: simTime + delaySec, intentKey });
+  return true;
 }
 
 export function createBotBrain(simTime: number, seedIndex = 0): BotBrain {
@@ -249,10 +308,17 @@ export function createBotBrain(simTime: number, seedIndex = 0): BotBrain {
     clearedVisualTasks: new Map(),
     jesterBaitIds: new Set(),
     duplicateSightingName: null,
+    duplicateSightingActorId: null,
+    shapeshifterWarnedInMeeting: false,
+    shapeshiftedTargetIdsInMeeting: new Set(),
+    hardNonVisualEvidenceIds: new Set(),
     lastObservedTaskWatch: new Map(),
     flaggedFakeTaskIds: new Set(),
     suspicion: {},
     claimedRoomsInMeeting: new Map(),
+    sentInMeeting: new Set(),
+    meetingMessagesSent: 0,
+    meetingLastSentAt: -999,
     meetingSpoke: false,
     meetingSpeakAt: 0,
     meetingVoteAt: 0,
@@ -260,7 +326,7 @@ export function createBotBrain(simTime: number, seedIndex = 0): BotBrain {
     pendingReportAt: null,
     pendingReplies: [],
     defendedCount: 0,
-    lastReplyAt: 0,
+    lastReplyAt: -999,
     deductionEvaluatedAt: -1,
     detectiveLeadLine: null,
   };
@@ -274,6 +340,10 @@ export function clearRoundWitnessReports(brain: BotBrain): void {
   brain.sightings.clear();
   brain.timeline = [];
   brain.duplicateSightingName = null;
+  brain.duplicateSightingActorId = null;
+  brain.shapeshifterWarnedInMeeting = false;
+  brain.shapeshiftedTargetIdsInMeeting.clear();
+  brain.hardNonVisualEvidenceIds.clear();
   brain.lastObservedTaskWatch.clear();
   brain.flaggedFakeTaskIds.clear();
   brain.activeTaskId = null;
@@ -315,8 +385,16 @@ export function resetBotForMeeting(
   brain.meetingVoted = false;
   brain.pendingReplies = [];
   brain.claimedRoomsInMeeting.clear();
+  brain.sentInMeeting.clear();
+  brain.meetingMessagesSent = 0;
+  brain.meetingLastSentAt = -999;
+  brain.shapeshifterWarnedInMeeting = Boolean(brain.duplicateSightingActorId);
+  brain.shapeshiftedTargetIdsInMeeting.clear();
+  if (brain.duplicateSightingActorId) {
+    brain.shapeshiftedTargetIdsInMeeting.add(brain.duplicateSightingActorId);
+  }
   brain.defendedCount = 0;
-  brain.lastReplyAt = 0;
+  brain.lastReplyAt = -999;
   brain.deductionEvaluatedAt = -1;
   brain.detectiveLeadLine = null;
 
@@ -330,17 +408,17 @@ export function resetBotForMeeting(
   } else if (hasUrgentReport) {
     brain.meetingSpeakAt = simTime + 3.0 + Math.random() * 1.1;
   } else {
-    const baseDelay = 3.8 + botIndex * 3.1;
-    const jitter = Math.random() * 1.4;
+    const baseDelay = 4.5 + botIndex * 4.6;
+    const jitter = Math.random() * 1.6;
     const personalityShift =
       brain.personality === 'aggressive' || brain.personality === 'anxious'
         ? -0.6
         : brain.personality === 'calm'
-          ? 1.1
+          ? 1.2
           : 0;
-    const maxWindow = Math.max(8, discussionSec + 10);
+    const maxWindow = Math.max(10, discussionSec + 12);
     brain.meetingSpeakAt =
-      simTime + Math.min(maxWindow, Math.max(3.6, baseDelay + jitter + personalityShift));
+      simTime + Math.min(maxWindow, Math.max(4.0, baseDelay + jitter + personalityShift));
   }
 
   const voteSpread = isFastTest ? 3.2 : 11.5;
@@ -452,13 +530,15 @@ function buildDefenseLine(
   kind: 'accuse' | 'vent' | 'question' | 'vouch',
 ): string {
   const room = brain.lastRoomName || 'Kafeterya';
-  const spName = speaker?.name ?? 'Dostum';
+  const safeSpeaker = speaker && !isSameIdentity(bot, speaker) ? speaker : undefined;
+  const spName = safeSpeaker?.name ?? '';
+  const spVoc = spName ? ` ${spName}` : '';
   const recentSight = Array.from(brain.sightings.values())
     .filter(
       (s) =>
         s.targetId !== bot.id &&
-        s.targetId !== speaker?.id &&
-        actors.some((a) => a.alive && a.id === s.targetId),
+        s.targetId !== safeSpeaker?.id &&
+        actors.some((a) => a.alive && a.id === s.targetId && !isSameIdentity(bot, a)),
     )
     .sort((a, b) => b.at - a.at)[0];
   const witnessHint = recentSight
@@ -470,31 +550,31 @@ function buildDefenseLine(
   if (bot.role === 'jester') {
     if (kind === 'vouch') {
       return pickOne([
-        `Yani evet, temizim sayılır... galiba.`,
-        `Sağ ol ${spName} ama bana o kadar da kefil olma istersen.`,
+        'Yani evet, temizim sayılır... galiba.',
+        `Sağ ol${spVoc} ama bana o kadar da kefil olma istersen.`,
       ]);
     }
     if (kind === 'question') {
       return pickOne([
         `Şey... ${roomWasIn(room)} ama tam ne yaptığımı sorma, biraz kafam karıştı.`,
-        `Koridorda dolanıyordum işte ${spName}, görev paneli açılmadı sanki.`,
-        `Benim bulunduğum yerde kimse yoktu, isterseniz şüphelenebilirsiniz.`,
+        `Koridorda dolanıyordum işte${spVoc}, görev paneli açılmadı sanki.`,
+        'Benim bulunduğum yerde kimse yoktu, isterseniz şüphelenebilirsiniz.',
       ]);
     }
     return pickOne([
-      `Ne yani hemen beni mi suçluyorsunuz?! İsterseniz atın da görün o zaman!`,
-      `Ben hiçbir şey yapmadım... ya da gördüğün şey düşündüğün gibi değil ${spName}.`,
-      `Kanıtın yok ama bana oy verecekseniz verin, uğraşamayacağım.`,
+      'Ne yani hemen beni mi suçluyorsunuz?! İsterseniz atın da görün o zaman!',
+      `Ben hiçbir şey yapmadım... ya da gördüğün şey düşündüğün gibi değil${spVoc}.`,
+      'Kanıtın yok ama bana oy verecekseniz verin, uğraşamayacağım.',
     ]);
   }
 
   if (kind === 'vouch') {
     return pickOne([
-      `Sağ ol ${spName}, gerçekten temizim — sonraki tur beraber gezelim.`,
-      `Teşekkürler ${spName}, ikimiz birbirimizi kollayalım.`,
-      `Aynen öyle ${spName}, sadece görevlerimi yapıyorum.`,
-      `Eyvallah ${spName}, ben de sana güveniyorum.`,
-      `Harika, en azından birbirimizden eminiz ${spName}!`,
+      `Sağ ol${spVoc}, gerçekten temizim — sonraki tur beraber gezelim.`,
+      `Teşekkürler${spVoc}, ikimiz birbirimizi kollayalım.`,
+      `Aynen öyle${spVoc}, sadece görevlerimi yapıyorum.`,
+      `Eyvallah${spVoc}, ben de sana güveniyorum.`,
+      `Harika, en azından birbirimizden eminiz${spVoc}!`,
     ]);
   }
 
@@ -503,15 +583,15 @@ function buildDefenseLine(
       if (brain.personality === 'detective' || brain.personality === 'observer') {
         return pickOne([
           `En son ${roomWasIn(room)} (${completedTaskCount} görev bitti). ${recentSight ? `${recentSight.displayName} de ${roomIn(recentSight.roomName)} görünüyordu.` : 'Etrafta garip biri yoktu.'}`,
-          `${roomWasIn(room)}, koridorları kontrol ediyordum. ${spName}, sen neredeydin?`,
+          `${roomWasIn(room)}, koridorları kontrol ediyordum.${spName ? ` ${spName}, sen neredeydin?` : ' Siz neredeydiniz?'}`,
           `Ben ${roomWasIn(room)}, ${witnessHint}. Cesede en yakın kim vardı bakalım.`,
         ]);
       }
       if (brain.personality === 'anxious') {
         return pickOne([
           `Yemin ederim ${roomWasIn(room)}, ışıklar kesildiğinden beri tedirginim zaten!`,
-          `${roomWasIn(room)} ${spName}, kimseyi takip etmedim! ${recentSight ? `${recentSight.displayName} geçti yanımdan.` : ''}`.trim(),
-          `Kendi görevimi bitirmeye çalışıyordum (${room}), lütfen bana yüklenmeyin!`,
+          `${roomWasIn(room)}${spVoc}, kimseyi takip etmedim!${recentSight ? ` ${recentSight.displayName} geçti yanımdan.` : ''}`,
+          `Kendi görevimi bitirmeye çalışıyordum, ${roomWasIn(room)}; lütfen bana yüklenmeyin!`,
         ]);
       }
       return pickOne([
@@ -521,7 +601,7 @@ function buildDefenseLine(
           : `${roomWasIn(room)}, etrafta pek kimse yoktu.`,
         `Kendi görevlerimle uğraşıyordum, az önce ${roomFrom(room)} çıktım.`,
         `Ben masumum, ${roomWasIn(room)} ve ${witnessHint}.`,
-        `${roomWasIn(room)}. Senin konumun neresiydi ${spName}?`,
+        `${roomWasIn(room)}. Senin konumun neresiydi${spVoc}?`,
       ]);
     }
     // Impostor calm alibi bluff
@@ -530,10 +610,10 @@ function buildDefenseLine(
       recentSight
         ? `${roomWasIn(room)}, ${recentSight.displayName} de ${roomIn(recentSight.roomName)} dolaşıyordu.`
         : `${roomWasIn(room)}, cesede oldukça uzaktaydım.`,
-      `Görev panelindeydim, az önce ${roomFrom(room)} çıktım ${spName}.`,
-      `Normal görevlerimi yapıyorum ${spName}, neden özellikle bana sordun?`,
+      `Görev panelindeydim, az önce ${roomFrom(room)} çıktım${spVoc}.`,
+      `Normal görevlerimi yapıyorum${spVoc}, neden özellikle bana sordun?`,
       `${roomWasIn(room)}, başka biri de yakından geçti sanki.`,
-      `Ben temizim ${spName}, asıl senin kimi gördüğünü merak ettim.`,
+      `Ben temizim${spVoc}, asıl senin kimi gördüğünü merak ettim.`,
     ]);
   }
 
@@ -541,66 +621,88 @@ function buildDefenseLine(
   if (bot.team === 'crew') {
     if (kind === 'vent' && bot.role === 'engineer') {
       return pickOne([
-        `Durun! Ben MÜHENDİSİM, havalandırmayı görev için kullanabiliyorum!`,
-        `Sakin olun, ben Mühendisim! Menfezden çıkınca hemen Sahtekâr sanmayın.`,
-        `Doğru gördün ${spName} ama ben Mühendisim, rolüm gereği havalandırma kullanabiliyorum!`,
-        `Beni atmayın! Mühendis olduğum için havalandırmaya girdim, kesinlikle Mürettebatım!`,
+        'Durun! Ben MÜHENDİSİM, havalandırmayı görev için kullanabiliyorum!',
+        'Sakin olun, ben Mühendisim! Menfezden çıkınca hemen Sahtekâr sanmayın.',
+        `Doğru gördün${spVoc} ama ben Mühendisim, rolüm gereği havalandırma kullanabiliyorum!`,
+        'Beni atmayın! Mühendis olduğum için havalandırmaya girdim, kesinlikle Mürettebatım!',
       ]);
     }
     if (kind === 'vent') {
       return pickOne([
-        `Ne havalandırması ${spName}?! Biri benim kılığıma girmiştir, Şekil Değiştiren var!`,
+        `Ne havalandırması${spVoc}?! Biri benim kılığıma girmiştir, Şekil Değiştiren olabilir!`,
         `İmkânsız! Ben ${roomWasIn(room)}, havalandırmadan çıkan ben değildim!`,
-        `Kesinlikle ben değildim ${spName}, Şekil Değiştiren beni taklit etmiş olmalı!`,
-        `Yanlış gördün ${spName}, ben görev yapıyordum! Havalandırma kullanmadım.`,
+        `Kesinlikle ben değildim${spVoc}, biri benim kılığıma girmiş olmalı!`,
+        `Yanlış gördün${spVoc}, ben görev yapıyordum! Havalandırma kullanmadım.`,
         `Bir dakika, o sırada ${roomWasIn(room)} — ${witnessHint}!`,
       ]);
     }
     if (brain.personality === 'aggressive') {
       return pickOne([
-        `Ne alaka ${spName}?! Ben ${roomWasIn(room)}, asıl sen hedef saptırıyorsun!`,
-        `Boşuna suçlama ${spName}! Kanıtın yok, ${completedTaskCount} görev bitirdim bile!`,
-        `Beni atarsanız sonraki tur ilk ${spName} fırlatılsın, ben kesin temizim!`,
+        `Beni boşuna suçluyorsunuz, ${roomIn(room)} görevdeydim!`,
+        recentSight
+          ? `${recentSight.displayName} ile beraberdik, ona sorabilirsiniz!`
+          : `Boşuna suçlama${spVoc}! Kanıtın yok, ${completedTaskCount} görev bitirdim bile!`,
+        spName
+          ? `Asıl şüpheli ${spName}, dikkat dağıtıyor!`
+          : `Ne alaka?! Ben ${roomWasIn(room)}, boşuna dikkat dağıtmayın!`,
       ]);
     }
     if (brain.personality === 'anxious') {
       return pickOne([
-        `Hayır ben değilim! Yemin ederim ${roomWasIn(room)}, lütfen boşuna atmayın!`,
+        `Hayır, ben değilim! Yemin ederim ${roomWasIn(room)}, lütfen boşuna atmayın!`,
         `Neden hep ben şüpheli oluyorum?! ${roomIn(room)} ${witnessHint}!`,
-        `Şekil Değiştiren benim kılığıma girmiş olabilir ${spName}, gerçekten masumum!`,
+        `Beni boşuna suçluyorsunuz, ${roomIn(room)} görevdeydim! Gerçekten masumum!`,
       ]);
     }
     return pickOne([
-      `Hayır, kesinlikle ben değilim! ${roomIn(room)} görev yapıyordum!`,
+      `Beni boşuna suçluyorsunuz, ${roomIn(room)} görevdeydim!`,
       `Beni boşuna atmayın, ben Mürettebatım! ${completedTaskCount} görev bitirdim bile.`,
-      `${spName} yanlış görüyorsun! Biri kılığıma girmiş olabilir, Şekil Değiştiren'i unutmayın.`,
-      `Ben olsam neden buraya geleyim? ${roomIn(room)} ${witnessHint}.`,
-      `Kanıtın olmadan suçlama ${spName}! Beni atarsanız Sahtekâr kazanacak.`,
-      `Durun hemen oy vermeyin! ${spName}, beni tam nerede ve kiminle gördün?`,
-      `Eğer beni atarsanız sonraki tur ${spName} kontrol edilsin, ben temizim!`,
+      recentSight
+        ? `${recentSight.displayName} ile beraberdik, ona sorabilirsiniz.`
+        : `Ben olsam neden buraya geleyim? ${roomIn(room)} ${witnessHint}.`,
+      `Kanıtın olmadan suçlama${spVoc}! Beni atarsanız Sahtekâr kazanır.`,
+      spName
+        ? `Durun hemen oy vermeyin! ${spName}, beni tam nerede ve kiminle gördün?`
+        : 'Durun hemen oy vermeyin! Beni tam nerede gördünüz?',
+      spName
+        ? `Beni atarsanız hata edersiniz, sonraki tur ${spName} kontrol edilsin!`
+        : `Ben temizim, ${roomIn(room)} görev yapıyordum!`,
     ]);
   }
 
   // Impostor smooth bluff & counter-accusation!
   if (kind === 'vent') {
     return pickOne([
-      `Abartma ${spName}, ben Mühendisim! Havalandırmadan kestirme geçtim.`,
-      `Ne?! Ben menfez falan kullanmadım, Şekil Değiştiren benim kılığıma girmiştir!`,
-      `${spName} iftira atıyor! O sırada ${roomWasIn(room)}, bence asıl ${spName} Sahtekâr!`,
-      `Yanlış renk gördün ${spName}, beni atarsanız maçı kaybedersiniz.`,
-      `Ben ${roomWasIn(room)}, ${spName} neden sürekli beni hedef alıyor?`,
+      `Abartma${spVoc}, ben Mühendisim! Havalandırmadan kestirme geçtim.`,
+      'Ne?! Ben menfez falan kullanmadım, biri benim kılığıma girmiştir!',
+      spName
+        ? `${spName} iftira atıyor! O sırada ${roomWasIn(room)}, bence asıl ${spName} Sahtekâr!`
+        : `İftira atmayın! O sırada ${roomWasIn(room)}, görev başındaydım!`,
+      `Yanlış renk gördün${spVoc}, beni atarsanız maçı kaybedersiniz.`,
+      spName
+        ? `Ben ${roomWasIn(room)}, ${spName} neden sürekli beni hedef alıyor?`
+        : `Ben ${roomWasIn(room)}, neden hemen beni hedef alıyorsunuz?`,
     ]);
   }
   return pickOne([
-    `Bana iftira atıyorsun ${spName}! Ben ${roomIn(room)} görev başındaydım.`,
-    `Asıl ${spName} çok şüpheli, beni hedef gösterip kendi izini kaybettiriyor!`,
-    `Kesinlikle ben değilim! Şekil Değiştiren varsa benim kılığıma girmiştir.`,
-    `Kanıtın yok ${spName}! Boşuna beni atıp Sahtekâra maçı vermeyin.`,
-    `Çok garip ${spName}, ben ${roomIn(room)} ${witnessHint}. Bence sen kendin Sahtekârsın!`,
-    `Ben temizim arkadaşlar, ${spName} kendi yaptığı suçu bana atmaya çalışıyor!`,
-    `Bana inanmıyorsanız atın ama sonra ${spName} Sahtekâr çıkınca pişman olursunuz.`,
-    `Bu tur beni atmak büyük hata olur, ${spName} çok aceleci suçluyor!`,
-    `Ben ${roomWasIn(room)}, ${spName} yalan söylüyor. Bence oylar ona gitmeli.`,
+    `Bana iftira atıyorsun${spVoc}! Ben ${roomIn(room)} görev başındaydım.`,
+    spName
+      ? `Asıl şüpheli ${spName}, dikkat dağıtıyor!`
+      : `Beni boşuna suçluyorsunuz, ${roomIn(room)} görevdeydim!`,
+    'Kesinlikle ben değilim! Biri benim kılığıma girmiş olabilir.',
+    `Kanıtın yok${spVoc}! Boşuna beni atıp Sahtekâra maçı vermeyin.`,
+    spName
+      ? `Çok garip ${spName}, ben ${roomIn(room)} ${witnessHint}. Bence asıl sen Sahtekârsın!`
+      : `Ben ${roomIn(room)} ${witnessHint}, kesinlikle masumum!`,
+    spName
+      ? `Ben temizim arkadaşlar, ${spName} kendi yaptığı suçu bana atmaya çalışıyor!`
+      : 'Ben temizim arkadaşlar, görevlerimle uğraşıyordum!',
+    spName
+      ? `Bu tur beni atmak büyük hata olur, ${spName} çok aceleci suçluyor!`
+      : 'Bu tur beni atmak büyük hata olur, aceleci karar vermeyin!',
+    spName
+      ? `Ben ${roomWasIn(room)}, ${spName} yalan söylüyor. Bence oylar ona gitmeli.`
+      : `Ben ${roomWasIn(room)}, boşuna bana oy vermeyin.`,
   ]);
 }
 
@@ -644,6 +746,63 @@ function detectMentionedRoom(normText: string): string | null {
   return null;
 }
 
+/**
+ * Applies a reliable Shapeshifter / duplicate-copy warning across all crew bots:
+ * slashes visual-only suspicion on cloned actors by 60% and biases bots toward Skip unless hard evidence exists.
+ */
+export function applyShapeshifterWarningToBots(
+  brains: Map<string, BotBrain>,
+  actors: AmongActor[],
+  speakerId: string,
+  clonedActorIds: string[],
+  simTime = 0,
+  allowReplies = true,
+  botTakeoverIds?: Set<string>,
+): void {
+  const speaker = actors.find((a) => a.id === speakerId);
+  let reacted = 0;
+
+  for (const bot of actors) {
+    if (!isBotControlled(bot, botTakeoverIds) || !bot.alive || bot.team !== 'crew') continue;
+    const brain = brains.get(bot.id);
+    if (!brain) continue;
+
+    brain.shapeshifterWarnedInMeeting = true;
+
+    if (clonedActorIds.length > 0) {
+      for (const clonedId of clonedActorIds) {
+        brain.shapeshiftedTargetIdsInMeeting.add(clonedId);
+        if (!brain.hardNonVisualEvidenceIds.has(clonedId)) {
+          if ((brain.suspicion[clonedId] ?? 0) > 0) {
+            // 60% reduction in visual-eyewitness suspicion on the cloned victim
+            brain.suspicion[clonedId] = Math.round(brain.suspicion[clonedId] * 0.4 * 10) / 10;
+          }
+          brain.sawKillTargetIds.delete(clonedId);
+          brain.sawVentTargetIds.delete(clonedId);
+        }
+      }
+    } else {
+      for (const key of Object.keys(brain.suspicion)) {
+        if (!brain.hardNonVisualEvidenceIds.has(key) && (brain.suspicion[key] ?? 0) > 0) {
+          brain.suspicion[key] = Math.round(brain.suspicion[key] * 0.45 * 10) / 10;
+        }
+      }
+    }
+
+    if (allowReplies && reacted < 1 && !isSameIdentity(bot, speaker)) {
+      const spVoc = formatVocative(bot, speaker);
+      const intentKey = `shapeshifter_warn:${clonedActorIds[0] ?? 'general'}`;
+      const line = pickOne([
+        'Şekil Değiştiren varsa acele etmeyelim, herkes hangi odadaydı tek tek yazsın.',
+        `İyi uyardın${spVoc}, kılık değiştirip tuzak kurmuş olabilirler — kanıt yoksa pas geçelim.`,
+      ]);
+      if (queueBotReply(brain, simTime, line, 2.2 + Math.random() * 1.4, intentKey)) {
+        reacted += 1;
+      }
+    }
+  }
+}
+
 export function applyClaimToBotBrains(
   brains: Map<string, BotBrain>,
   actors: AmongActor[],
@@ -659,7 +818,7 @@ export function applyClaimToBotBrains(
   let debateJumpIns = 0;
 
   for (const bot of actors) {
-    if (!isBotControlled(bot, botTakeoverIds) || !bot.alive || bot.id === speakerId) continue;
+    if (!isBotControlled(bot, botTakeoverIds) || !bot.alive || isSameIdentity(bot, speaker)) continue;
     const brain = brains.get(bot.id);
     if (!brain) continue;
 
@@ -672,16 +831,22 @@ export function applyClaimToBotBrains(
           speakerSight &&
           simTime - speakerSight.at <= 18 &&
           speakerSight.roomName !== claimedRoomName &&
-          speaker
+          speaker &&
+          !isSameIdentity(bot, speaker)
         ) {
           brain.suspicion[speakerId] = (brain.suspicion[speakerId] ?? 0) + 42;
-          debateJumpIns += 1;
-          queueBotReply(
-            brain,
-            simTime,
-            `Bir dakika! ${speaker.name} yalan söylüyor, onu az önce ${roomIn(speakerSight.roomName)} gördüm!`,
-            2.1 + Math.random() * 1.4,
-          );
+          brain.hardNonVisualEvidenceIds.add(speakerId);
+          if (
+            queueBotReply(
+              brain,
+              simTime,
+              `Bir dakika! ${speaker.name} yalan söylüyor, onu az önce ${roomIn(speakerSight.roomName)} gördüm!`,
+              2.1 + Math.random() * 1.4,
+              `alibi_contradict:${speakerId}`,
+            )
+          ) {
+            debateJumpIns += 1;
+          }
           continue;
         }
         if (
@@ -689,17 +854,22 @@ export function applyClaimToBotBrains(
           simTime - speakerSight.at <= 18 &&
           speakerSight.roomName === claimedRoomName &&
           speaker &&
+          !isSameIdentity(bot, speaker) &&
           (brain.suspicion[speakerId] ?? 0) < 35 &&
           Math.random() < 0.55
         ) {
           brain.suspicion[speakerId] = (brain.suspicion[speakerId] ?? 0) - 22;
-          debateJumpIns += 1;
-          queueBotReply(
-            brain,
-            simTime,
-            `Doğruluyorum, ${speaker.name} gerçekten ${roomIn(claimedRoomName)} bulunuyordu.`,
-            2.2 + Math.random() * 1.4,
-          );
+          if (
+            queueBotReply(
+              brain,
+              simTime,
+              `Doğruluyorum, ${speaker.name} gerçekten ${roomIn(claimedRoomName)} bulunuyordu.`,
+              2.2 + Math.random() * 1.4,
+              `alibi_confirm:${speakerId}`,
+            )
+          ) {
+            debateJumpIns += 1;
+          }
           continue;
         }
       }
@@ -718,15 +888,23 @@ export function applyClaimToBotBrains(
     ) {
       const defKind =
         claimKind === 'vent_saw' ? 'vent' : claimKind === 'vouch' ? 'vouch' : 'accuse';
+      const spVoc = formatVocative(bot, speaker);
+      const spLabel = speaker && !isSameIdentity(bot, speaker) ? speaker.name : 'biri';
       const line =
         claimKind === 'kill_saw' && bot.team === 'crew'
           ? pickOne([
-              `NE?! Ben kimseyi öldürmedim ${speaker?.name ?? ''}! Kesin Şekil Değiştiren benim kılığıma girdi!`,
-              `Yeminle ben değildim! Ben ${roomWasIn(brain.lastRoomName)}, ${speaker?.name ?? 'sen'} Şekil Değiştiren'i gördün!`,
-              `Durun hemen atmayın! Ben masumum, ${speaker?.name ?? 'biri'} bana iftira atıyor ya da kılığıma girildi!`,
+              `NE?! Ben kimseyi öldürmedim${spVoc}! Biri benim kılığıma girmiş olmalı!`,
+              `Yeminle ben değildim! Ben ${roomWasIn(brain.lastRoomName)}, ${spLabel === 'biri' ? 'yanlış gördünüz' : `${spLabel} yanlış gördü`}!`,
+              `Durun hemen atmayın! Ben masumum, ${spLabel} bana iftira atıyor ya da kılığıma girildi!`,
             ])
           : buildDefenseLine(bot, brain, speaker, actors, defKind);
-      queueBotReply(brain, simTime, line, 1.4 + Math.random() * 1.2);
+      queueBotReply(
+        brain,
+        simTime,
+        line,
+        1.4 + Math.random() * 1.1,
+        defKind === 'vouch' ? `vouch_thanks:${speakerId}` : `defend:${defKind}`,
+      );
       continue;
     }
 
@@ -740,17 +918,21 @@ export function applyClaimToBotBrains(
       debateJumpIns < 1
     ) {
       const tActor = actors.find((a) => a.id === targetId);
-      if (tActor) {
-        debateJumpIns += 1;
+      if (tActor && !isSameIdentity(bot, tActor)) {
         const proof = visualTaskProofText(brain.clearedVisualTasks.get(targetId));
-        queueBotReply(
-          brain,
-          simTime,
-          claimKind === 'kill_saw'
-            ? `Bekleyin! ${formatColorName(tActor)} ${proof}, kesin temiz! Şekil Değiştiren onun kılığına girmiş olabilir!`
-            : `Hayır durun, ${formatColorName(tActor)} ${proof}, kesinlikle masum!`,
-          2.2 + Math.random() * 1.4,
-        );
+        if (
+          queueBotReply(
+            brain,
+            simTime,
+            claimKind === 'kill_saw'
+              ? `Bekleyin! ${formatColorName(tActor)} ${proof}, kesin temiz! Biri onun kılığına girmiş olabilir!`
+              : `Hayır durun, ${formatColorName(tActor)} ${proof}, kesinlikle masum!`,
+            2.2 + Math.random() * 1.4,
+            `vouch_clear:${targetId}`,
+          )
+        ) {
+          debateJumpIns += 1;
+        }
       }
       continue;
     }
@@ -764,33 +946,45 @@ export function applyClaimToBotBrains(
       debateJumpIns < 1
     ) {
       const tActor = actors.find((a) => a.id === targetId);
-      if (tActor && claimKind === 'kill_saw' && bot.team === 'crew') {
-        debateJumpIns += 1;
+      const safeAccuser = speaker && !isSameIdentity(bot, speaker) && !isSameIdentity(tActor ?? bot, speaker) ? speaker : undefined;
+      if (tActor && !isSameIdentity(bot, tActor) && claimKind === 'kill_saw' && bot.team === 'crew') {
         const sight = brain.sightings.get(targetId);
-        queueBotReply(
-          brain,
-          simTime,
-          sight
-            ? `${speaker?.name ?? 'Haklısın'}, ben de ${tActor.name} oyuncusunu ${roomIn(sight.roomName)} gördüm — oyum ona!`
-            : pickOne([
-                `Eğer gözünle gördüysen ${speaker?.name ?? ''}, oyum ${tActor.name} yönünde! Yanlış çıkarsa sonraki tur sana bakarız.`,
-                `Tamam ${speaker?.name ?? 'kaptan'}, net tanıklık varsa ${formatColorName(tActor)} atılsın!`,
-                `Şekil Değiştiren ihtimalini unutmayalım ama şu an en güçlü kanıt ${tActor.name} aleyhine.`,
-              ]),
-          2.6 + Math.random() * 1.6,
-        );
-      } else if (tActor && (brain.suspicion[targetId] ?? 0) >= 26 && Math.random() < 0.5) {
-        debateJumpIns += 1;
-        queueBotReply(
-          brain,
-          simTime,
-          pickOne([
-            `Katılıyorum, ${tActor.name} bana da çok garip gelmişti!`,
-            `Evet, ${formatColorName(tActor)} az önce yanımdan şüpheli bir şekilde geçti.`,
-            `${speaker?.name ?? 'Doğru'} haklı olabilir, oyum ${tActor.name} yönünde.`,
-          ]),
-          2.6 + Math.random() * 1.6,
-        );
+        const spVoc = formatVocative(bot, safeAccuser);
+        const line = sight
+          ? `${safeAccuser ? `${safeAccuser.name}, ben` : 'Ben'} de ${tActor.name} oyuncusunu ${roomIn(sight.roomName)} gördüm — oyum ona!`
+          : pickOne([
+              `Eğer gözünle gördüysen${spVoc}, oyum ${tActor.name} yönünde! Yanlış çıkarsa sonraki tur sana bakarız.`,
+              `Tamam${spVoc || ' kaptan'}, net tanıklık varsa ${formatColorName(tActor)} atılsın!`,
+              `Şekil Değiştiren ihtimalini unutmayalım ama şu an en güçlü kanıt ${tActor.name} aleyhine.`,
+            ]);
+        if (queueBotReply(brain, simTime, line, 2.6 + Math.random() * 1.6, `support:${targetId}`)) {
+          debateJumpIns += 1;
+        }
+      } else if (
+        tActor &&
+        !isSameIdentity(bot, tActor) &&
+        (brain.suspicion[targetId] ?? 0) >= 28 &&
+        !brain.shapeshiftedTargetIdsInMeeting.has(targetId) &&
+        Math.random() < 0.42
+      ) {
+        const supportTemplates = [
+          `Katılıyorum, ${tActor.name} bana da çok garip gelmişti!`,
+          `Evet, ${formatColorName(tActor)} az önce yanımdan şüpheli bir şekilde geçti.`,
+        ];
+        if (safeAccuser) {
+          supportTemplates.push(`${safeAccuser.name} haklı olabilir, oyum ${tActor.name} yönünde.`);
+        }
+        if (
+          queueBotReply(
+            brain,
+            simTime,
+            pickOne(supportTemplates),
+            2.8 + Math.random() * 1.8,
+            `support:${targetId}`,
+          )
+        ) {
+          debateJumpIns += 1;
+        }
       }
     }
 
@@ -821,12 +1015,16 @@ export function applyClaimToBotBrains(
             : 0.95;
 
     if (targetId && targetId !== bot.id) {
+      const cloneDampen =
+        brain.shapeshiftedTargetIdsInMeeting.has(targetId) && !brain.hardNonVisualEvidenceIds.has(targetId)
+          ? 0.4
+          : 1;
       if (claimKind === 'kill_saw') {
-        brain.suspicion[targetId] = (brain.suspicion[targetId] ?? 0) + 68 * trustMultiplier;
+        brain.suspicion[targetId] = (brain.suspicion[targetId] ?? 0) + 68 * trustMultiplier * cloneDampen;
       } else if (claimKind === 'vent_saw') {
-        brain.suspicion[targetId] = (brain.suspicion[targetId] ?? 0) + 42 * trustMultiplier;
+        brain.suspicion[targetId] = (brain.suspicion[targetId] ?? 0) + 42 * trustMultiplier * cloneDampen;
       } else if (claimKind === 'accuse') {
-        brain.suspicion[targetId] = (brain.suspicion[targetId] ?? 0) + 30 * trustMultiplier;
+        brain.suspicion[targetId] = (brain.suspicion[targetId] ?? 0) + 30 * trustMultiplier * cloneDampen;
       } else if (claimKind === 'vouch') {
         brain.suspicion[targetId] = (brain.suspicion[targetId] ?? 0) - 34 * trustMultiplier;
       }
@@ -927,13 +1125,27 @@ export function parseFreeChatForBots(
     norm.includes('sahtekar degil') ||
     norm.includes('o degil') ||
     norm.includes('atmayin') ||
-    norm.includes('oy vermeyin');
+    norm.includes('oy vermeyin') ||
+    norm.includes('oy vermeyelim');
+
+  // Hard Shapeshifter warning: real double-copy / self-disguise sighting OR explicit human shapeshifter alert
+  const isHardShapeshifterWarning =
+    (!isBotSpeaker && isShapeshift) ||
+    (isBotSpeaker &&
+      (norm.includes('iki tane') ||
+        norm.includes('2 tane') ||
+        norm.includes('ayni anda iki') ||
+        norm.includes('benim kiligim') ||
+        norm.includes('benim gorunum') ||
+        norm.includes('kesin sekil degistiren') ||
+        norm.includes('koza') ||
+        norm.includes('yumurta')));
 
   // 0. Obvious Jester Bait Detection ("beni atın!")
   if (isJesterBait && settings?.enableJester !== false) {
     let warned = 0;
     for (const bot of actors) {
-      if (!isBotControlled(bot, botTakeoverIds) || !bot.alive || bot.id === speakerId || bot.team !== 'crew') {
+      if (!isBotControlled(bot, botTakeoverIds) || !bot.alive || isSameIdentity(bot, speaker) || bot.team !== 'crew') {
         continue;
       }
       const brain = brains.get(bot.id);
@@ -942,13 +1154,17 @@ export function parseFreeChatForBots(
         brain.jesterBaitIds.add(speakerId);
         brain.suspicion[speakerId] = Math.min(-15, (brain.suspicion[speakerId] ?? 0) - 42);
         if (allowReplies && warned < 1 && speaker) {
-          warned += 1;
-          queueBotReply(
-            brain,
-            simTime,
-            `Durun! ${speaker.name} bilerek kendini attırmaya çalışıyor, Soytarı olabilir — sakın ona oy vermeyin!`,
-            1.7 + Math.random() * 1.0,
-          );
+          if (
+            queueBotReply(
+              brain,
+              simTime,
+              `Durun! ${speaker.name} bilerek kendini attırmaya çalışıyor, Soytarı olabilir — sakın ona oy vermeyin!`,
+              1.7 + Math.random() * 1.0,
+              `jester_warn:${speakerId}`,
+            )
+          ) {
+            warned += 1;
+          }
         }
       }
     }
@@ -984,52 +1200,67 @@ export function parseFreeChatForBots(
   if (!isBotSpeaker && isVisualOffer) {
     let replied = 0;
     for (const bot of actors) {
-      if (!isBotControlled(bot, botTakeoverIds) || !bot.alive || bot.id === speakerId || bot.team !== 'crew') {
+      if (!isBotControlled(bot, botTakeoverIds) || !bot.alive || isSameIdentity(bot, speaker) || bot.team !== 'crew') {
         continue;
       }
       const brain = brains.get(bot.id);
       if (!brain || brain.sawKillTargetIds.has(speakerId)) continue;
       brain.suspicion[speakerId] = Math.max(-10, (brain.suspicion[speakerId] ?? 0) - 24);
       if (allowReplies && replied < 1 && speaker) {
-        replied += 1;
-        queueBotReply(
-          brain,
-          simTime,
-          `Tamam ${speaker.name}, bu tur seni atmayalım — sonraki tur gelip görsel görevini izleyeceğim.`,
-          1.8 + Math.random() * 1.1,
-        );
+        if (
+          queueBotReply(
+            brain,
+            simTime,
+            `Tamam ${speaker.name}, bu tur seni atmayalım — sonraki tur gelip görsel görevini izleyeceğim.`,
+            1.8 + Math.random() * 1.1,
+            `visual_offer:${speakerId}`,
+          )
+        ) {
+          replied += 1;
+        }
       }
     }
   }
 
-  // 2. Shapeshifter warning ("iki tane sarı gördüm" / "şekil değiştiren var") -> bots soften blind votes!
-  if (isShapeshift && !isBotSpeaker) {
-    let reacted = 0;
-    for (const bot of actors) {
-      if (!isBotControlled(bot, botTakeoverIds) || !bot.alive || bot.id === speakerId) continue;
-      const brain = brains.get(bot.id);
-      if (!brain) continue;
-      if (bot.team === 'crew') {
-        for (const key of Object.keys(brain.suspicion)) {
-          if ((brain.suspicion[key] ?? 0) > 20 && (brain.suspicion[key] ?? 0) < 85) {
-            brain.suspicion[key] *= 0.72;
-          }
-        }
-        if (allowReplies && reacted < 1) {
-          reacted += 1;
-          queueBotReply(
-            brain,
-            simTime,
-            pickOne([
-              `Şekil Değiştiren varsa çok dikkatli olalım! Herkes hangi odadaydı tek tek yazsın.`,
-              `İyi uyardın ${speaker?.name ?? ''}, kılık değiştirip tuzak kurmuş olabilirler!`,
-            ]),
-            2.0 + Math.random() * 1.2,
-          );
-        }
+  // 2. Hard Shapeshifter warning ("Aynı anda iki tane X gördüm" / "Kesin Şekil Değiştiren var")
+  // Applies to BOTH human AND bot eyewitnesses, slashes cloned target's visual suspicion by 60%, and NEVER falls through to isAccuse!
+  if (isHardShapeshifterWarning) {
+    const clonedActorIds: string[] = [];
+    if (norm.includes('benim kiligim') || norm.includes('benim gorunum')) {
+      clonedActorIds.push(speakerId);
+    }
+    for (const a of actors) {
+      if (!a.alive || a.id === speakerId) continue;
+      const colorNorm = normalizeTurkish(COLOR_BY_ID[a.colorId]?.name ?? '');
+      const aliases = COLOR_SYNONYMS[a.colorId] ?? [];
+      const actorNorm = normalizeTurkish(a.name);
+      const mentioned =
+        (colorNorm.length >= 3 && norm.includes(colorNorm.slice(0, Math.min(5, colorNorm.length)))) ||
+        aliases.some((al) => norm.includes(al)) ||
+        (actorNorm.length >= 3 && norm.includes(actorNorm));
+      if (mentioned && !clonedActorIds.includes(a.id)) {
+        clonedActorIds.push(a.id);
       }
     }
+    applyShapeshifterWarningToBots(
+      brains,
+      actors,
+      speakerId,
+      clonedActorIds,
+      simTime,
+      allowReplies,
+      botTakeoverIds,
+    );
+    return;
   }
+
+  // Prevent bot agreement/support replies ("Tara haklı olabilir, oyum X yönünde") from triggering bot-to-bot spam loops!
+  const isBotAgreementMsg =
+    isBotSpeaker &&
+    (norm.includes('hakli olabilir') ||
+      norm.includes('katiliyorum') ||
+      norm.includes('gozunle gorduysen') ||
+      norm.includes('net taniklik varsa'));
 
   // 3. Detect every mentioned player by name OR color/synonym/inflection
   let matchedAnyActor = false;
@@ -1044,8 +1275,14 @@ export function parseFreeChatForBots(
       (actorNorm.length >= 3 && norm.includes(actorNorm));
     if (!mentioned) continue;
 
+    // Never treat the acknowledged accuser in "<Name> haklı olabilir" as an accused suspect!
+    if (isBotAgreementMsg && actorNorm.length >= 3 && norm.includes(`${actorNorm} hakli`)) {
+      continue;
+    }
+
     matchedAnyActor = true;
-    const canReplyHere = allowReplies && (!isBotSpeaker || isKillSaw || isAccuse || isVent);
+    const canReplyHere =
+      allowReplies && !isBotAgreementMsg && (!isBotSpeaker || isKillSaw || isAccuse || isVent);
 
     if (isVouch || isNegatedGuilt) {
       applyClaimToBotBrains(
@@ -1098,10 +1335,11 @@ export function parseFreeChatForBots(
     } else if (!isBotSpeaker && allowReplies && isBotControlled(a, botTakeoverIds)) {
       const brain = brains.get(a.id);
       if (brain) {
+        const spVoc = formatVocative(a, speaker);
         const line = mentionedRoom
-          ? `Doğru, ${roomIn(mentionedRoom)} bulundum ama sadece görevimi yapıyordum ${speaker?.name ?? ''}.`
+          ? `Doğru, ${roomIn(mentionedRoom)} bulundum ama sadece görevimi yapıyordum${spVoc}.`
           : buildDefenseLine(a, brain, speaker, actors, isQuestion ? 'question' : 'question');
-        queueBotReply(brain, simTime, line, 1.5 + Math.random() * 1.2);
+        queueBotReply(brain, simTime, line, 1.5 + Math.random() * 1.2, `mention_reply:${speakerId}`);
       }
     }
   }
@@ -1110,31 +1348,40 @@ export function parseFreeChatForBots(
   if (!isBotSpeaker && isSelfDefense && !matchedAnyActor) {
     let answered = 0;
     for (const bot of actors) {
-      if (!isBotControlled(bot, botTakeoverIds) || !bot.alive || bot.id === speakerId) continue;
+      if (!isBotControlled(bot, botTakeoverIds) || !bot.alive || isSameIdentity(bot, speaker)) continue;
       const brain = brains.get(bot.id);
       if (!brain) continue;
+      const spVoc = formatVocative(bot, speaker);
       if (!brain.sawKillTargetIds.has(speakerId)) {
         brain.suspicion[speakerId] = Math.max(0, (brain.suspicion[speakerId] ?? 0) - 20);
         if (allowReplies && answered < 1 && (brain.suspicion[speakerId] ?? 0) >= 8) {
-          answered += 1;
+          if (
+            queueBotReply(
+              brain,
+              simTime,
+              pickOne([
+                `Tamam${spVoc}, şimdilik sana şans veriyorum ama sonraki tur seni izleyeceğim.`,
+                `Peki hangi odada hangi görevi yaptın${spVoc}?`,
+              ]),
+              2.0 + Math.random() * 1.2,
+              `defense_ack:${speakerId}`,
+            )
+          ) {
+            answered += 1;
+          }
+        }
+      } else if (allowReplies && answered < 1) {
+        if (
           queueBotReply(
             brain,
             simTime,
-            pickOne([
-              `Tamam ${speaker?.name ?? ''}, şimdilik sana şans veriyorum ama sonraki tur seni izleyeceğim.`,
-              `Peki hangi odada hangi görevi yaptın ${speaker?.name ?? ''}?`,
-            ]),
-            2.0 + Math.random() * 1.2,
-          );
+            `Yalan söyleme${spVoc}, seni kendi gözlerimle gördüm!`,
+            1.6 + Math.random() * 0.9,
+            `eyewitness_rebut:${speakerId}`,
+          )
+        ) {
+          answered += 1;
         }
-      } else if (allowReplies && answered < 1) {
-        answered += 1;
-        queueBotReply(
-          brain,
-          simTime,
-          `Yalan söyleme ${speaker?.name ?? ''}, seni kendi gözlerimle gördüm!`,
-          1.6 + Math.random() * 0.9,
-        );
       }
     }
     return;
@@ -1144,7 +1391,7 @@ export function parseFreeChatForBots(
   if (!isBotSpeaker && isSkip && !matchedAnyActor) {
     let replied = 0;
     for (const bot of actors) {
-      if (!isBotControlled(bot, botTakeoverIds) || !bot.alive || bot.id === speakerId) continue;
+      if (!isBotControlled(bot, botTakeoverIds) || !bot.alive || isSameIdentity(bot, speaker)) continue;
       const brain = brains.get(bot.id);
       if (!brain) continue;
       if (brain.sawKillTargetIds.size === 0 && brain.sawVentTargetIds.size === 0) {
@@ -1152,17 +1399,21 @@ export function parseFreeChatForBots(
           brain.suspicion[k] = Math.max(0, (brain.suspicion[k] ?? 0) - 16);
         }
         if (allowReplies && replied < 1) {
-          replied += 1;
-          queueBotReply(
-            brain,
-            simTime,
-            pickOne([
-              'Katılıyorum, net kanıt yok — bu tur atlayıp ikili dolaşalım.',
-              'Bence de atlamak en mantıklısı, boşuna masum kaybetmeyelim.',
-              'Tamam atlayalım ama herkes gözünü açık tutsun.',
-            ]),
-            1.8 + Math.random() * 1.2,
-          );
+          if (
+            queueBotReply(
+              brain,
+              simTime,
+              pickOne([
+                'Katılıyorum, net kanıt yok — bu tur pas geçip ikili dolaşalım.',
+                'Bence de pas geçmek en mantıklısı, boşuna masum kaybetmeyelim.',
+                'Tamam pas geçelim ama herkes gözünü açık tutsun.',
+              ]),
+              1.8 + Math.random() * 1.2,
+              'skip_agree',
+            )
+          ) {
+            replied += 1;
+          }
         }
       }
     }
@@ -1172,7 +1423,7 @@ export function parseFreeChatForBots(
   // 6. General question or free chat from human without naming a specific player -> 1–2 bots respond!
   if (!isBotSpeaker && allowReplies && !matchedAnyActor) {
     const aliveBots = actors.filter(
-      (a) => isBotControlled(a, botTakeoverIds) && a.alive && a.id !== speakerId,
+      (a) => isBotControlled(a, botTakeoverIds) && a.alive && !isSameIdentity(a, speaker),
     );
     const responderCount = isQuestion ? 2 : 1;
     const picked = aliveBots.sort(() => Math.random() - 0.5).slice(0, responderCount);
@@ -1180,7 +1431,7 @@ export function parseFreeChatForBots(
       const brain = brains.get(bot.id);
       if (!brain) return;
       const reply = buildDefenseLine(bot, brain, speaker, actors, 'question');
-      queueBotReply(brain, simTime, reply, 1.8 + idx * 2.2 + Math.random() * 1.0);
+      queueBotReply(brain, simTime, reply, 1.8 + idx * 2.2 + Math.random() * 1.0, `general_reply:${speakerId}`);
     });
   }
 }
@@ -1581,6 +1832,7 @@ export function stepPlayingBot(
       for (const [seenId, spots] of visibleNowBySeenId.entries()) {
         if (spots.length >= 2) {
           brain.duplicateSightingName = spots[0].name;
+          brain.duplicateSightingActorId = seenId;
           brain.suspicion[seenId] = Math.min(0, (brain.suspicion[seenId] ?? 0) - 30);
         }
       }
@@ -1591,6 +1843,7 @@ export function stepPlayingBot(
       for (const body of bodies) {
         if (hasLineOfSight(bot.x, bot.y, body.x, body.y, Math.min(240, visionDist), lockedDoors)) {
           if (bot.watchingCameras) dispatch(bot.id, { type: 'set_cameras', active: false });
+          const nearBodySuspects: string[] = [];
           for (const other of actors) {
             if (other.id === bot.id || !other.alive || other.inVentId) continue;
             if (
@@ -1600,8 +1853,13 @@ export function stepPlayingBot(
               const seenId = other.disguise ? other.disguise.targetId : other.id;
               if (seenId !== bot.id && seenId !== body.victimId) {
                 brain.suspicion[seenId] = (brain.suspicion[seenId] ?? 0) + 36;
+                nearBodySuspects.push(seenId);
               }
             }
+          }
+          // Caught alone right next to a fresh corpse -> corroborating non-visual evidence unless Shapeshifter cloned them!
+          if (nearBodySuspects.length === 1 && simTime - body.createdAt <= 7) {
+            brain.hardNonVisualEvidenceIds.add(nearBodySuspects[0]);
           }
           brain.pendingReportAt = simTime + 0.55;
           break;
@@ -2048,23 +2306,33 @@ export function stepMeetingBot(
     evaluateDetectiveDeduction(bot, brain, actors, meeting);
   }
 
+  const isFastTest = (settings?.discussionSec ?? 15) <= 5;
+  const perBotCooldown = isFastTest ? 1.0 : 5.0;
+
   // 1. Opening natural Turkish eyewitness / personality statement
-  if (canSpeakNow && !brain.meetingSpoke && simTime >= brain.meetingSpeakAt) {
+  if (
+    canSpeakNow &&
+    !brain.meetingSpoke &&
+    brain.meetingMessagesSent < MAX_BOT_MESSAGES_PER_MEETING &&
+    simTime >= brain.meetingSpeakAt &&
+    simTime - brain.meetingLastSentAt >= perBotCooldown
+  ) {
     brain.meetingSpoke = true;
-    const aliveOthers = actors.filter((a) => a.alive && a.id !== bot.id);
+    const aliveOthers = actors.filter((a) => a.alive && !isSameIdentity(bot, a));
     let line = '';
+    let openingIntent = 'opening:general';
 
     if (bot.role === 'jester') {
-      // Jester speaks mildly evasively / awkwardly to draw votes without shouting "I am Jester!"
       const randOther = aliveOthers[Math.floor(Math.random() * aliveOthers.length)];
       line = pickOne([
         `Ben... şey, ${roomWasIn(brain.lastRoomName)} sanırım. Tam emin değilim, acele ediyordum.`,
         randOther
           ? `${formatColorName(randOther)} bence biraz gergin ama siz bilirsiniz, beni sorgulamayın.`
-          : `Görevlerimi yapmaya vaktim olmadı, koridorda dolaşıyordum sadece.`,
-        `Cesedi kim öldürdü bilmiyorum, bana tuhaf tuhaf bakmayın lütfen.`,
-        `O kadar çok kamera var ki rahat dolaşamıyorum, bence rastgele birini atalım.`,
+          : 'Görevlerimi yapmaya vaktim olmadı, koridorda dolaşıyordum sadece.',
+        'Cesedi kim öldürdü bilmiyorum, bana tuhaf tuhaf bakmayın lütfen.',
+        'O kadar çok kamera var ki rahat dolaşamıyorum, bence rastgele birini atalım.',
       ]);
+      openingIntent = 'opening:jester';
     } else if (bot.team === 'crew') {
       const killRep = brain.killReports[brain.killReports.length - 1];
       const ventRep = brain.ventReports[brain.ventReports.length - 1];
@@ -2076,16 +2344,22 @@ export function stepMeetingBot(
         const colName = COLOR_BY_ID[killRep.seenColorId]?.name ?? killRep.seenColorId;
         const label = `${killRep.seenName} (${colName})`;
         if (killRep.sawSelfDisguise) {
+          brain.shapeshifterWarnedInMeeting = true;
+          brain.shapeshiftedTargetIdsInMeeting.add(bot.id);
+          openingIntent = `shapeshifter_warn:${bot.id}`;
           line = pickOne([
             `DİKKAT! Biri BENİM (${label}) kılığıma girip gözümün önünde cinayet işledi! Kesin Şekil Değiştiren var!`,
             `Herkes dursun! Benim (${label}) kılığımda birini öldüreni gördüm! Şekil Değiştiren beni taklit etti!`,
           ]);
         } else if (killRep.sawVictimDisguise || !aliveOthers.some((a) => a.id === killRep.seenId)) {
+          brain.shapeshifterWarnedInMeeting = true;
+          openingIntent = `shapeshifter_warn:${killRep.seenId}`;
           line = pickOne([
             `DİKKAT! ${label} kılığında biri gözümün önünde cinayet işledi! Kesin Şekil Değiştiren var!`,
             `Çok garip! ${label} görünümünde biri cinayet işledi, kesin Şekil Değiştiren!`,
           ]);
         } else {
+          openingIntent = `accuse:${killRep.seenId}`;
           line = pickOne([
             `ACİL! ${label} gözümün önünde cinayet işledi, kesin Sahtekâr!`,
             `Kendi gözümle gördüm! ${label} öldürdü, hemen oylayalım!`,
@@ -2093,16 +2367,25 @@ export function stepMeetingBot(
           ]);
         }
       } else if (brain.duplicateSightingName) {
+        brain.shapeshifterWarnedInMeeting = true;
+        if (brain.duplicateSightingActorId) {
+          brain.shapeshiftedTargetIdsInMeeting.add(brain.duplicateSightingActorId);
+        }
+        openingIntent = `shapeshifter_warn:${brain.duplicateSightingActorId ?? 'dup'}`;
         line = `DİKKAT! Aynı anda iki tane ${brain.duplicateSightingName} gördüm! Kesin Şekil Değiştiren var, hemen körlemesine oy vermeyelim!`;
       } else if (ventRep) {
         const colName = COLOR_BY_ID[ventRep.seenColorId]?.name ?? ventRep.seenColorId;
         const label = `${ventRep.seenName} (${colName})`;
         if (ventRep.sawSelfDisguise) {
+          brain.shapeshifterWarnedInMeeting = true;
+          brain.shapeshiftedTargetIdsInMeeting.add(bot.id);
+          openingIntent = `shapeshifter_warn:${bot.id}`;
           line = pickOne([
-            `DİKKAT! Biri BENİM (${label}) kılığımda havalandırmadan çıktı! Şekil Değiştiren var!`,
-            `Benim (${label}) görünümümde havalandırmaya giren biri oldu, Şekil Değiştiren olabilir!`,
+            `DİKKAT! Biri BENİM (${label}) kılığımda havalandırmadan çıktı! Kesin Şekil Değiştiren var!`,
+            `Benim (${label}) görünümümde havalandırmaya giren biri oldu, Şekil Değiştiren var!`,
           ]);
         } else {
+          openingIntent = `vent:${ventRep.seenId}`;
           line = pickOne([
             `${label} havalandırmadan çıkarken gördüm! Mühendis değilse oylayalım.`,
             `Dikkat! ${label} az önce menfeze atladı, Mühendis misin ${ventRep.seenName}?`,
@@ -2110,12 +2393,19 @@ export function stepMeetingBot(
           ]);
         }
       } else if (brain.detectiveLeadLine) {
+        openingIntent = 'opening:detective_lead';
         line = brain.detectiveLeadLine;
       } else {
         let topSusId = '';
         let topScore = brain.personality === 'aggressive' ? 24 : 28;
         for (const other of aliveOthers) {
           if (brain.jesterBaitIds.has(other.id)) continue;
+          if (
+            brain.shapeshiftedTargetIdsInMeeting.has(other.id) &&
+            !brain.hardNonVisualEvidenceIds.has(other.id)
+          ) {
+            continue;
+          }
           const sc = brain.suspicion[other.id] ?? 0;
           if (sc > topScore) {
             topScore = sc;
@@ -2125,6 +2415,7 @@ export function stepMeetingBot(
         if (topSusId) {
           const s = aliveOthers.find((a) => a.id === topSusId)!;
           const sight = brain.sightings.get(topSusId);
+          openingIntent = `accuse:${topSusId}`;
           line = sight
             ? pickOne([
                 `${formatColorName(s)} en son ${roomIn(sight.roomName)} görüldü${sight.viaCamera ? ' (kameradan izledim)' : ''}, hareketleri çok şüpheli!`,
@@ -2139,6 +2430,7 @@ export function stepMeetingBot(
         } else if (clearedId && Math.random() < 0.65) {
           const cl = aliveOthers.find((a) => a.id === clearedId)!;
           const proof = visualTaskProofText(brain.clearedVisualTasks.get(clearedId));
+          openingIntent = `vouch_clear:${clearedId}`;
           line = pickOne([
             `${formatColorName(cl)} ${proof}, kesinlikle temiz.`,
             `${formatColorName(cl)} gözümün önünde görsel görevini yaptı, ona güvenebilirsiniz.`,
@@ -2148,6 +2440,7 @@ export function stepMeetingBot(
           const recentSight = Array.from(brain.sightings.values())
             .filter((s) => aliveOthers.some((a) => a.id === s.targetId))
             .sort((a, b) => b.at - a.at)[0];
+          openingIntent = 'opening:alibi';
           if (recentSight?.viaCamera) {
             line = pickOne([
               `Güvenlik kameralarından izledim, ${recentSight.displayName} en son ${roomIn(recentSight.roomName)} göründü.`,
@@ -2191,6 +2484,7 @@ export function stepMeetingBot(
         (a, b) => (brain.suspicion[b.id] ?? 0) - (brain.suspicion[a.id] ?? 0),
       )[0];
       if (susCrew && Math.random() < 0.56) {
+        openingIntent = `accuse:${susCrew.id}`;
         line = pickOne([
           `Ben ${roomWasIn(brain.lastRoomName)}. ${formatColorName(susCrew)} az önce koridordan hızla uzaklaştı, bence şüpheli!`,
           `${formatColorName(susCrew)} bana çok garip geldi, ${roomFrom(brain.lastRoomName)} koşarak geçti.`,
@@ -2198,31 +2492,41 @@ export function stepMeetingBot(
           `Dikkatimi çekti, ${formatColorName(susCrew)} görev yapmıyor gibi dolaşıyordu.`,
         ]);
       } else {
+        openingIntent = 'opening:alibi';
         line = pickOne([
-          `Ben ${roomIn(brain.lastRoomName)} görevle uğraşıyordum, kesin kanıt yoksa atlayalım.`,
+          `Ben ${roomIn(brain.lastRoomName)} görevle uğraşıyordum, kesin kanıt yoksa pas geçelim.`,
           `Kimseyi boşuna suçlamayalım, ${roomIn(brain.lastRoomName)} her şey normaldi.`,
-          `Bence bilgi yetersiz, bu tur atlayıp görevlere devam edelim.`,
+          'Bence bilgi yetersiz, bu tur pas geçip görevlere devam edelim.',
           `Ben ${roomWasIn(brain.lastRoomName)}, pek kimseyi görmedim.`,
         ]);
       }
     }
 
-    if (line) {
+    if (line && !brain.sentInMeeting.has(openingIntent) && !brain.sentInMeeting.has(`txt:${normalizeTurkish(line)}`)) {
+      recordBotSentMeetingMessage(brain, openingIntent, line, simTime);
       dispatch(bot.id, { type: 'meeting_chat', text: line });
     }
   }
 
-  // 1.5. Deliver queued defensive / debate replies
-  if (canSpeakNow && brain.pendingReplies.length > 0 && simTime - brain.lastReplyAt >= 1.5) {
+  // 1.5. Deliver queued defensive / debate replies (respecting dedup, quota & 5s realistic pacing)
+  if (
+    canSpeakNow &&
+    brain.pendingReplies.length > 0 &&
+    brain.meetingMessagesSent < MAX_BOT_MESSAGES_PER_MEETING &&
+    simTime - brain.meetingLastSentAt >= perBotCooldown
+  ) {
     const dueIdx = brain.pendingReplies.findIndex((r) => simTime >= r.speakAt);
     if (dueIdx >= 0) {
       const [reply] = brain.pendingReplies.splice(dueIdx, 1);
-      brain.lastReplyAt = simTime;
-      dispatch(bot.id, { type: 'meeting_chat', text: reply.text });
+      const normKey = `txt:${normalizeTurkish(reply.text)}`;
+      if (!brain.sentInMeeting.has(reply.intentKey) && !brain.sentInMeeting.has(normKey)) {
+        recordBotSentMeetingMessage(brain, reply.intentKey, reply.text, simTime);
+        dispatch(bot.id, { type: 'meeting_chat', text: reply.text });
+      }
     }
   }
 
-  // 2. Cast vote once voting opens (with anti-R1-pile-on guard when no real evidence exists!)
+  // 2. Cast vote once voting opens (with anti-R1-pile-on guard AND Shapeshifter Skip bias!)
   if (
     !brain.meetingVoted &&
     simTime >= meeting.discussionEndsAt &&
@@ -2230,9 +2534,9 @@ export function stepMeetingBot(
     !meeting.votes[bot.id]
   ) {
     brain.meetingVoted = true;
-    const aliveOthers = actors.filter((a) => a.alive && a.id !== bot.id);
+    const aliveOthers = actors.filter((a) => a.alive && !isSameIdentity(bot, a));
 
-    // Jester usually skips or tosses a harmless vote so they don't accidentally knock out others prematurely
+    // Jester usually skips so they don't accidentally knock out others prematurely
     if (bot.role === 'jester') {
       dispatch(bot.id, { type: 'cast_vote', targetId: 'skip' });
       return;
@@ -2255,12 +2559,25 @@ export function stepMeetingBot(
                 ? 36
                 : 33;
 
+    // Shapeshifter warning in this meeting -> Crew leans strongly toward Skip unless hard evidence exists!
+    if (bot.team === 'crew' && brain.shapeshifterWarnedInMeeting) {
+      bestScore += 22;
+    }
+
     for (const candidate of aliveOthers) {
       if (bot.team === 'impostor' && candidate.team === 'impostor') continue;
       if (bot.team === 'crew' && brain.jesterBaitIds.has(candidate.id) && !brain.sawKillTargetIds.has(candidate.id)) {
         continue;
       }
-      const score = (brain.suspicion[candidate.id] ?? 0) + (Math.random() * 8 - 4);
+      let score = (brain.suspicion[candidate.id] ?? 0) + (Math.random() * 8 - 4);
+      // Extra caution on cloned innocent when Shapeshifter duplicate warning fired without hard non-visual proof
+      if (
+        bot.team === 'crew' &&
+        brain.shapeshiftedTargetIdsInMeeting.has(candidate.id) &&
+        !brain.hardNonVisualEvidenceIds.has(candidate.id)
+      ) {
+        score -= 20;
+      }
       if (score > bestScore) {
         bestScore = score;
         bestTarget = candidate.id;
