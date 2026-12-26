@@ -34,7 +34,6 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import { buildApiUrl } from '../engine/mpUtils';
 
 type AdminTab = 'overview' | 'rooms' | 'clients' | 'broadcast' | 'leaderboard' | 'system';
 type AnnouncementLevel = 'info' | 'event' | 'warning';
@@ -248,7 +247,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ onExitToPortal }) => {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(buildApiUrl('/api/admin/status'), {
+      const res = await fetch('/api/admin/status', {
         headers: { 'x-admin-password': pw },
         cache: 'no-store',
       });
@@ -343,7 +342,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ onExitToPortal }) => {
       return;
     }
     try {
-      const res = await fetch(buildApiUrl('/api/admin/announce'), {
+      const res = await fetch('/api/admin/announce', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -370,7 +369,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ onExitToPortal }) => {
   const handleToggleMaintenance = async (enabled: boolean) => {
     if (!password) return;
     try {
-      const res = await fetch(buildApiUrl('/api/admin/maintenance'), {
+      const res = await fetch('/api/admin/maintenance', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -395,7 +394,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ onExitToPortal }) => {
   const handleDisconnectClient = async (connId: number) => {
     if (!password) return;
     try {
-      const res = await fetch(buildApiUrl('/api/admin/disconnect'), {
+      const res = await fetch('/api/admin/disconnect', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -418,7 +417,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ onExitToPortal }) => {
   const handleClearLogs = async () => {
     if (!password) return;
     try {
-      const res = await fetch(buildApiUrl('/api/admin/logs/clear'), {
+      const res = await fetch('/api/admin/logs/clear', {
         method: 'POST',
         headers: { 'x-admin-password': password },
       });
