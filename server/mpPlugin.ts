@@ -10,6 +10,7 @@ import { attachAmongSunRoomServer } from './amongSunMp';
 import { attachMonopolyRoomServer } from './monopolyMp';
 import { attachSunStrikeRoomServer } from './sunStrikeMp';
 import { attachPartyRoomServer } from './partyMp';
+import { adminStore, WS_GAME_LABELS } from './adminStore';
 import { handleMpApiRequest } from './mpApiRouter';
 import { lanDiscovery } from './lanDiscovery';
 import {
@@ -676,10 +677,27 @@ export function solarisMultiplayerPlugin(): Plugin {
     }
     return Number(process.env.PORT || 5173);
   };
+  const trackAdminUpgrades = (httpServer: unknown) => {
+    adminStore.setServerMeta({ mode: 'vite-dev', packed: false });
+    const srv = httpServer as {
+      on?: (ev: string, fn: (req: IncomingMessage, socket: Duplex) => void) => void;
+    } | null;
+    if (!srv?.on) return;
+    srv.on('upgrade', (req, socket) => {
+      const pathname = (req.url || '/').split('?')[0];
+      const gameLabel = WS_GAME_LABELS[pathname];
+      if (!gameLabel) return;
+      const reg = adminStore.registerWsConnection(req, socket, pathname, gameLabel);
+      socket.once('close', () => {
+        reg.onClose();
+      });
+    });
+  };
   return {
     name: 'solaris-multiplayer-ws',
     configureServer(server) {
       attachApiRoomsMiddleware(server.middlewares, () => resolvePort(server.httpServer));
+      trackAdminUpgrades(server.httpServer);
       attachSolarisRoomServer(server.httpServer);
       attachImperiumRoomServer(server.httpServer);
       attachBrawlRoomServer(server.httpServer as Parameters<typeof attachBrawlRoomServer>[0]);
@@ -691,6 +709,7 @@ export function solarisMultiplayerPlugin(): Plugin {
     },
     configurePreviewServer(server) {
       attachApiRoomsMiddleware(server.middlewares, () => resolvePort(server.httpServer));
+      trackAdminUpgrades(server.httpServer);
       attachSolarisRoomServer(server.httpServer);
       attachImperiumRoomServer(server.httpServer);
       attachBrawlRoomServer(server.httpServer as Parameters<typeof attachBrawlRoomServer>[0]);

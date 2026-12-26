@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { probeServerPool } from './engine/mpServerPool';
 import { readUrlInvite, storePendingInvite } from './engine/mpUtils';
 import { syncSavesFromCloud } from './engine/storage';
 import { getSupabaseClient, isSupabaseConfigured } from './engine/supabaseClient';
 import { GAME_REGISTRY, getGameById } from './games/registry';
+import { AdminPage } from './portal/AdminPage';
 import { AuthScreen } from './portal/AuthScreen';
 import { ErrorBoundary } from './portal/ErrorBoundary';
 import { startGlobalOnlinePresence, updateMyPresenceGame } from './portal/friendsService';
@@ -12,12 +13,42 @@ import { PartyProvider } from './portal/PartyContext';
 import { applyPortalThemeToDom, getPortalTheme } from './portal/portalTheme';
 import { SunGamesPortal, SunMark } from './portal/SunGamesPortal';
 
+export function isAdminPathname(pathname: string): boolean {
+  const clean = pathname.trim().toLowerCase();
+  return clean === '/admin' || clean === '/admin/' || clean.startsWith('/admin/');
+}
+
 export function App() {
+  const [isAdminRoute, setIsAdminRoute] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? isAdminPathname(window.location.pathname) : false,
+  );
   const [activeGameId, setActiveGameId] = useState<string | null>(null);
   const [authStatus, setAuthStatus] = useState<'loading' | 'signed-in' | 'signed-out'>(() =>
     isSupabaseConfigured() ? 'loading' : 'signed-in',
   );
   const activeGame = activeGameId ? getGameById(activeGameId) : undefined;
+
+  useEffect(() => {
+    const onPopState = () => {
+      setIsAdminRoute(isAdminPathname(window.location.pathname));
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  useEffect(() => {
+    document.title = isAdminRoute ? 'Sun Studio — Admin Paneli' : 'Sun Games';
+  }, [isAdminRoute]);
+
+  const exitAdminToPortal = useCallback(() => {
+    try {
+      window.history.pushState({}, '', '/');
+    } catch {
+      window.location.href = '/';
+      return;
+    }
+    setIsAdminRoute(false);
+  }, []);
 
   useEffect(() => {
     applyPortalThemeToDom(getPortalTheme());
@@ -61,24 +92,32 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (authStatus !== 'signed-in') return;
+    if (isAdminRoute || authStatus !== 'signed-in') return;
     const stop = startGlobalOnlinePresence();
     return () => stop();
-  }, [authStatus]);
+  }, [isAdminRoute, authStatus]);
 
   useEffect(() => {
-    if (authStatus !== 'signed-in') return;
+    if (isAdminRoute || authStatus !== 'signed-in') return;
     updateMyPresenceGame(activeGame?.id ?? null, activeGame?.title ?? null);
-  }, [authStatus, activeGame?.id, activeGame?.title]);
+  }, [isAdminRoute, authStatus, activeGame?.id, activeGame?.title]);
 
   useEffect(() => {
-    if (authStatus !== 'signed-in') return;
+    if (isAdminRoute || authStatus !== 'signed-in') return;
     const invite = readUrlInvite();
     if (invite && getGameById(invite.gameId)) {
       storePendingInvite(invite);
       setActiveGameId(invite.gameId);
     }
-  }, [authStatus]);
+  }, [isAdminRoute, authStatus]);
+
+  if (isAdminRoute) {
+    return (
+      <ErrorBoundary fallbackTitle="Sun Studio Admin Paneli Hatası" onResetToPortal={exitAdminToPortal}>
+        <AdminPage onExitToPortal={exitAdminToPortal} />
+      </ErrorBoundary>
+    );
+  }
 
   if (authStatus === 'loading') {
     return (

@@ -187,3 +187,58 @@ test('security & domain readiness: CORS allowlist, LAN strike discovery, canonic
   assert.equal(isSunStudioHttpsDomain('http:', 'play.sunstudio.com.tr'), false);
   assert.equal(isSunStudioHttpsDomain('http:', 'localhost'), false);
 });
+
+test('admin API: /api/admin/status enforces fail-closed auth and returns full telemetry when authorized', () => {
+  const makeMockRes = () => {
+    const out = { status: 0, body: '' };
+    return {
+      out,
+      res: {
+        writeHead(status) {
+          out.status = status;
+        },
+        end(chunk) {
+          out.body = String(chunk || '');
+        },
+      },
+    };
+  };
+
+  const prev = process.env.ADMIN_PASSWORD;
+  try {
+    delete process.env.ADMIN_PASSWORD;
+    const r503 = makeMockRes();
+    handleMpApiRequest(
+      { method: 'GET', url: '/api/admin/status', headers: { 'x-admin-password': 'anything' }, socket: {} },
+      r503.res,
+      5173,
+    );
+    assert.equal(r503.out.status, 503);
+
+    process.env.ADMIN_PASSWORD = 'sun-admin-test-2026';
+    const r401 = makeMockRes();
+    handleMpApiRequest(
+      { method: 'GET', url: '/api/admin/status', headers: { 'x-admin-password': 'wrong-pw' }, socket: {} },
+      r401.res,
+      5173,
+    );
+    assert.equal(r401.out.status, 401);
+
+    const r200 = makeMockRes();
+    handleMpApiRequest(
+      { method: 'GET', url: '/api/admin/status', headers: { 'x-admin-password': 'sun-admin-test-2026' }, socket: {} },
+      r200.res,
+      5173,
+    );
+    assert.equal(r200.out.status, 200);
+    const json = JSON.parse(r200.out.body);
+    assert.equal(json.ok, true);
+    assert.ok(Array.isArray(json.logs) && json.logs.length >= 1);
+    assert.ok(typeof json.maintenance?.enabled === 'boolean');
+    assert.ok(typeof json.perGameStats === 'object');
+    assert.ok(Array.isArray(json.leaderboard?.players));
+  } finally {
+    if (prev === undefined) delete process.env.ADMIN_PASSWORD;
+    else process.env.ADMIN_PASSWORD = prev;
+  }
+});

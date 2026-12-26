@@ -35,7 +35,6 @@ import { coreAudio } from '../engine/audio';
 import { MP_AVATAR_OPTIONS } from '../engine/mpProfile';
 import { buildApiUrl } from '../engine/mpUtils';
 import { syncSavesFromCloud } from '../engine/storage';
-import { AdminPanelModal } from './AdminPanelModal';
 import { AudioPopover } from './AudioPopover';
 import { FriendsModal } from './FriendsModal';
 import {
@@ -168,7 +167,6 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
   const [theme, setTheme] = usePortalTheme();
   const isSnow = theme === 'winter-snow';
 
-  const [adminOpen, setAdminOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [friendsOpen, setFriendsOpen] = useState(false);
   const [announcement, setAnnouncement] = useState<string | null>(null);
@@ -310,8 +308,15 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
       try {
         const res = await fetch(buildApiUrl('/api/announcement'), { cache: 'no-store' });
         if (res.ok && alive) {
-          const d = (await res.json()) as { announcement?: { text?: string } | null };
-          setAnnouncement(d.announcement?.text ?? null);
+          const d = (await res.json()) as {
+            announcement?: { text?: string } | null;
+            maintenance?: { enabled?: boolean; message?: string } | null;
+          };
+          const maintText =
+            d.maintenance?.enabled && d.maintenance.message
+              ? `BAKIM: ${d.maintenance.message}`
+              : null;
+          setAnnouncement(d.announcement?.text ?? maintText ?? null);
         }
       } catch {
         // ignore
@@ -602,21 +607,6 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
           >
             <User className="h-3.5 w-3.5" />
             <span className="hidden lg:inline">Hesap</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              coreAudio.ensureContext();
-              coreAudio.playUiClick(620);
-              setAdminOpen(true);
-            }}
-            title="Yönetici Paneli"
-            aria-label="Yönetici Paneli"
-            className="inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-[var(--p-text-muted)] hover:bg-[var(--p-ghost-hover)] hover:text-[var(--p-text-strong)] transition cursor-pointer"
-          >
-            <Shield className="h-3.5 w-3.5" />
-            <span className="hidden xl:inline">Admin</span>
           </button>
         </div>
       </header>
@@ -1430,12 +1420,6 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
           onlineMap={onlineMap}
           onRefresh={refreshFriends}
           onClose={() => setFriendsOpen(false)}
-        />
-      )}
-      {adminOpen && (
-        <AdminPanelModal
-          onClose={() => setAdminOpen(false)}
-          onAnnouncementChange={setAnnouncement}
         />
       )}
       {accountOpen && <GlobalAccountModal onClose={() => setAccountOpen(false)} />}

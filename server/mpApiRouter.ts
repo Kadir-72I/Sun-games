@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'http';
+import { adminStore, type AnnouncementLevel } from './adminStore.ts';
 import { lanDiscovery } from './lanDiscovery.ts';
 import {
   leaderboardStore,
@@ -94,6 +95,93 @@ export function handleMpApiRequest(
 
   if (rawPath === '/api/ping' && req.method === 'GET') {
     sendJson(req, res, 200, { ok: true, ts: Date.now() });
+    return true;
+  }
+
+  if (rawPath === '/api/announcement' && req.method === 'GET') {
+    sendJson(req, res, 200, adminStore.getPublicAnnouncementPayload());
+    return true;
+  }
+
+  if (rawPath.startsWith('/api/admin/')) {
+    const authState = validateAdminRequest(req);
+    if (authState === 'disabled') {
+      sendJson(req, res, 503, { ok: false, error: 'Admin panel disabled.' });
+      return true;
+    }
+    if (authState !== 'ok') {
+      sendJson(req, res, 401, { ok: false, error: 'Yetkisiz.' });
+      return true;
+    }
+
+    if (rawPath === '/api/admin/status' && req.method === 'GET') {
+      sendJson(req, res, 200, adminStore.buildAdminStatusPayload(httpPort));
+      return true;
+    }
+
+    if (rawPath === '/api/admin/announce' && req.method === 'POST') {
+      readJsonBody(req)
+        .then((body) => {
+          if (!body || typeof body !== 'object') {
+            sendJson(req, res, 400, { ok: false, error: 'Geçersiz JSON.' });
+            return;
+          }
+          const rec = body as { text?: string; durationMinutes?: number; level?: AnnouncementLevel };
+          const announcement = adminStore.setAnnouncement(
+            rec.text ?? '',
+            rec.durationMinutes,
+            rec.level,
+          );
+          sendJson(req, res, 200, { ok: true, announcement });
+        })
+        .catch(() => sendJson(req, res, 400, { ok: false, error: 'Geçersiz JSON.' }));
+      return true;
+    }
+
+    if (rawPath === '/api/admin/maintenance' && req.method === 'POST') {
+      readJsonBody(req)
+        .then((body) => {
+          if (!body || typeof body !== 'object') {
+            sendJson(req, res, 400, { ok: false, error: 'Geçersiz JSON.' });
+            return;
+          }
+          const rec = body as { enabled?: boolean; message?: string };
+          const maintenance = adminStore.setMaintenance(Boolean(rec.enabled), rec.message);
+          sendJson(req, res, 200, { ok: true, maintenance });
+        })
+        .catch(() => sendJson(req, res, 400, { ok: false, error: 'Geçersiz JSON.' }));
+      return true;
+    }
+
+    if (rawPath === '/api/admin/disconnect' && req.method === 'POST') {
+      readJsonBody(req)
+        .then((body) => {
+          if (!body || typeof body !== 'object') {
+            sendJson(req, res, 400, { ok: false, error: 'Geçersiz JSON.' });
+            return;
+          }
+          const connId = Number((body as { connId?: number }).connId);
+          if (!Number.isFinite(connId) || connId <= 0) {
+            sendJson(req, res, 400, { ok: false, error: 'Geçersiz bağlantı ID.' });
+            return;
+          }
+          const disconnected = adminStore.disconnectClient(connId);
+          sendJson(req, res, disconnected ? 200 : 404, {
+            ok: disconnected,
+            error: disconnected ? undefined : 'Bağlantı bulunamadı.',
+          });
+        })
+        .catch(() => sendJson(req, res, 400, { ok: false, error: 'Geçersiz JSON.' }));
+      return true;
+    }
+
+    if (rawPath === '/api/admin/logs/clear' && req.method === 'POST') {
+      adminStore.clearLogs();
+      sendJson(req, res, 200, { ok: true });
+      return true;
+    }
+
+    sendJson(req, res, 404, { ok: false, error: 'Admin uç noktası bulunamadı.' });
     return true;
   }
 

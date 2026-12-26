@@ -13,7 +13,8 @@ import { attachMonopolyRoomServer } from './monopolyMp';
 import { attachSunStrikeRoomServer } from './sunStrikeMp';
 import { attachPartyRoomServer } from './partyMp';
 import { handleMpApiRequest } from './mpApiRouter';
-import { buildCorsHeaders, validateAdminRequest } from './mpCommon';
+import { adminStore, WS_GAME_LABELS } from './adminStore';
+import { buildCorsHeaders } from './mpCommon';
 import { lanDiscovery } from './lanDiscovery';
 
 const MIME: Record<string, string> = {
@@ -202,184 +203,22 @@ function probeExistingSunGames(port: number): Promise<boolean> {
   });
 }
 
-const WS_GAME_LABELS: Record<string, string> = {
-  '/ws/strike': 'SUN STRIKE 2',
-  '/ws/among': 'AMONG SUN',
-  '/ws/monopoly': 'SUN MONOPOLY',
-  '/ws/buckshot': 'BUCKSHOT',
-  '/ws/imperium': 'IMPERIUM',
-  '/ws/brawl': 'SUN BRAWL',
-  '/ws/solaris': 'SOLARIS',
-  '/ws/party': 'PARTI',
-};
-
-function getClientIp(req: http.IncomingMessage): string {
-  const cfIp = req.headers['cf-connecting-ip'];
-  if (typeof cfIp === 'string' && cfIp.trim()) return cfIp.trim();
-  const xff = req.headers['x-forwarded-for'];
-  if (typeof xff === 'string' && xff.trim()) return xff.split(',')[0].trim();
-  const raw = req.socket?.remoteAddress || 'bilinmiyor';
-  return raw.replace(/^::ffff:/, '');
-}
-
-function getDeviceTag(req: http.IncomingMessage): string {
-  const ua = String(req.headers['user-agent'] || '');
-  if (/Android/i.test(ua)) return 'Android';
-  if (/iPhone|iPad/i.test(ua)) return 'iOS';
-  if (/Windows/i.test(ua)) return 'Windows';
-  if (/Macintosh|Mac OS/i.test(ua)) return 'Mac';
-  if (/Linux/i.test(ua)) return 'Linux';
-  return 'Tarayici';
-}
-
 function nowTimeStr(): string {
   const d = new Date();
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
-interface ActiveConnInfo {
-  id: number;
-  ip: string;
-  device: string;
-  game: string;
-  connectedAt: number;
-}
-
-const activeConns = new Map<number, ActiveConnInfo>();
-const recentWebVisits = new Map<string, number>();
-let nextConnLogId = 1;
-
-let liveAnnouncement: { text: string; createdAt: number; expiresAt: number } | null = null;
-
-function sendCorsJson(
-  req: http.IncomingMessage,
-  res: http.ServerResponse,
-  status: number,
-  payload: unknown,
-): void {
-  res.writeHead(status, {
-    'Content-Type': 'application/json; charset=utf-8',
-    'Cache-Control': 'no-store',
-    ...buildCorsHeaders(req, 'GET, POST, OPTIONS', 'Content-Type, x-admin-password'),
-  });
-  res.end(JSON.stringify(payload));
-}
-
 const server = http.createServer((req, res) => {
   try {
     const rawUrl = (req.url || '/').split('?')[0];
 
-    if (req.method === 'OPTIONS' && rawUrl.startsWith('/api/admin/')) {
-      res.writeHead(204, buildCorsHeaders(req, 'GET, POST, OPTIONS', 'Content-Type, x-admin-password'));
-      res.end();
-      return;
-    }
-
-    // Public active announcement endpoint
-    if (rawUrl === '/api/announcement') {
-      if (liveAnnouncement && Date.now() > liveAnnouncement.expiresAt) {
-        liveAnnouncement = null;
-      }
-      sendCorsJson(req, res, 200, { announcement: liveAnnouncement });
-      return;
-    }
-
-    // Protected Web Admin status endpoint (fail-closed if ADMIN_PASSWORD is missing or < 8 chars)
-    if (rawUrl === '/api/admin/status') {
-      const authState = validateAdminRequest(req);
-      if (authState === 'disabled') {
-        sendCorsJson(req, res, 503, { ok: false, error: 'Admin panel disabled.' });
-        return;
-      }
-      if (authState !== 'ok') {
-        sendCorsJson(req, res, 401, { ok: false, error: 'Yetkisiz.' });
-        return;
-      }
-      if (liveAnnouncement && Date.now() > liveAnnouncement.expiresAt) {
-        liveAnnouncement = null;
-      }
-      const now = Date.now();
-      const clients = Array.from(activeConns.values()).map((c) => ({
-        id: c.id,
-        ip: c.ip,
-        device: c.device,
-        game: c.game,
-        durationSec: Math.max(1, Math.round((now - c.connectedAt) / 1000)),
-      }));
-      const uniqueIps = new Set(clients.map((c) => c.ip)).size;
-      sendCorsJson(req, res, 200, {
-        ok: true,
-        uptimeSec: Math.round(process.uptime()),
-        memoryMb: Math.round(process.memoryUsage().rss / (1024 * 1024)),
-        nodeVersion: process.version,
-        activeConnections: clients.length,
-        uniqueIps,
-        visitorCount: recentWebVisits.size,
-        clients,
-        rooms: lanDiscovery.listAllRooms().map((r) => ({
-          code: r.code,
-          game: r.game,
-          hostName: r.hostName,
-          playerCount: r.playerCount,
-          maxPlayers: r.maxPlayers,
-          inGame: r.inGame,
-        })),
-        announcement: liveAnnouncement,
-      });
-      return;
-    }
-
-    // Protected Web Admin announcement broadcast endpoint (fail-closed)
-    if (rawUrl === '/api/admin/announce' && req.method === 'POST') {
-      const authState = validateAdminRequest(req);
-      if (authState === 'disabled') {
-        sendCorsJson(req, res, 503, { ok: false, error: 'Admin panel disabled.' });
-        return;
-      }
-      if (authState !== 'ok') {
-        sendCorsJson(req, res, 401, { ok: false, error: 'Yetkisiz.' });
-        return;
-      }
-      const chunks: Buffer[] = [];
-      let total = 0;
-      req.on('data', (c: Buffer) => {
-        total += c.length;
-        if (total <= 4096) chunks.push(c);
-      });
-      req.on('end', () => {
-        try {
-          const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') as {
-            text?: string;
-            durationMinutes?: number;
-          };
-          const text = String(body.text ?? '').trim().slice(0, 220);
-          if (!text) {
-            liveAnnouncement = null;
-          } else {
-            const mins = Math.max(1, Math.min(1440, Number(body.durationMinutes) || 30));
-            liveAnnouncement = {
-              text,
-              createdAt: Date.now(),
-              expiresAt: Date.now() + mins * 60_000,
-            };
-          }
-          sendCorsJson(req, res, 200, { ok: true, announcement: liveAnnouncement });
-        } catch {
-          sendCorsJson(req, res, 400, { ok: false, error: 'Gecersiz JSON.' });
-        }
-      });
-      return;
-    }
-
     // Log unique web portal visits (throttled to once per 60s per IP)
     if (rawUrl === '/' || rawUrl === '/index.html') {
-      const ip = getClientIp(req);
-      const last = recentWebVisits.get(ip) ?? 0;
-      if (Date.now() - last > 60_000) {
-        recentWebVisits.set(ip, Date.now());
+      const visit = adminStore.recordWebVisit(req);
+      if (visit.isNewWindow) {
         console.log(
-          `[${nowTimeStr()}] [WEB] SITE ACILDI  | IP: ${ip} (${getDeviceTag(req)}) | Ziyaretci: ${recentWebVisits.size}`,
+          `[${nowTimeStr()}] [WEB] SITE ACILDI  | IP: ${visit.ip} (${visit.device}) | Ziyaretci: ${visit.totalVisitors}`,
         );
       }
     }
@@ -500,37 +339,31 @@ const server = http.createServer((req, res) => {
   }
 });
 
-// Live WebSocket connection & disconnect monitor in CMD
+// Live WebSocket connection & disconnect monitor in CMD & Admin Store
 server.on('upgrade', (req, socket) => {
   const pathname = (req.url || '/').split('?')[0];
   const gameLabel = WS_GAME_LABELS[pathname];
   if (!gameLabel) return;
-  const connId = nextConnLogId++;
-  const ip = getClientIp(req);
-  const device = getDeviceTag(req);
-  const info: ActiveConnInfo = { id: connId, ip, device, game: gameLabel, connectedAt: Date.now() };
-  activeConns.set(connId, info);
-  const uniqueIps = new Set(Array.from(activeConns.values()).map((c) => c.ip)).size;
+  const reg = adminStore.registerWsConnection(req, socket, pathname, gameLabel);
   console.log(
-    `[${nowTimeStr()}] [+] BAGLANDI     | ${gameLabel.padEnd(12)} | IP: ${ip} (${device}) | Aktif Baglanti: ${activeConns.size} (${uniqueIps} PC)`,
+    `[${nowTimeStr()}] [+] BAGLANDI     | ${gameLabel.padEnd(12)} | IP: ${reg.ip} (${reg.device}) | Aktif Baglanti: ${reg.totalConns} (${reg.uniqueIps} PC)`,
   );
   socket.once('close', () => {
-    if (!activeConns.has(connId)) return;
-    activeConns.delete(connId);
-    const durSec = Math.max(1, Math.round((Date.now() - info.connectedAt) / 1000));
-    const remIps = new Set(Array.from(activeConns.values()).map((c) => c.ip)).size;
+    const closed = reg.onClose();
+    if (!closed) return;
     console.log(
-      `[${nowTimeStr()}] [-] AYRILDI      | ${gameLabel.padEnd(12)} | IP: ${ip} (${device}) | Sure: ${durSec}sn | Kalan: ${activeConns.size} (${remIps} PC)`,
+      `[${nowTimeStr()}] [-] AYRILDI      | ${gameLabel.padEnd(12)} | IP: ${reg.ip} (${reg.device}) | Sure: ${closed.durationSec}sn | Kalan: ${closed.remainingConns} (${closed.uniqueIps} PC)`,
     );
   });
 });
 
 // Periodic 30s live dashboard summary in CMD when players/rooms are active
 const statusLogTimer = setInterval(() => {
+  const activeConns = adminStore.getActiveConnections();
   const rooms = lanDiscovery.listAllRooms();
-  if (activeConns.size === 0 && rooms.length === 0) return;
+  if (activeConns.length === 0 && rooms.length === 0) return;
   const byIp = new Map<string, { device: string; games: Set<string> }>();
-  for (const c of activeConns.values()) {
+  for (const c of activeConns) {
     let rec = byIp.get(c.ip);
     if (!rec) {
       rec = { device: c.device, games: new Set() };
@@ -562,6 +395,7 @@ attachPartyRoomServer(server);
 
 const onListening = () => {
   lanDiscovery.setHttpPort(activePort);
+  adminStore.setServerMeta({ port: activePort, packed: Boolean(pakArchive), mode: 'standalone' });
   const localUrl = `http://localhost:${activePort}`;
   const lanIps = getLanIpv4Addresses();
 
