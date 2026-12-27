@@ -364,6 +364,10 @@ export const SunBrawlGame: React.FC<GameComponentProps> = () => {
 
     const loop = (now: number) => {
       raf = requestAnimationFrame(loop);
+      if (document.hidden) {
+        lastTs = now;
+        return;
+      }
       const dt = Math.min((now - lastTs) / 1000, 0.05);
       lastTs = now;
 
@@ -692,7 +696,7 @@ export const SunBrawlGame: React.FC<GameComponentProps> = () => {
       {hud && !result && hud.introTimer > 0 && (
         <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center">
           {hud.introTimer > 0.55 ? (
-            <div className="sb-hud-pill-in rounded-2xl border border-white/15 bg-[#0b1228]/78 px-8 py-3.5 text-center shadow-2xl backdrop-blur-md">
+            <div className="sb-hud-pill-in rounded-2xl border border-white/15 bg-[#0b1228]/92 px-8 py-3.5 text-center shadow-2xl">
               <div className="text-[11px] font-bold uppercase tracking-[0.28em] text-amber-300">
                 {MODE_META[hud.mode].mapName}
               </div>
@@ -731,7 +735,7 @@ export const SunBrawlGame: React.FC<GameComponentProps> = () => {
             {hud.banner.text}
           </div>
           {hud.banner.sub && (
-            <div className="mt-1 rounded-full bg-[#0b1228]/75 px-4 py-1 text-xs font-bold text-white backdrop-blur-sm">
+            <div className="mt-1 rounded-full bg-[#0b1228]/90 px-4 py-1 text-xs font-bold text-white border border-white/12">
               {hud.banner.sub}
             </div>
           )}
@@ -754,7 +758,7 @@ export const SunBrawlGame: React.FC<GameComponentProps> = () => {
           {/* === TOP ROW: LEFT COMPACT PILL | CENTER SCORE & TIMER | RIGHT KILL FEED === */}
           <div className="relative flex items-start justify-between gap-2">
             {/* TOP-LEFT: Compact Utility Pill (Exit, Audio, MP Ping, SUN BRAWL Badge) */}
-            <div className="pointer-events-auto flex items-center gap-1.5 rounded-xl border border-white/12 bg-[#0B1228]/82 px-2 py-1.5 text-slate-200 shadow-lg backdrop-blur-md">
+            <div className="pointer-events-auto flex items-center gap-1.5 rounded-xl border border-white/14 bg-[#0B1228]/94 px-2 py-1.5 text-slate-200 shadow-lg">
               <button
                 type="button"
                 onClick={() => {
@@ -821,7 +825,7 @@ export const SunBrawlGame: React.FC<GameComponentProps> = () => {
               </div>
 
               {/* Mode Score Capsule */}
-              <div className="flex items-center gap-3 rounded-2xl border border-white/14 bg-[#0F172A]/88 px-4 py-1.5 text-white shadow-xl backdrop-blur-md">
+              <div className="flex items-center gap-3 rounded-2xl border border-white/15 bg-[#0F172A]/95 px-4 py-1.5 text-white shadow-xl">
                 {hud.mode === 'showdown' && (
                   <div className="flex items-center gap-4 text-xs font-bold">
                     <span className="font-mono-num text-emerald-300">
@@ -949,10 +953,10 @@ export const SunBrawlGame: React.FC<GameComponentProps> = () => {
                 hud.mode === 'heist' ||
                 (hud.mode === 'knockout' && hud.knockoutGasInSec <= 15)) && (
                 <div
-                  className={`mt-1 rounded-full border px-3 py-0.5 font-mono-num text-xs font-bold shadow backdrop-blur-md ${
+                  className={`mt-1 rounded-full border px-3 py-0.5 font-mono-num text-xs font-bold shadow ${
                     hud.countdownTeam || hud.overtimeActive
-                      ? 'animate-pulse border-rose-400/60 bg-rose-600/85 text-white'
-                      : 'border-white/12 bg-[#0B1228]/82 text-slate-200'
+                      ? 'animate-pulse border-rose-400/60 bg-rose-600/92 text-white'
+                      : 'border-white/14 bg-[#0B1228]/92 text-slate-200'
                   }`}
                 >
                   {hud.mode === 'gem_grab' && hud.countdownTeam
@@ -971,7 +975,7 @@ export const SunBrawlGame: React.FC<GameComponentProps> = () => {
               <div className="mt-1.5 flex flex-col items-center gap-1">
                 {hud.multiKillBanner && (
                   <div
-                    className="sb-hud-pill-in rounded-full border border-white/15 bg-[#0B1228]/82 px-4 py-1 text-xs font-extrabold tracking-wider shadow-lg backdrop-blur-md"
+                    className="sb-hud-pill-in rounded-full border border-white/15 bg-[#0B1228]/94 px-4 py-1 text-xs font-extrabold tracking-wider shadow-lg"
                     style={{ color: hud.multiKillBanner.color }}
                   >
                     {hud.multiKillBanner.text}
@@ -979,13 +983,13 @@ export const SunBrawlGame: React.FC<GameComponentProps> = () => {
                 )}
 
                 {hud.superReadyBannerTtl > 0 && !hud.multiKillBanner && (
-                  <div className="sb-hud-pill-in rounded-full border border-amber-300/45 bg-amber-400/20 px-3.5 py-0.5 text-[11px] font-bold text-amber-200 backdrop-blur-md">
+                  <div className="sb-hud-pill-in rounded-full border border-amber-300/50 bg-[#2a1f07]/92 px-3.5 py-0.5 text-[11px] font-bold text-amber-200">
                     ★ Süper Hazır [Sağ Tık / E]
                   </div>
                 )}
 
                 {hud.banner && hud.introTimer <= 0 && !isCriticalGoalOrOvertime && (
-                  <div className="sb-hud-pill-in rounded-full border border-white/15 bg-[#0B1228]/82 px-4 py-1 text-center backdrop-blur-md">
+                  <div className="sb-hud-pill-in rounded-full border border-white/15 bg-[#0B1228]/94 px-4 py-1 text-center">
                     <span
                       className="text-xs font-extrabold tracking-wide"
                       style={{ color: hud.banner.color }}
@@ -1001,7 +1005,7 @@ export const SunBrawlGame: React.FC<GameComponentProps> = () => {
                 )}
 
                 {!hud.alive && hud.mode !== 'showdown' && (
-                  <div className="sb-hud-pill-in rounded-full border border-amber-400/35 bg-[#0B1228]/88 px-4 py-1 text-xs font-bold text-amber-200 backdrop-blur-md">
+                  <div className="sb-hud-pill-in rounded-full border border-amber-400/35 bg-[#0B1228]/94 px-4 py-1 text-xs font-bold text-amber-200">
                     {hud.mode === 'knockout'
                       ? 'Elendin — Sonraki rauntta doğacaksın'
                       : `Yeniden Doğuş: ${hud.respawnTimer} sn`}
@@ -1013,7 +1017,7 @@ export const SunBrawlGame: React.FC<GameComponentProps> = () => {
             {/* TOP-RIGHT: Subtle Frosted Kill Feed + Emote Toast + Match Chat */}
             <div className="flex flex-col items-end gap-1.5">
               {emoteToast && (
-                <div className="sb-hud-pill-in rounded-full border border-amber-300/40 bg-[#0B1228]/85 px-3 py-1 text-xs font-bold text-amber-200 backdrop-blur-md">
+                <div className="sb-hud-pill-in rounded-full border border-amber-300/40 bg-[#0B1228]/94 px-3 py-1 text-xs font-bold text-amber-200">
                   {emoteToast}
                 </div>
               )}
@@ -1034,7 +1038,7 @@ export const SunBrawlGame: React.FC<GameComponentProps> = () => {
               {hud.killFeed.map((kf) => (
                 <div
                   key={kf.id}
-                  className="flex items-center gap-1.5 rounded-full border border-white/10 bg-[#0B1228]/78 px-2.5 py-0.5 text-[11px] font-semibold backdrop-blur-sm"
+                  className="flex items-center gap-1.5 rounded-full border border-white/12 bg-[#0B1228]/92 px-2.5 py-0.5 text-[11px] font-semibold"
                 >
                   <span className={kf.killerTeam === 'red' ? 'text-rose-400' : 'text-sky-300'}>
                     {kf.killerName}
@@ -1051,7 +1055,7 @@ export const SunBrawlGame: React.FC<GameComponentProps> = () => {
           {/* === BOTTOM ROW: UNOBTRUSIVE EMOTE BAR + ERGONOMIC CURVED ARCADE ACTION BUTTONS (REF #2) === */}
           <div className="flex items-end justify-end gap-4 pl-[168px]">
             {/* Discrete 1-4 Pin (Emote) Pill — well clear of bottom-left minimap */}
-            <div className="pointer-events-auto hidden items-center gap-1 rounded-full border border-white/10 bg-[#0B1228]/75 px-2 py-1 backdrop-blur-md md:flex">
+            <div className="pointer-events-auto hidden items-center gap-1 rounded-full border border-white/12 bg-[#0B1228]/92 px-2 py-1 md:flex">
               {PIN_BUTTONS.map((pb) => (
                 <button
                   key={pb.kind}

@@ -1,7 +1,11 @@
+import { lazy } from 'react';
 import type { GameManifest } from '../../engine/types';
-import { BuckshotGame } from './BuckshotGame';
 import { BUCKSHOT_ACHIEVEMENTS } from './data';
 import { BUCKSHOT_GAME_ID, loadBuckshotSave } from './save';
+
+const BuckshotGame = lazy(() =>
+  import('./BuckshotGame').then((m) => ({ default: m.BuckshotGame })),
+);
 
 export const buckshotManifest: GameManifest = {
   id: BUCKSHOT_GAME_ID,
@@ -27,7 +31,8 @@ export const buckshotManifest: GameManifest = {
   ],
   accentColor: '#ef4444',
   secondaryColor: '#f59e0b',
-  coverImage: '/covers/buckshot-roulette.jpg?v=3',
+  coverImage: '/covers/buckshot-roulette.webp?v=4',
+  coverThumb: '/covers/thumbs/buckshot-roulette.webp?v=4',
   controlsHint:
     '[Q] Rakibe Sık • [E] Kendine Sık (Boşsa sıra sende!) • [1-8] Eşya Kullan / Çal • [BOŞLUK] Fişekleri Namluya Sür',
   featured: true,

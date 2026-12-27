@@ -26,6 +26,7 @@ import { consumePendingInvite, type MpChatMessage } from '../../engine/mpUtils';
 import type { GameComponentProps } from '../../engine/types';
 import { useParty } from '../../portal/PartyContext';
 import { amongAudio, type FootstepSurface } from './audio';
+import { resetStaticShipCache } from './shipArt';
 import {
   KillCutsceneOverlay,
   MeetingAlertOverlay,
@@ -189,7 +190,7 @@ const TacticalActionButton: React.FC<{
       className="group flex flex-col items-center gap-1 transition active:scale-95 disabled:opacity-38 disabled:grayscale-[35%] cursor-pointer disabled:cursor-not-allowed"
     >
       <div
-        className={`relative flex ${circleDim} items-center justify-center rounded-full border-2 backdrop-blur-md transition duration-150 group-hover:scale-[1.04] ${palette.ring} ${palette.fill} ${disabled ? '' : palette.glow}`}
+        className={`relative flex ${circleDim} items-center justify-center rounded-full border-2 transition duration-150 group-hover:scale-[1.04] ${palette.ring} ${palette.fill} ${disabled ? '' : palette.glow}`}
       >
         {pct > 0 && (
           <svg
@@ -1086,6 +1087,13 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
     return () => amongAudio.setDuckChannel('task_modal', null, 350);
   }, [isTaskConsoleOpen]);
 
+  // Release ~18 MB offscreen ship canvas cache when leaving AMONG SUN -> portal
+  useEffect(() => {
+    return () => {
+      resetStaticShipCache();
+    };
+  }, []);
+
   // Main 60 FPS Simulation + Render + 30 Hz MP Broadcast + Failover Checkpoint + Live Footsteps & Music
   useEffect(() => {
     if (screen !== 'game') return;
@@ -1098,6 +1106,10 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
 
     const frame = (now: number) => {
       rafId = window.requestAnimationFrame(frame);
+      if (document.hidden) {
+        lastTime = now;
+        return;
+      }
       const dt = Math.min(0.5, Math.max(0.001, (now - lastTime) / 1000));
       lastTime = now;
 
@@ -1849,7 +1861,7 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
         {/* Top-Left: Ship Title Pill + Slim Segmented Total Task Bar + Collapsible Tasks */}
         <div className="pointer-events-auto flex w-[230px] sm:w-[258px] flex-col gap-1.5">
           {/* Brand & Ship ID Pill */}
-          <div className="flex items-center gap-2 rounded-xl border border-slate-400/20 bg-[#0B1220]/90 px-3 py-1.5 backdrop-blur-md shadow-[0_8px_24px_rgba(0,0,0,0.45)]">
+          <div className="flex items-center gap-2 rounded-xl border border-slate-400/20 bg-[#0B1220]/94 px-3 py-1.5 shadow-[0_8px_24px_rgba(0,0,0,0.45)]">
             <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-amber-400/70 bg-amber-500/15">
               <span className="h-2.5 w-2.5 rounded-full bg-gradient-to-tr from-amber-500 to-yellow-200 shadow-[0_0_8px_rgba(245,158,11,0.8)]" />
             </span>
@@ -1863,7 +1875,7 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
           </div>
 
           {/* Slim Segmented Total Task Progress Card */}
-          <div className="rounded-xl border border-slate-400/20 bg-[#0B1220]/90 px-3 py-2 backdrop-blur-md shadow-[0_8px_24px_rgba(0,0,0,0.4)]">
+          <div className="rounded-xl border border-slate-400/20 bg-[#0B1220]/94 px-3 py-2 shadow-[0_8px_24px_rgba(0,0,0,0.4)]">
             <div className="mb-1.5 flex items-center justify-between font-mono text-[10px] font-black uppercase tracking-wider">
               <span className={view.commsSabotaged ? 'text-rose-400' : 'text-slate-300'}>
                 {view.commsSabotaged ? 'İLETİŞİM KESİLDİ' : 'TOPLAM GÖREV'}
@@ -1895,7 +1907,7 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
 
           {/* Collapsible Tasks Card */}
           {!view.isSpectator && view.myTasks.length > 0 && (
-            <div className="overflow-hidden rounded-xl border border-slate-400/20 bg-[#0B1220]/88 backdrop-blur-md shadow-[0_8px_24px_rgba(0,0,0,0.4)]">
+            <div className="overflow-hidden rounded-xl border border-slate-400/20 bg-[#0B1220]/94 shadow-[0_8px_24px_rgba(0,0,0,0.4)]">
               <button
                 type="button"
                 onClick={() => setTasksCollapsed((c) => !c)}
@@ -1969,11 +1981,11 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
         {/* Top-Center: Slim Match Telemetry Pill (Switches to Red Sabotage Alarm on Crisis) */}
         <div className="hidden md:flex flex-col items-center gap-1.5">
           {sabotageHeadline ? (
-            <div className="rounded-xl border border-rose-500/65 bg-[#1b0910]/92 px-4 py-1.5 font-mono text-xs font-black tracking-wide text-rose-100 backdrop-blur-md shadow-[0_0_24px_rgba(239,68,68,0.4)] animate-pulse tabular-nums">
+            <div className="rounded-xl border border-rose-500/65 bg-[#1b0910]/95 px-4 py-1.5 font-mono text-xs font-black tracking-wide text-rose-100 shadow-[0_0_20px_rgba(239,68,68,0.35)] animate-pulse tabular-nums">
               {sabotageHeadline}
             </div>
           ) : (
-            <div className="flex items-center gap-2.5 rounded-xl border border-slate-400/20 bg-[#0B1220]/90 px-4 py-1.5 font-mono text-[11px] font-bold text-slate-200 backdrop-blur-md shadow-[0_8px_24px_rgba(0,0,0,0.4)] tabular-nums">
+            <div className="flex items-center gap-2.5 rounded-xl border border-slate-400/20 bg-[#0B1220]/94 px-4 py-1.5 font-mono text-[11px] font-bold text-slate-200 shadow-[0_8px_24px_rgba(0,0,0,0.4)] tabular-nums">
               <span className="font-black text-white">
                 {elapsedMins}:{elapsedSecs}
               </span>
@@ -1985,13 +1997,13 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
           )}
 
           {roleToast && (
-            <div className="rounded-xl border border-cyan-400/60 bg-[#071926]/92 px-4 py-1.5 text-center font-mono text-[11px] font-black tracking-wide text-cyan-200 backdrop-blur-md shadow-[0_0_20px_rgba(34,211,238,0.35)]">
+            <div className="rounded-xl border border-cyan-400/60 bg-[#071926]/95 px-4 py-1.5 text-center font-mono text-[11px] font-black tracking-wide text-cyan-200 shadow-[0_0_18px_rgba(34,211,238,0.3)]">
               {roleToast}
             </div>
           )}
 
           {taskDoneBanner && (
-            <div className="rounded-xl border border-emerald-400/60 bg-[#061c14]/92 px-4 py-1.5 text-center font-mono text-[11px] font-black tracking-wide text-emerald-300 backdrop-blur-md shadow-[0_0_20px_rgba(16,185,129,0.35)]">
+            <div className="rounded-xl border border-emerald-400/60 bg-[#061c14]/95 px-4 py-1.5 text-center font-mono text-[11px] font-black tracking-wide text-emerald-300 shadow-[0_0_18px_rgba(16,185,129,0.3)]">
               {taskDoneBanner}
             </div>
           )}
@@ -2013,7 +2025,7 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
             type="button"
             title="Gemi Haritası [TAB]"
             onClick={() => setShowMinimap((v) => !v)}
-            className="relative flex h-9 w-9 items-center justify-center rounded-xl border border-slate-400/20 bg-[#0B1220]/90 text-slate-200 backdrop-blur-md transition hover:border-cyan-400/60 hover:text-cyan-200 cursor-pointer"
+            className="relative flex h-9 w-9 items-center justify-center rounded-xl border border-slate-400/20 bg-[#0B1220]/94 text-slate-200 transition hover:border-cyan-400/60 hover:text-cyan-200 cursor-pointer"
           >
             <MapIcon className="h-4 w-4" />
             <span className="pointer-events-none absolute -bottom-1 -right-1 rounded bg-slate-800 px-1 py-[1px] font-mono text-[7px] font-black text-slate-300 border border-slate-600/80">
@@ -2031,7 +2043,7 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
                 coreAudio.toggleMute();
               }
             }}
-            className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-400/20 bg-[#0B1220]/90 text-slate-200 backdrop-blur-md transition hover:border-cyan-400/60 cursor-pointer"
+            className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-400/20 bg-[#0B1220]/94 text-slate-200 transition hover:border-cyan-400/60 cursor-pointer"
           >
             {ambienceOn ? (
               <Volume2 className="h-4 w-4 text-emerald-400" />
@@ -2043,7 +2055,7 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
             type="button"
             title="Maçtan Çık"
             onClick={handleExitMatch}
-            className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-400/20 bg-[#0B1220]/90 text-slate-300 backdrop-blur-md transition hover:border-rose-500/60 hover:bg-rose-950/60 hover:text-rose-200 cursor-pointer"
+            className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-400/20 bg-[#0B1220]/94 text-slate-300 transition hover:border-rose-500/60 hover:bg-rose-950/60 hover:text-rose-200 cursor-pointer"
           >
             <LogOut className="h-4 w-4" />
           </button>
@@ -2062,13 +2074,13 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
       {/* === BOTTOM-LEFT: CLEAN ROLE BADGE ONLY (No Live Walking Chat) === */}
       <div className="pointer-events-none absolute bottom-4 left-4 z-20 flex flex-col items-start gap-1.5">
         {view.myDisguiseEndsAt && view.myDisguiseName && (
-          <div className="rounded-lg border border-fuchsia-400/50 bg-[#1a0b24]/90 px-2.5 py-1 font-mono text-[10px] font-black text-fuchsia-200 backdrop-blur-md tabular-nums">
+          <div className="rounded-lg border border-fuchsia-400/50 bg-[#1a0b24]/94 px-2.5 py-1 font-mono text-[10px] font-black text-fuchsia-200 tabular-nums">
             🎭 {view.myDisguiseName} ({COLOR_BY_ID[view.myDisguiseColorId ?? '']?.name ?? ''}) •{' '}
             {Math.max(0, Math.ceil(view.myDisguiseEndsAt - view.simTime))}s
           </div>
         )}
         <div
-          className="flex items-center gap-2 rounded-xl border bg-[#0B1220]/90 px-3.5 py-2 backdrop-blur-md shadow-[0_8px_24px_rgba(0,0,0,0.45)]"
+          className="flex items-center gap-2 rounded-xl border bg-[#0B1220]/94 px-3.5 py-2 shadow-[0_8px_24px_rgba(0,0,0,0.45)]"
           style={{
             borderColor: view.isSpectator ? 'rgba(148,163,184,0.35)' : `${roleMeta.color}66`,
           }}
@@ -2096,7 +2108,7 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
 
       {/* Vent Travel Quick Buttons when inside a Vent */}
       {curVent && (
-        <div className="absolute bottom-24 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2 rounded-xl border border-cyan-400/45 bg-[#0B1220]/94 px-4 py-2 text-xs font-bold shadow-2xl backdrop-blur-md">
+        <div className="absolute bottom-24 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2 rounded-xl border border-cyan-400/45 bg-[#0B1220]/96 px-4 py-2 text-xs font-bold shadow-2xl">
           <span className="font-mono text-[11px] font-black text-cyan-300">HAVALANDIRMA:</span>
           {curVent.links.map((linkId, idx) => {
             const dest = VENT_BY_ID[linkId];

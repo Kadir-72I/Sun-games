@@ -1,7 +1,11 @@
+import { lazy } from 'react';
 import type { GameManifest } from '../../engine/types';
 import { ACHIEVEMENTS } from './data';
 import { loadSolarisSave, SOLARIS_GAME_ID } from './save';
-import { SolarisGame } from './SolarisGame';
+
+const SolarisGame = lazy(() =>
+  import('./SolarisGame').then((m) => ({ default: m.SolarisGame })),
+);
 
 export const solarisManifest: GameManifest = {
   id: SOLARIS_GAME_ID,
@@ -21,7 +25,8 @@ export const solarisManifest: GameManifest = {
   ],
   accentColor: '#fbbf24',
   secondaryColor: '#a855f7',
-  coverImage: '/covers/solaris-eclipse.jpg?v=3',
+  coverImage: '/covers/solaris-eclipse.webp?v=4',
+  coverThumb: '/covers/thumbs/solaris-eclipse.webp?v=4',
   controlsHint: 'WASD: Hareket • Sol Tık: Saldırı • Sağ Tık / E: Özel Yetenek • Space: Dash • ESC: Duraklat',
   featured: true,
   readSummaryStats: () => {

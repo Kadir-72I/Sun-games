@@ -1,34 +1,20 @@
+import { coreAudio } from '../../engine/audio';
 import type { WeaponId } from './types';
 
 class StrikeAudioEngine {
-  private ctx: AudioContext | null = null;
-  private noiseBuf: AudioBuffer | null = null;
   private volume = 0.78;
 
   setVolume(v: number): void {
     this.volume = Math.max(0, Math.min(1, v));
   }
 
-  private ensure(): AudioContext | null {
-    if (typeof window === 'undefined') return null;
-    if (!this.ctx) {
-      const AC =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      if (!AC) return null;
-      this.ctx = new AC();
-    }
-    if (this.ctx.state === 'suspended') {
-      this.ctx.resume().catch(() => {});
-    }
-    if (!this.noiseBuf && this.ctx) {
-      const len = Math.floor(this.ctx.sampleRate * 1.4);
-      const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
-      const data = buf.getChannelData(0);
-      for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
-      this.noiseBuf = buf;
-    }
-    return this.ctx;
+  private ensure(): { ctx: AudioContext; out: GainNode; noiseBuf: AudioBuffer } | null {
+    if (typeof window === 'undefined' || coreAudio.getSettings().muted) return null;
+    const ctx = coreAudio.ensureContext();
+    const out = coreAudio.getSfxNode();
+    const noiseBuf = coreAudio.getNoiseBuffer();
+    if (!ctx || !out || !noiseBuf) return null;
+    return { ctx, out, noiseBuf };
   }
 
   private gainAt(distM: number, base: number): number {
@@ -37,21 +23,22 @@ class StrikeAudioEngine {
   }
 
   /**
-   * Multi-layered CS2 Weapon Audio:
+   * Multi-layered CS2 Weapon Audio routed through portal coreAudio (global mute/limiter/voice-cap):
    * 1) Sub-bass chest thump (45..160 Hz)
    * 2) Supersonic muzzle crack transient (filtered white noise + crisp attack)
    * 3) Mechanical bolt/chamber clack (close-range tactile realism)
    * 4) Dust II sandstone canyon slapback echo tail (95ms delayed filtered reflection)
    */
   playShot(weaponId: WeaponId, distM = 0, forceSuppressed?: boolean): void {
-    const ctx = this.ensure();
-    if (!ctx || !this.noiseBuf || this.volume <= 0.01) return;
+    const bus = this.ensure();
+    if (!bus || this.volume <= 0.01 || !coreAudio.tryAcquireVoice(0.28, 22)) return;
+    const { ctx, out, noiseBuf } = bus;
     const t = ctx.currentTime;
     const g = this.gainAt(distM, 0.84);
 
     if (weaponId === 'knife') {
       const src = ctx.createBufferSource();
-      src.buffer = this.noiseBuf;
+      src.buffer = noiseBuf;
       const filt = ctx.createBiquadFilter();
       filt.type = 'bandpass';
       filt.frequency.setValueAtTime(2800, t);
@@ -60,7 +47,7 @@ class StrikeAudioEngine {
       const gn = ctx.createGain();
       gn.gain.setValueAtTime(g * 0.42, t);
       gn.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
-      src.connect(filt).connect(gn).connect(ctx.destination);
+      src.connect(filt).connect(gn).connect(out);
       src.start(t);
       src.stop(t + 0.15);
       return;
@@ -88,13 +75,13 @@ class StrikeAudioEngine {
     const oGain = ctx.createGain();
     oGain.gain.setValueAtTime(g * (suppressed ? 0.24 : isAwp ? 1.0 : isAk || isDeagle ? 0.78 : 0.62), t);
     oGain.gain.exponentialRampToValueAtTime(0.001, t + dur);
-    osc.connect(lowFilt).connect(oGain).connect(ctx.destination);
+    osc.connect(lowFilt).connect(oGain).connect(out);
     osc.start(t);
     osc.stop(t + dur + 0.02);
 
     // Layer 2: Crisp muzzle blast & supersonic crack
     const src = ctx.createBufferSource();
-    src.buffer = this.noiseBuf;
+    src.buffer = noiseBuf;
     const filt = ctx.createBiquadFilter();
     filt.type = suppressed ? 'highpass' : 'bandpass';
     filt.frequency.setValueAtTime(
@@ -108,7 +95,7 @@ class StrikeAudioEngine {
     const nDur = isAwp ? 0.46 : isNova ? 0.30 : isDeagle ? 0.26 : suppressed ? 0.075 : 0.19;
     nGain.gain.setValueAtTime(g * (suppressed ? 0.26 : isAwp ? 1.05 : isAk ? 0.88 : 0.72), t);
     nGain.gain.exponentialRampToValueAtTime(0.001, t + nDur);
-    src.connect(filt).connect(nGain).connect(ctx.destination);
+    src.connect(filt).connect(nGain).connect(out);
     src.start(t);
     src.stop(t + nDur + 0.02);
 
@@ -121,7 +108,7 @@ class StrikeAudioEngine {
     if (!suppressed) {
       const echoDelay = 0.085 + Math.min(0.08, distM * 0.002);
       const echoSrc = ctx.createBufferSource();
-      echoSrc.buffer = this.noiseBuf;
+      echoSrc.buffer = noiseBuf;
       const echoFilt = ctx.createBiquadFilter();
       echoFilt.type = 'bandpass';
       echoFilt.frequency.setValueAtTime(isAwp ? 540 : 720, t + echoDelay);
@@ -131,7 +118,7 @@ class StrikeAudioEngine {
       echoGain.gain.setValueAtTime(0.001, t);
       echoGain.gain.setValueAtTime(g * (isAwp ? 0.42 : isAk || isDeagle ? 0.22 : 0.14), t + echoDelay);
       echoGain.gain.exponentialRampToValueAtTime(0.001, t + echoDelay + echoDur);
-      echoSrc.connect(echoFilt).connect(echoGain).connect(ctx.destination);
+      echoSrc.connect(echoFilt).connect(echoGain).connect(out);
       echoSrc.start(t + echoDelay);
       echoSrc.stop(t + echoDelay + echoDur + 0.02);
     }
@@ -148,8 +135,8 @@ class StrikeAudioEngine {
   }
 
   playReload(weaponId: WeaponId): void {
-    const ctx = this.ensure();
-    if (!ctx || this.volume <= 0.01 || weaponId === 'knife') return;
+    const bus = this.ensure();
+    if (!bus || this.volume <= 0.01 || weaponId === 'knife') return;
     // Mag release click -> mag insert thud -> bolt rack metallic snap!
     this.playClick(0.18, 0.20, 1150);
     this.playClick(0.95, 0.25, 620);
@@ -163,8 +150,9 @@ class StrikeAudioEngine {
   }
 
   private playClick(delaySec: number, gain: number, freq: number): void {
-    const ctx = this.ensure();
-    if (!ctx) return;
+    const bus = this.ensure();
+    if (!bus) return;
+    const { ctx, out } = bus;
     const t = ctx.currentTime + delaySec;
     const osc = ctx.createOscillator();
     osc.type = 'square';
@@ -176,14 +164,15 @@ class StrikeAudioEngine {
     const gn = ctx.createGain();
     gn.gain.setValueAtTime(gain * this.volume, t);
     gn.gain.exponentialRampToValueAtTime(0.001, t + 0.048);
-    osc.connect(filt).connect(gn).connect(ctx.destination);
+    osc.connect(filt).connect(gn).connect(out);
     osc.start(t);
     osc.stop(t + 0.052);
   }
 
   playBodyHit(): void {
-    const ctx = this.ensure();
-    if (!ctx || this.volume <= 0.01) return;
+    const bus = this.ensure();
+    if (!bus || this.volume <= 0.01 || !coreAudio.tryAcquireVoice(0.08, 24)) return;
+    const { ctx, out } = bus;
     const t = ctx.currentTime;
     const osc = ctx.createOscillator();
     osc.type = 'triangle';
@@ -192,14 +181,15 @@ class StrikeAudioEngine {
     const gn = ctx.createGain();
     gn.gain.setValueAtTime(0.24 * this.volume, t);
     gn.gain.exponentialRampToValueAtTime(0.001, t + 0.06);
-    osc.connect(gn).connect(ctx.destination);
+    osc.connect(gn).connect(out);
     osc.start(t);
     osc.stop(t + 0.065);
   }
 
   playHeadshotDink(): void {
-    const ctx = this.ensure();
-    if (!ctx || this.volume <= 0.01) return;
+    const bus = this.ensure();
+    if (!bus || this.volume <= 0.01 || !coreAudio.tryAcquireVoice(0.16, 24)) return;
+    const { ctx, out } = bus;
     const t = ctx.currentTime;
     // Iconic metallic CS2 helmet "GUSH + DINK"!
     for (const freq of [1980, 2980, 4260]) {
@@ -210,7 +200,7 @@ class StrikeAudioEngine {
       const gn = ctx.createGain();
       gn.gain.setValueAtTime(0.28 * this.volume, t);
       gn.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
-      osc.connect(gn).connect(ctx.destination);
+      osc.connect(gn).connect(out);
       osc.start(t);
       osc.stop(t + 0.15);
     }
@@ -218,8 +208,9 @@ class StrikeAudioEngine {
   }
 
   playKillConfirm(headshot: boolean, streak = 1): void {
-    const ctx = this.ensure();
-    if (!ctx || this.volume <= 0.01) return;
+    const bus = this.ensure();
+    if (!bus || this.volume <= 0.01) return;
+    const { ctx, out } = bus;
     const t = ctx.currentTime + 0.02;
     const basePitch = 1 + Math.min(4, Math.max(0, streak - 1)) * 0.12;
     const notes = headshot ? [880 * basePitch, 1320 * basePitch] : [660 * basePitch, 990 * basePitch];
@@ -230,7 +221,7 @@ class StrikeAudioEngine {
       const gn = ctx.createGain();
       gn.gain.setValueAtTime(0.18 * this.volume, t + idx * 0.045);
       gn.gain.exponentialRampToValueAtTime(0.001, t + idx * 0.045 + 0.16);
-      osc.connect(gn).connect(ctx.destination);
+      osc.connect(gn).connect(out);
       osc.start(t + idx * 0.045);
       osc.stop(t + idx * 0.045 + 0.17);
     });
@@ -243,11 +234,12 @@ class StrikeAudioEngine {
   }
 
   playKnifeStab(): void {
-    const ctx = this.ensure();
-    if (!ctx || !this.noiseBuf || this.volume <= 0.01) return;
+    const bus = this.ensure();
+    if (!bus || this.volume <= 0.01) return;
+    const { ctx, out, noiseBuf } = bus;
     const t = ctx.currentTime;
     const src = ctx.createBufferSource();
-    src.buffer = this.noiseBuf;
+    src.buffer = noiseBuf;
     const filt = ctx.createBiquadFilter();
     filt.type = 'bandpass';
     filt.frequency.setValueAtTime(1400, t);
@@ -255,7 +247,7 @@ class StrikeAudioEngine {
     const gn = ctx.createGain();
     gn.gain.setValueAtTime(0.55 * this.volume, t);
     gn.gain.exponentialRampToValueAtTime(0.001, t + 0.19);
-    src.connect(filt).connect(gn).connect(ctx.destination);
+    src.connect(filt).connect(gn).connect(out);
     src.start(t);
     src.stop(t + 0.2);
     this.playBodyHit();
@@ -270,29 +262,31 @@ class StrikeAudioEngine {
   }
 
   playFootstep(distM = 0): void {
-    const ctx = this.ensure();
-    if (!ctx || !this.noiseBuf || this.volume <= 0.01) return;
+    const bus = this.ensure();
+    if (!bus || this.volume <= 0.01 || !coreAudio.tryAcquireVoice(0.09, 20)) return;
+    const { ctx, out, noiseBuf } = bus;
     const t = ctx.currentTime;
     const src = ctx.createBufferSource();
-    src.buffer = this.noiseBuf;
+    src.buffer = noiseBuf;
     const filt = ctx.createBiquadFilter();
     filt.type = 'lowpass';
     filt.frequency.value = 480 + Math.random() * 140;
     const gn = ctx.createGain();
     gn.gain.setValueAtTime(this.gainAt(distM, 0.26), t);
     gn.gain.exponentialRampToValueAtTime(0.001, t + 0.075);
-    src.connect(filt).connect(gn).connect(ctx.destination);
+    src.connect(filt).connect(gn).connect(out);
     src.start(t);
     src.stop(t + 0.085);
   }
 
   playExplosion(distM = 0): void {
-    const ctx = this.ensure();
-    if (!ctx || !this.noiseBuf || this.volume <= 0.01) return;
+    const bus = this.ensure();
+    if (!bus || this.volume <= 0.01) return;
+    const { ctx, out, noiseBuf } = bus;
     const t = ctx.currentTime;
     const g = this.gainAt(distM, 1.0);
     const src = ctx.createBufferSource();
-    src.buffer = this.noiseBuf;
+    src.buffer = noiseBuf;
     const filt = ctx.createBiquadFilter();
     filt.type = 'lowpass';
     filt.frequency.setValueAtTime(560, t);
@@ -300,14 +294,15 @@ class StrikeAudioEngine {
     const gn = ctx.createGain();
     gn.gain.setValueAtTime(g, t);
     gn.gain.exponentialRampToValueAtTime(0.001, t + 0.95);
-    src.connect(filt).connect(gn).connect(ctx.destination);
+    src.connect(filt).connect(gn).connect(out);
     src.start(t);
     src.stop(t + 1.0);
   }
 
   playFlashRing(): void {
-    const ctx = this.ensure();
-    if (!ctx || this.volume <= 0.01) return;
+    const bus = this.ensure();
+    if (!bus || this.volume <= 0.01) return;
+    const { ctx, out } = bus;
     const t = ctx.currentTime;
     const osc = ctx.createOscillator();
     osc.type = 'sine';
@@ -315,31 +310,33 @@ class StrikeAudioEngine {
     const gn = ctx.createGain();
     gn.gain.setValueAtTime(0.20 * this.volume, t);
     gn.gain.exponentialRampToValueAtTime(0.001, t + 1.8);
-    osc.connect(gn).connect(ctx.destination);
+    osc.connect(gn).connect(out);
     osc.start(t);
     osc.stop(t + 1.85);
   }
 
   playSmokeHiss(distM = 0): void {
-    const ctx = this.ensure();
-    if (!ctx || !this.noiseBuf || this.volume <= 0.01) return;
+    const bus = this.ensure();
+    if (!bus || this.volume <= 0.01) return;
+    const { ctx, out, noiseBuf } = bus;
     const t = ctx.currentTime;
     const src = ctx.createBufferSource();
-    src.buffer = this.noiseBuf;
+    src.buffer = noiseBuf;
     const filt = ctx.createBiquadFilter();
     filt.type = 'bandpass';
     filt.frequency.value = 1800;
     const gn = ctx.createGain();
     gn.gain.setValueAtTime(this.gainAt(distM, 0.32), t);
     gn.gain.exponentialRampToValueAtTime(0.001, t + 0.75);
-    src.connect(filt).connect(gn).connect(ctx.destination);
+    src.connect(filt).connect(gn).connect(out);
     src.start(t);
     src.stop(t + 0.8);
   }
 
   playC4Beep(distM = 0): void {
-    const ctx = this.ensure();
-    if (!ctx || this.volume <= 0.01) return;
+    const bus = this.ensure();
+    if (!bus || this.volume <= 0.01) return;
+    const { ctx, out } = bus;
     const t = ctx.currentTime;
     const osc = ctx.createOscillator();
     osc.type = 'sine';
@@ -347,7 +344,7 @@ class StrikeAudioEngine {
     const gn = ctx.createGain();
     gn.gain.setValueAtTime(this.gainAt(distM, 0.26), t);
     gn.gain.exponentialRampToValueAtTime(0.001, t + 0.09);
-    osc.connect(gn).connect(ctx.destination);
+    osc.connect(gn).connect(out);
     osc.start(t);
     osc.stop(t + 0.1);
   }

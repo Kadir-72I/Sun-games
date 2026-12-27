@@ -127,7 +127,7 @@ export const StrikeLobby: React.FC<StrikeLobbyProps> = ({
       ================================================================ */}
       <div
         className="absolute inset-0 bg-cover bg-center opacity-45 scale-[1.02]"
-        style={{ backgroundImage: "url('/covers/sun-strike-2.jpg')" }}
+        style={{ backgroundImage: "url('/covers/sun-strike-2.webp?v=2')" }}
       />
       <div className="absolute inset-0 bg-gradient-to-b from-[#0b1017]/88 via-[#0d131c]/65 to-[#080c12]/94" />
 
@@ -264,7 +264,7 @@ export const StrikeLobby: React.FC<StrikeLobbyProps> = ({
                     <div className="group relative overflow-hidden border-2 border-[#4ade80] bg-[#101822] shadow-[0_12px_40px_rgba(0,0,0,0.65)] xl:col-span-5">
                       <div
                         className="h-52 w-full bg-cover bg-center transition-transform duration-500 group-hover:scale-105"
-                        style={{ backgroundImage: "url('/covers/sun-strike-2.jpg')" }}
+                        style={{ backgroundImage: "url('/covers/sun-strike-2.webp?v=2')" }}
                       />
                       <div className="absolute inset-0 bg-gradient-to-t from-[#090d13] via-[#090d13]/30 to-transparent" />
                       {/* CS2 Selected Green Check Badge */}

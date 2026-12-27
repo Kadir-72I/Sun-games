@@ -1128,6 +1128,11 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
     window.addEventListener('resize', onResize);
 
     const frame = (ts: number) => {
+      if (document.hidden) {
+        lastTs = ts;
+        raf = window.requestAnimationFrame(frame);
+        return;
+      }
       try {
         const dt = Math.min(0.05, Math.max(0.001, (ts - lastTs) * 0.001));
         lastTs = ts;

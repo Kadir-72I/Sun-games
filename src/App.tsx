@@ -1,10 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { probeServerPool } from './engine/mpServerPool';
 import { readUrlInvite, storePendingInvite } from './engine/mpUtils';
 import { syncSavesFromCloud } from './engine/storage';
 import { getSupabaseClient, isSupabaseConfigured } from './engine/supabaseClient';
 import { GAME_REGISTRY, getGameById } from './games/registry';
-import { AdminPage } from './portal/AdminPage';
 import { AuthScreen } from './portal/AuthScreen';
 import { ErrorBoundary } from './portal/ErrorBoundary';
 import { startGlobalOnlinePresence, updateMyPresenceGame } from './portal/friendsService';
@@ -12,6 +11,10 @@ import { GameShell } from './portal/GameShell';
 import { PartyProvider } from './portal/PartyContext';
 import { applyPortalThemeToDom, getPortalTheme } from './portal/portalTheme';
 import { SunGamesPortal, SunMark } from './portal/SunGamesPortal';
+
+const AdminPage = lazy(() =>
+  import('./portal/AdminPage').then((m) => ({ default: m.AdminPage })),
+);
 
 export function isAdminPathname(pathname: string): boolean {
   const clean = pathname.trim().toLowerCase();
@@ -52,12 +55,17 @@ export function App() {
 
   useEffect(() => {
     applyPortalThemeToDom(getPortalTheme());
+  }, []);
+
+  // Only probe server pool while in the portal lobby (not on AuthScreen, /admin, or mid single-player game)
+  useEffect(() => {
+    if (isAdminRoute || authStatus !== 'signed-in' || activeGameId) return;
     void probeServerPool();
     const iv = window.setInterval(() => {
       if (!document.hidden) void probeServerPool();
     }, 45_000);
     return () => window.clearInterval(iv);
-  }, []);
+  }, [isAdminRoute, authStatus, activeGameId]);
 
   useEffect(() => {
     const client = getSupabaseClient();
@@ -111,10 +119,23 @@ export function App() {
     }
   }, [isAdminRoute, authStatus]);
 
+  const handleExitGame = useCallback(() => setActiveGameId(null), []);
+  const handleLaunchGame = useCallback((id: string) => {
+    if (getGameById(id)) setActiveGameId(id);
+  }, []);
+
   if (isAdminRoute) {
     return (
       <ErrorBoundary fallbackTitle="Sun Studio Admin Paneli Hatası" onResetToPortal={exitAdminToPortal}>
-        <AdminPage onExitToPortal={exitAdminToPortal} />
+        <Suspense
+          fallback={
+            <div className="flex min-h-screen items-center justify-center bg-[#09090b] text-xs font-bold tracking-wider text-stone-400">
+              ADMIN PANELİ YÜKLENİYOR...
+            </div>
+          }
+        >
+          <AdminPage onExitToPortal={exitAdminToPortal} />
+        </Suspense>
       </ErrorBoundary>
     );
   }
@@ -143,11 +164,11 @@ export function App() {
       fallbackTitle="Sun Games Arayüz Hatası"
       onResetToPortal={() => setActiveGameId(null)}
     >
-      <PartyProvider onNavigateToGame={(id) => { if (getGameById(id)) setActiveGameId(id); }}>
+      <PartyProvider onNavigateToGame={handleLaunchGame}>
         {activeGame ? (
-          <GameShell game={activeGame} onExit={() => setActiveGameId(null)} />
+          <GameShell game={activeGame} onExit={handleExitGame} />
         ) : (
-          <SunGamesPortal games={GAME_REGISTRY} onLaunchGame={(id) => setActiveGameId(id)} />
+          <SunGamesPortal games={GAME_REGISTRY} onLaunchGame={handleLaunchGame} />
         )}
       </PartyProvider>
     </ErrorBoundary>

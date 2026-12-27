@@ -34,6 +34,7 @@ export interface GameManifest {
   accentColor: string;
   secondaryColor: string;
   coverImage?: string;
+  coverThumb?: string;
   controlsHint: string;
   featured?: boolean;
   readSummaryStats: () => GameSummaryStats;

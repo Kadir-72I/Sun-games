@@ -1,7 +1,11 @@
+import { lazy } from 'react';
 import type { GameManifest } from '../../engine/types';
 import { MONOPOLY_ACHIEVEMENTS } from './constants';
 import { loadMonopolySave, MONOPOLY_GAME_ID } from './save';
-import { SunMonopolyGame } from './SunMonopolyGame';
+
+const SunMonopolyGame = lazy(() =>
+  import('./SunMonopolyGame').then((m) => ({ default: m.SunMonopolyGame })),
+);
 
 export const sunMonopolyManifest: GameManifest = {
   id: MONOPOLY_GAME_ID,
@@ -18,7 +22,8 @@ export const sunMonopolyManifest: GameManifest = {
   ],
   tags: ['Masa Oyunu', 'Ticaret', 'Çok Oyunculu', 'Strateji', 'Botlu'],
   controlsHint: 'Sol Tık: Tapu İncele / Bina Dik / Takas • Zar At • Açık Artırma',
-  coverImage: '/covers/sun-monopoly.jpg?v=3',
+  coverImage: '/covers/sun-monopoly.webp?v=4',
+  coverThumb: '/covers/thumbs/sun-monopoly.webp?v=4',
   version: '1.0.0',
   featured: true,
   accentColor: '#eab308',

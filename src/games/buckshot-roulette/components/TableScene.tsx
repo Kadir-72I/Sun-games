@@ -280,7 +280,7 @@ export const TableScene: React.FC<TableSceneProps> = ({
 
       {/* ================= DIEGETIC 3-4P LAN OPPONENT NAMEPLATE PLAQUE ================= */}
       {view.seats.length > 2 && !view.finished && !activeAimMode && !crateOpen && (
-        <div className="pointer-events-none absolute top-[18%] left-1/2 -translate-x-1/2 z-20 px-3 py-0.5 bg-[#0b0d0e]/78 border border-[#d8d4c8]/18 backdrop-blur-sm font-mono text-[10px] tracking-[0.22em] text-[#d8d4c8]/85 uppercase">
+        <div className="pointer-events-none absolute top-[18%] left-1/2 -translate-x-1/2 z-20 px-3 py-0.5 bg-[#0b0d0e]/92 border border-[#d8d4c8]/20 font-mono text-[10px] tracking-[0.22em] text-[#d8d4c8]/85 uppercase">
           [ {oppState.name} • {oppState.hp}/{oppState.maxHp}⚡{oppState.handcuffed ? ' • KELEPÇELİ' : ''} ]
         </div>
       )}
@@ -327,7 +327,7 @@ export const TableScene: React.FC<TableSceneProps> = ({
             onMouseEnter={() => setAimPreviewTarget('self')}
             onMouseLeave={() => setAimPreviewTarget('none')}
             onClick={() => fireAt(mySeat)}
-            className={`absolute bottom-[16%] left-1/2 -translate-x-1/2 z-30 px-4 py-1.5 bg-[#0b0d0e]/84 backdrop-blur-sm border font-mono text-[11px] font-bold tracking-[0.24em] uppercase transition-all cursor-pointer active:scale-95 ${
+            className={`absolute bottom-[16%] left-1/2 -translate-x-1/2 z-30 px-4 py-1.5 bg-[#0b0d0e]/92 border font-mono text-[11px] font-bold tracking-[0.24em] uppercase transition-all cursor-pointer active:scale-95 ${
               aimPreviewTarget === 'self'
                 ? 'border-[#c88a3b] text-[#f3dfb8] shadow-[0_0_24px_rgba(200,138,59,0.28)] scale-105'
                 : 'border-[#d8d4c8]/25 text-[#d8d4c8]/85 hover:border-[#c88a3b]/70'
@@ -343,7 +343,7 @@ export const TableScene: React.FC<TableSceneProps> = ({
         {/* Top-Left: Single corner-bracketed badge + optional active micro-tags */}
         <div className="pointer-events-auto flex flex-col items-start gap-1.5">
           <div className="flex flex-wrap items-center gap-2">
-            <div className="relative px-3 py-1 bg-[#0b0d0e]/84 backdrop-blur-sm border-x border-[#c88a3b]/55 font-mono text-[11px] font-semibold tracking-[0.2em] text-[#d8d4c8] uppercase">
+            <div className="relative px-3 py-1 bg-[#0b0d0e]/92 border-x border-[#c88a3b]/55 font-mono text-[11px] font-semibold tracking-[0.2em] text-[#d8d4c8] uppercase">
               <span className="absolute top-0 left-0 w-1.5 h-px bg-[#c88a3b]/55" />
               <span className="absolute bottom-0 left-0 w-1.5 h-px bg-[#c88a3b]/55" />
               <span className="absolute top-0 right-0 w-1.5 h-px bg-[#c88a3b]/55" />
@@ -395,7 +395,7 @@ export const TableScene: React.FC<TableSceneProps> = ({
                     type="button"
                     disabled={!canTarget}
                     onClick={() => canTarget && onSelectOppSeat(seat.seat)}
-                    className={`px-2 py-0.5 bg-[#0b0d0e]/84 backdrop-blur-sm border font-mono text-[10px] tracking-wider uppercase transition ${
+                    className={`px-2 py-0.5 bg-[#0b0d0e]/92 border font-mono text-[10px] tracking-wider uppercase transition ${
                       isDead
                         ? 'border-[#d8d4c8]/10 text-[#d8d4c8]/30 line-through cursor-default'
                         : isFocused
@@ -421,7 +421,7 @@ export const TableScene: React.FC<TableSceneProps> = ({
           <button
             type="button"
             onClick={onTogglePs1Mode}
-            className={`px-2 py-1 bg-[#0b0d0e]/84 backdrop-blur-sm border transition cursor-pointer ${
+            className={`px-2 py-1 bg-[#0b0d0e]/92 border transition cursor-pointer ${
               ps1Mode
                 ? 'border-[#38d389]/60 text-[#38d389]'
                 : 'border-[#d8d4c8]/18 text-[#d8d4c8]/75 hover:border-[#c88a3b]/55 hover:text-[#d8d4c8]'
@@ -434,7 +434,7 @@ export const TableScene: React.FC<TableSceneProps> = ({
           <button
             type="button"
             onClick={onToggleMute}
-            className="px-2 py-1 bg-[#0b0d0e]/84 backdrop-blur-sm border border-[#d8d4c8]/18 text-[#d8d4c8]/80 hover:border-[#c88a3b]/55 hover:text-[#d8d4c8] transition cursor-pointer"
+            className="px-2 py-1 bg-[#0b0d0e]/92 border border-[#d8d4c8]/18 text-[#d8d4c8]/80 hover:border-[#c88a3b]/55 hover:text-[#d8d4c8] transition cursor-pointer"
             title={muted ? 'Sesi aç' : 'Sesi kapat'}
           >
             [ {muted ? '🔇' : '🔊'} ]
@@ -443,7 +443,7 @@ export const TableScene: React.FC<TableSceneProps> = ({
           <button
             type="button"
             onClick={onToggleDrone}
-            className={`px-2 py-1 bg-[#0b0d0e]/84 backdrop-blur-sm border transition cursor-pointer ${
+            className={`px-2 py-1 bg-[#0b0d0e]/92 border transition cursor-pointer ${
               clubDroneOn
                 ? 'border-[#c88a3b]/65 text-[#c88a3b]'
                 : 'border-[#d8d4c8]/18 text-[#d8d4c8]/65 hover:border-[#c88a3b]/55'
@@ -456,7 +456,7 @@ export const TableScene: React.FC<TableSceneProps> = ({
           <button
             type="button"
             onClick={() => setShowLogDrawer((v) => !v)}
-            className={`px-2 py-1 bg-[#0b0d0e]/84 backdrop-blur-sm border transition cursor-pointer ${
+            className={`px-2 py-1 bg-[#0b0d0e]/92 border transition cursor-pointer ${
               showLogDrawer
                 ? 'border-[#c88a3b]/70 text-[#c88a3b]'
                 : 'border-[#d8d4c8]/18 text-[#d8d4c8]/75 hover:border-[#c88a3b]/55'
@@ -470,7 +470,7 @@ export const TableScene: React.FC<TableSceneProps> = ({
             <button
               type="button"
               onClick={() => setShowChatDrawer((v) => !v)}
-              className={`px-2 py-1 bg-[#0b0d0e]/84 backdrop-blur-sm border transition cursor-pointer ${
+              className={`px-2 py-1 bg-[#0b0d0e]/92 border transition cursor-pointer ${
                 showChatDrawer
                   ? 'border-[#c88a3b]/70 text-[#c88a3b]'
                   : 'border-[#d8d4c8]/18 text-[#d8d4c8]/75 hover:border-[#c88a3b]/55'
@@ -484,7 +484,7 @@ export const TableScene: React.FC<TableSceneProps> = ({
           <button
             type="button"
             onClick={onExitToLobby}
-            className="px-2 py-1 bg-[#0b0d0e]/84 backdrop-blur-sm border border-[#d8d4c8]/18 text-[#d8d4c8]/75 hover:border-[#b8332a]/80 hover:text-[#e06c62] transition cursor-pointer"
+            className="px-2 py-1 bg-[#0b0d0e]/92 border border-[#d8d4c8]/18 text-[#d8d4c8]/75 hover:border-[#b8332a]/80 hover:text-[#e06c62] transition cursor-pointer"
             title="Lobiye dön"
           >
             [ ESC ]
@@ -509,7 +509,7 @@ export const TableScene: React.FC<TableSceneProps> = ({
       {/* ================= COMPACT TOP-CENTER CONTEXT STRIPS (1 LINE, UNOBTRUSIVE) ================= */}
       {/* 1) Item Crate Unpacking Strip */}
       {crateOpen && !view.finished && (
-        <div className="pointer-events-auto absolute top-14 left-1/2 -translate-x-1/2 z-30 flex flex-wrap items-center gap-2.5 px-3.5 py-1.5 bg-[#0b0d0e]/86 backdrop-blur-sm border border-[#c88a3b]/45 font-mono text-[11px] tracking-[0.14em] uppercase">
+        <div className="pointer-events-auto absolute top-14 left-1/2 -translate-x-1/2 z-30 flex flex-wrap items-center gap-2.5 px-3.5 py-1.5 bg-[#0b0d0e]/92 border border-[#c88a3b]/45 font-mono text-[11px] tracking-[0.14em] uppercase">
           <span className="text-[#c88a3b] font-bold">EŞYA SEÇ • KALAN: {crateQueue.length}</span>
           <span className="text-[#d8d4c8]/25">|</span>
           <button
@@ -533,7 +533,7 @@ export const TableScene: React.FC<TableSceneProps> = ({
 
       {/* 2) Shell Rack Reveal Strip */}
       {view.showRackReveal && !crateOpen && (
-        <div className="pointer-events-auto absolute top-14 left-1/2 -translate-x-1/2 z-30 flex flex-wrap items-center gap-3 px-4 py-1.5 bg-[#0b0d0e]/86 backdrop-blur-sm border border-[#d8d4c8]/20 font-mono text-[11px] tracking-[0.16em] uppercase">
+        <div className="pointer-events-auto absolute top-14 left-1/2 -translate-x-1/2 z-30 flex flex-wrap items-center gap-3 px-4 py-1.5 bg-[#0b0d0e]/92 border border-[#d8d4c8]/20 font-mono text-[11px] tracking-[0.16em] uppercase">
           <span className="text-[#e06c62] font-bold">● {view.revealedLoadout.live} DOLU</span>
           <span className="text-[#d8d4c8]/30">•</span>
           <span className="text-[#9cb8cf] font-bold">● {view.revealedLoadout.blank} BOŞ</span>
@@ -554,7 +554,7 @@ export const TableScene: React.FC<TableSceneProps> = ({
 
       {/* 3) Adrenaline Steal Strip */}
       {view.awaitingStealTarget && isMyTurn && (
-        <div className="pointer-events-auto absolute top-14 left-1/2 -translate-x-1/2 z-30 flex items-center gap-3 px-4 py-1.5 bg-[#0b0d0e]/90 backdrop-blur-sm border border-[#b8332a]/75 font-mono text-[11px] tracking-[0.14em] text-[#f08b82] uppercase">
+        <div className="pointer-events-auto absolute top-14 left-1/2 -translate-x-1/2 z-30 flex items-center gap-3 px-4 py-1.5 bg-[#0b0d0e]/94 border border-[#b8332a]/75 font-mono text-[11px] tracking-[0.14em] text-[#f08b82] uppercase">
           <span>ADRENALİN • KARŞIDAN EŞYA SEÇ [1-8]</span>
           <button
             type="button"
@@ -569,7 +569,7 @@ export const TableScene: React.FC<TableSceneProps> = ({
       {/* 4) Auto-Fading Subtle Charcoal Intel Strip (NO bright blue box!) */}
       {showIntelStrip && view.myIntel && (
         <div
-          className={`pointer-events-none absolute top-14 left-1/2 -translate-x-1/2 z-30 px-4 py-1.5 bg-[#0b0d0e]/88 backdrop-blur-sm border font-mono text-[11px] tracking-[0.12em] flex items-center gap-2.5 transition-opacity ${
+          className={`pointer-events-none absolute top-14 left-1/2 -translate-x-1/2 z-30 px-4 py-1.5 bg-[#0b0d0e]/94 border font-mono text-[11px] tracking-[0.12em] flex items-center gap-2.5 transition-opacity ${
             view.myIntel.shellType === 'live'
               ? 'border-[#b8332a]/75 text-[#f08b82]'
               : view.myIntel.shellType === 'blank'
@@ -586,7 +586,7 @@ export const TableScene: React.FC<TableSceneProps> = ({
       <div className="pointer-events-none absolute bottom-3.5 inset-x-4 z-30 flex flex-col items-center gap-1.5">
         {/* Compact 1-2 line charcoal item tooltip (replaces giant orange card) */}
         {inspectedItem && inspectedSpec && (
-          <div className="max-w-xl px-3.5 py-1.5 bg-[#0b0d0e]/88 backdrop-blur-sm border border-[#d8d4c8]/18 flex items-center gap-2.5 font-mono text-[11px] leading-snug">
+          <div className="max-w-xl px-3.5 py-1.5 bg-[#0b0d0e]/94 border border-[#d8d4c8]/20 flex items-center gap-2.5 font-mono text-[11px] leading-snug">
             <ItemVectorIcon itemId={inspectedItem.itemId} className="w-5 h-5 shrink-0 opacity-90" />
             <div className="min-w-0">
               <span className="font-bold text-[#c88a3b] uppercase tracking-wider">
@@ -609,7 +609,7 @@ export const TableScene: React.FC<TableSceneProps> = ({
 
         {/* Single thin bottom command strip */}
         {activeAimMode ? (
-          <div className="pointer-events-auto px-4 py-1.5 bg-[#0b0d0e]/84 backdrop-blur-sm border border-[#c88a3b]/45 flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 font-mono text-[11px] tracking-[0.14em] uppercase">
+          <div className="pointer-events-auto px-4 py-1.5 bg-[#0b0d0e]/92 border border-[#c88a3b]/45 flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 font-mono text-[11px] tracking-[0.14em] uppercase">
             <span className="text-[#d8d4c8]/65">HEDEF SEÇ:</span>
             <button
               type="button"
@@ -651,7 +651,7 @@ export const TableScene: React.FC<TableSceneProps> = ({
           <button
             type="button"
             onClick={() => onSetAimSelectMode(true)}
-            className="pointer-events-auto px-4 py-1.5 bg-[#0b0d0e]/82 hover:bg-[#0b0d0e]/92 backdrop-blur-sm border border-[#d8d4c8]/18 hover:border-[#c88a3b]/55 font-mono text-[11px] tracking-[0.16em] text-[#d8d4c8]/85 uppercase transition cursor-pointer"
+            className="pointer-events-auto px-4 py-1.5 bg-[#0b0d0e]/90 hover:bg-[#0b0d0e]/96 border border-[#d8d4c8]/20 hover:border-[#c88a3b]/55 font-mono text-[11px] tracking-[0.16em] text-[#d8d4c8]/85 uppercase transition cursor-pointer"
           >
             {hoverLabel && !inspectedItem ? (
               <span className="text-[#c88a3b]">{hoverLabel}</span>
@@ -687,7 +687,7 @@ export const TableScene: React.FC<TableSceneProps> = ({
 
       {/* ================= SLIDE-OVER ACTION LOG DRAWER ================= */}
       {showLogDrawer && (
-        <div className="absolute top-13 right-4 z-40 w-80 max-h-80 bg-[#0b0d0e]/94 border border-[#d8d4c8]/18 p-3 shadow-2xl flex flex-col backdrop-blur-md">
+        <div className="absolute top-13 right-4 z-40 w-80 max-h-80 bg-[#0b0d0e]/96 border border-[#d8d4c8]/20 p-3 shadow-2xl flex flex-col">
           <div className="flex items-center justify-between pb-2 mb-2 border-b border-[#d8d4c8]/14 font-mono text-[10px] tracking-[0.18em]">
             <span className="font-bold text-[#c88a3b] uppercase">
               MASA KAYDI ({view.actionLog.length})

@@ -13,6 +13,9 @@ export type ImperiumSoundKind =
   | 'nuke';
 
 class ImperiumAudio {
+  private sfxComp: DynamicsCompressorNode | null = null;
+  private musicComp: DynamicsCompressorNode | null = null;
+  private reverbOut: GainNode | null = null;
   private sfxBus: GainNode | null = null;
   private musicBus: GainNode | null = null;
   private reverbNode: ConvolverNode | null = null;
@@ -51,6 +54,7 @@ class ImperiumAudio {
       sfxComp.attack.value = 0.004;
       sfxComp.release.value = 0.14;
       sfxComp.connect(coreSfx);
+      this.sfxComp = sfxComp;
 
       const sfxBus = ctx.createGain();
       sfxBus.gain.value = 0.95;
@@ -64,6 +68,7 @@ class ImperiumAudio {
       musicComp.attack.value = 0.02;
       musicComp.release.value = 0.25;
       musicComp.connect(coreMusic);
+      this.musicComp = musicComp;
 
       const musicBus = ctx.createGain();
       musicBus.gain.value = 0.88;
@@ -98,6 +103,7 @@ class ImperiumAudio {
 
         this.reverbNode = conv;
         this.reverbSend = revSend;
+        this.reverbOut = revOut;
       } catch {
         this.reverbNode = null;
         this.reverbSend = null;
@@ -133,6 +139,10 @@ class ImperiumAudio {
     this.nextBeatTime = 0;
 
     this.schedulerTimer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) {
+        this.nextBeatTime = 0;
+        return;
+      }
       const settings = coreAudio.getSettings();
       if (settings.muted || settings.musicVolume <= 0.005) {
         this.nextBeatTime = 0;
@@ -167,6 +177,30 @@ class ImperiumAudio {
       this.schedulerTimer = null;
     }
     this.nextBeatTime = 0;
+    for (const n of [
+      this.reverbSend,
+      this.reverbNode,
+      this.reverbOut,
+      this.sfxBus,
+      this.sfxComp,
+      this.musicBus,
+      this.musicComp,
+    ]) {
+      if (!n) continue;
+      try {
+        n.disconnect();
+      } catch {
+        // ignore
+      }
+    }
+    this.reverbSend = null;
+    this.reverbNode = null;
+    this.reverbOut = null;
+    this.sfxBus = null;
+    this.sfxComp = null;
+    this.musicBus = null;
+    this.musicComp = null;
+    this.wiredCtx = null;
   }
 
   private schedulePeaceBeat(ctx: AudioContext, out: GainNode, t: number, step: number): void {

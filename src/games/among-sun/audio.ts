@@ -632,11 +632,27 @@ export class AmongSunAudio {
     this.timedDucks.clear();
     this.duckChannels.clear();
     this.currentDuckFactor = 1;
-    if (this.musicDuckGain && this.boundMusicCtx) {
-      const now = this.boundMusicCtx.currentTime;
-      this.musicDuckGain.gain.cancelScheduledValues(now);
-      this.musicDuckGain.gain.setValueAtTime(1, now);
+    for (const n of [
+      this.reverbSend,
+      this.reverbNode,
+      this.sfxMaster,
+      this.musicDuckGain,
+      this.musicBusGain,
+    ]) {
+      if (!n) continue;
+      try {
+        n.disconnect();
+      } catch {
+        // ignore
+      }
     }
+    this.reverbSend = null;
+    this.reverbNode = null;
+    this.sfxMaster = null;
+    this.musicDuckGain = null;
+    this.musicBusGain = null;
+    this.boundSfxCtx = null;
+    this.boundMusicCtx = null;
   }
 
   stopAll(): void {

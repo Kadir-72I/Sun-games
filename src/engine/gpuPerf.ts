@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import type * as THREE from 'three';
 
 export type GpuTier = 'low' | 'medium' | 'high';
 
@@ -7,6 +7,8 @@ let cachedGpuTier: GpuTier | null = null;
 /**
  * Detects whether the current machine has a software/integrated/school-lab GPU ('low'),
  * mid-range GPU ('medium'), or dedicated gaming GPU ('high').
+ * Only permanently caches when a real WebGL context is provided so early null calls
+ * never lock in an inaccurate tier.
  */
 export function detectGpuTier(gl: WebGLRenderingContext | WebGL2RenderingContext | null): GpuTier {
   if (cachedGpuTier) return cachedGpuTier;
@@ -36,14 +38,30 @@ export function detectGpuTier(gl: WebGLRenderingContext | WebGL2RenderingContext
       rendererStr,
     );
 
+  let tier: GpuTier;
   if (isDedicatedHigh && cores >= 6) {
-    cachedGpuTier = 'high';
+    tier = 'high';
   } else if (isLowGpu || cores <= 4) {
-    cachedGpuTier = 'low';
+    tier = 'low';
   } else {
-    cachedGpuTier = 'medium';
+    tier = 'medium';
   }
-  return cachedGpuTier;
+
+  if (gl) {
+    cachedGpuTier = tier;
+  }
+  return tier;
+}
+
+/**
+ * Returns a GPU-tier-aware pixel ratio cap for Canvas 2D games so high-DPI
+ * integrated/laptop GPUs avoid 4x fill-rate stalls while keeping crisp visuals.
+ */
+export function getRecommended2dDpr(tier?: GpuTier): number {
+  const rawDpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+  const resolvedTier = tier ?? cachedGpuTier ?? detectGpuTier(null);
+  const cap = resolvedTier === 'low' ? 1 : resolvedTier === 'medium' ? 1.35 : 1.75;
+  return Math.min(rawDpr, cap);
 }
 
 export interface AdaptivePerfOptions {
@@ -58,7 +76,7 @@ export interface AdaptivePerfOptions {
 /**
  * Live rolling FPS monitor that automatically lowers render resolution (DPR)
  * and disables expensive real-time shadow maps on struggling PCs (e.g. school lab PCs),
- * while keeping UI/HUD 100% crisp.
+ * with hysteresis recovery when FPS stabilizes above 54.
  */
 export class AdaptivePerfController {
   private renderer: THREE.WebGLRenderer;
@@ -71,6 +89,7 @@ export class AdaptivePerfController {
   private sampleFrames = 0;
   private sampleTime = 0;
   private highFpsStreak = 0;
+  private shadowRecoveryStreak = 0;
   private shadowsAutoDisabled = false;
 
   constructor(opts: AdaptivePerfOptions) {
@@ -88,6 +107,7 @@ export class AdaptivePerfController {
     this.currentDpr = Math.max(minDpr, Math.min(maxDpr, initialDpr));
     this.renderer.setPixelRatio(this.currentDpr);
     this.highFpsStreak = 0;
+    this.shadowRecoveryStreak = 0;
   }
 
   /**
@@ -117,6 +137,7 @@ export class AdaptivePerfController {
 
     if (fps < 36) {
       this.highFpsStreak = 0;
+      this.shadowRecoveryStreak = 0;
       if (this.currentDpr > this.minDpr + 0.02) {
         this.currentDpr = Math.max(this.minDpr, Math.round((this.currentDpr - 0.14) * 100) / 100);
         this.renderer.setPixelRatio(this.currentDpr);
@@ -125,15 +146,29 @@ export class AdaptivePerfController {
         this.renderer.shadowMap.enabled = false;
         for (const l of this.shadowLights) l.castShadow = false;
       }
-    } else if (fps >= 54 && this.currentDpr < this.maxDpr - 0.02) {
-      this.highFpsStreak += 1;
-      if (this.highFpsStreak >= 2) {
-        this.highFpsStreak = 0;
-        this.currentDpr = Math.min(this.maxDpr, Math.round((this.currentDpr + 0.08) * 100) / 100);
-        this.renderer.setPixelRatio(this.currentDpr);
+    } else if (fps >= 54) {
+      if (this.currentDpr < this.maxDpr - 0.02) {
+        this.highFpsStreak += 1;
+        this.shadowRecoveryStreak = 0;
+        if (this.highFpsStreak >= 2) {
+          this.highFpsStreak = 0;
+          this.currentDpr = Math.min(this.maxDpr, Math.round((this.currentDpr + 0.08) * 100) / 100);
+          this.renderer.setPixelRatio(this.currentDpr);
+        }
+      } else if (this.shadowsAutoDisabled) {
+        // Hysteresis shadow recovery: only restore after sustained >54 FPS (~5.4s) at max DPR
+        this.shadowRecoveryStreak += 1;
+        if (this.shadowRecoveryStreak >= 4) {
+          this.shadowRecoveryStreak = 0;
+          this.shadowsAutoDisabled = false;
+          this.renderer.shadowMap.enabled = true;
+          this.renderer.shadowMap.needsUpdate = true;
+          for (const l of this.shadowLights) l.castShadow = true;
+        }
       }
     } else {
       this.highFpsStreak = 0;
+      this.shadowRecoveryStreak = 0;
     }
   }
 }

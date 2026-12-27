@@ -82,7 +82,9 @@ export const Minimap: React.FC<MinimapProps> = ({
     };
 
     drawRect();
-    const id = window.setInterval(drawRect, 120);
+    const id = window.setInterval(() => {
+      if (!document.hidden) drawRect();
+    }, 120);
     return () => window.clearInterval(id);
   }, [cameraRef, viewportSize]);
 

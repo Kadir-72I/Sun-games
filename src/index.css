@@ -352,13 +352,11 @@
 }
 
 .cs2-glass {
-  background: rgba(13, 18, 25, 0.78);
-  backdrop-filter: blur(10px);
+  background: rgba(11, 16, 23, 0.91);
 }
 
 .cs2-glass-strong {
-  background: rgba(11, 15, 22, 0.90);
-  backdrop-filter: blur(14px);
+  background: rgba(9, 13, 20, 0.95);
 }
 
 /* Sun Brawl Hybrid Portrait & Cobalt Arcade Lobby Animations (GPU-accelerated) */

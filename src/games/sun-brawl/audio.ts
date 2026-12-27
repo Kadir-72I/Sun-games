@@ -4,6 +4,16 @@ export type BrawlMusicMode = 'none' | 'lobby' | 'match' | 'match_intense';
 
 class SunBrawlAudio {
   private sfxIn: GainNode | null = null;
+  private sfxNodes: AudioNode[] = [];
+  private readonly boundUnlockHandler = () => {
+    if (this.musicMode === 'none') return;
+    const b = this.ensureBuses();
+    if (b && this.musicTimer === null) {
+      this.nextStepTime = b.ctx.currentTime + 0.06;
+      this.stepIndex = 0;
+      this.musicTimer = window.setInterval(() => this.schedulerTick(), 40);
+    }
+  };
   private musicIn: GainNode | null = null;
   private boundCtx: AudioContext | null = null;
   private throttleMap = new Map<string, number>();
@@ -77,6 +87,7 @@ class SunBrawlAudio {
 
       this.sfxIn = sfxGain;
       this.musicIn = mGain;
+      this.sfxNodes = [sfxGain, delay, roomFilter, wetGain, comp, mGain];
     }
 
     return { ctx, sfx: this.sfxIn, music: this.musicIn };
@@ -501,26 +512,34 @@ class SunBrawlAudio {
       window.clearInterval(this.musicTimer);
       this.musicTimer = null;
     }
+    if (this.unlockBound && typeof window !== 'undefined') {
+      window.removeEventListener('pointerdown', this.boundUnlockHandler);
+      window.removeEventListener('keydown', this.boundUnlockHandler);
+      this.unlockBound = false;
+    }
+    for (const n of this.sfxNodes) {
+      try {
+        n.disconnect();
+      } catch {
+        // ignore
+      }
+    }
+    this.sfxNodes = [];
+    this.sfxIn = null;
+    this.musicIn = null;
+    this.boundCtx = null;
   }
 
   private bindAutoUnlock(): void {
     if (this.unlockBound || typeof window === 'undefined') return;
     this.unlockBound = true;
-    const unlock = () => {
-      if (this.musicMode === 'none') return;
-      const b = this.ensureBuses();
-      if (b && this.musicTimer === null) {
-        this.nextStepTime = b.ctx.currentTime + 0.06;
-        this.stepIndex = 0;
-        this.musicTimer = window.setInterval(() => this.schedulerTick(), 40);
-      }
-    };
-    window.addEventListener('pointerdown', unlock, { passive: true });
-    window.addEventListener('keydown', unlock, { passive: true });
+    window.addEventListener('pointerdown', this.boundUnlockHandler, { passive: true });
+    window.addEventListener('keydown', this.boundUnlockHandler, { passive: true });
   }
 
   private schedulerTick(): void {
     if (this.musicMode === 'none') return;
+    if (typeof document !== 'undefined' && document.hidden) return;
     const b = this.ensureBuses();
     if (!b) return;
     const { ctx, music } = b;

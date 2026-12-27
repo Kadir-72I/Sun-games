@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   CheckCircle2,
@@ -34,26 +34,33 @@ import { formatPlayTime } from '../engine/math';
 import { coreAudio } from '../engine/audio';
 import { MP_AVATAR_OPTIONS } from '../engine/mpProfile';
 import { buildApiUrl } from '../engine/mpUtils';
-import { syncSavesFromCloud } from '../engine/storage';
 import { AudioPopover } from './AudioPopover';
-import { FriendsModal } from './FriendsModal';
 import {
   fetchFriendsData,
   respondToInvite,
-  startGlobalOnlinePresence,
   subscribeOnlinePresence,
   subscribeSocialRealtime,
   type FriendInvite,
   type FriendsDataSnapshot,
   type OnlinePresenceInfo,
 } from './friendsService';
-import { GameAchievementsModal } from './GameAchievementsModal';
-import { GlobalAccountModal } from './GlobalAccountModal';
-import { MultiplayerHubModal } from './MultiplayerHubModal';
 import { PartyBar } from './PartyBar';
 import { useParty } from './PartyContext';
 import { PORTAL_THEMES, usePortalTheme, type PortalThemeId } from './portalTheme';
 import { SnowfallCanvas } from './SnowfallCanvas';
+
+const FriendsModal = lazy(() =>
+  import('./FriendsModal').then((m) => ({ default: m.FriendsModal })),
+);
+const GameAchievementsModal = lazy(() =>
+  import('./GameAchievementsModal').then((m) => ({ default: m.GameAchievementsModal })),
+);
+const GlobalAccountModal = lazy(() =>
+  import('./GlobalAccountModal').then((m) => ({ default: m.GlobalAccountModal })),
+);
+const MultiplayerHubModal = lazy(() =>
+  import('./MultiplayerHubModal').then((m) => ({ default: m.MultiplayerHubModal })),
+);
 
 interface SunGamesPortalProps {
   games: GameManifest[];
@@ -195,7 +202,6 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
 
   useEffect(() => {
     void refreshFriends();
-    const stopPresence = startGlobalOnlinePresence();
     const unsubPresence = subscribeOnlinePresence(setOnlineMap);
     const unsubSocial = subscribeSocialRealtime(() => {
       void refreshFriends();
@@ -204,7 +210,6 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
       if (!document.hidden) void refreshFriends();
     }, 30_000);
     return () => {
-      stopPresence();
       unsubPresence();
       unsubSocial();
       window.clearInterval(pollId);
@@ -280,6 +285,7 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
   useEffect(() => {
     let alive = true;
     const pollRooms = async () => {
+      if (document.hidden) return;
       try {
         const res = await fetch(buildApiUrl('/api/rooms'), { cache: 'no-store' });
         if (res.ok && alive) {
@@ -296,10 +302,6 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
       alive = false;
       window.clearInterval(t);
     };
-  }, []);
-
-  useEffect(() => {
-    void syncSavesFromCloud();
   }, []);
 
   useEffect(() => {
@@ -372,7 +374,15 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
     [filteredGames, games, selectedId],
   );
 
-  const selectedStats = selectedGame ? selectedGame.readSummaryStats() : null;
+  const statsByGameId = useMemo(() => {
+    const map = new Map<string, ReturnType<GameManifest['readSummaryStats']>>();
+    for (const g of games) {
+      map.set(g.id, g.readSummaryStats());
+    }
+    return map;
+  }, [games, refreshTick]);
+
+  const selectedStats = selectedGame ? statsByGameId.get(selectedGame.id) ?? null : null;
   const selectedAchievements = useMemo(
     () => (selectedGame ? selectedGame.readAchievements() : []),
     [selectedGame, refreshTick],
@@ -385,15 +395,17 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
   const activeThemeMeta = PORTAL_THEMES.find((t) => t.id === theme) ?? PORTAL_THEMES[0];
   const nextTheme: PortalThemeId = isSnow ? 'christmas-red' : 'winter-snow';
 
-  const totalPlayTime = games.reduce((sum, g) => sum + g.readSummaryStats().playTimeSeconds, 0);
-  const totalAchievements = games.reduce(
-    (sum, g) => sum + g.readSummaryStats().achievementsUnlocked,
-    0,
-  );
-  const maxAchievements = games.reduce(
-    (sum, g) => sum + g.readSummaryStats().achievementsTotal,
-    0,
-  );
+  const { totalPlayTime, totalAchievements, maxAchievements } = useMemo(() => {
+    let playTime = 0;
+    let unlocked = 0;
+    let maxAch = 0;
+    for (const s of statsByGameId.values()) {
+      playTime += s.playTimeSeconds;
+      unlocked += s.achievementsUnlocked;
+      maxAch += s.achievementsTotal;
+    }
+    return { totalPlayTime: playTime, totalAchievements: unlocked, maxAchievements: maxAch };
+  }, [statsByGameId]);
 
   const achievementPct =
     selectedStats && selectedStats.achievementsTotal > 0
@@ -424,7 +436,7 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
       </div>
 
       {/* FRAMELESS GHOST TOP UTILITY BAR (52px) */}
-      <header className="relative z-30 flex h-[52px] shrink-0 items-center justify-between gap-3 border-b border-[var(--p-border)] bg-[var(--p-surface)]/88 px-3.5 lg:px-5 backdrop-blur-md">
+      <header className="relative z-30 flex h-[52px] shrink-0 items-center justify-between gap-3 border-b border-[var(--p-border)] bg-[var(--p-surface)]/95 px-3.5 lg:px-5">
         {/* Left: Brand + View Mode Switcher */}
         <div className="flex items-center gap-4 min-w-0">
           <div className="flex items-center gap-2.5 shrink-0">
@@ -635,7 +647,7 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
       {/* MAIN WORKSPACE: SIDEBAR + STAGE */}
       <div className="relative z-10 flex min-h-0 flex-1 flex-col lg:flex-row">
         {/* LEFT LIBRARY SIDEBAR (~260px) */}
-        <aside className="flex w-full lg:w-[260px] shrink-0 flex-col border-b lg:border-b-0 lg:border-r border-[var(--p-border)] bg-[var(--p-surface)]/85 backdrop-blur-sm">
+        <aside className="flex w-full lg:w-[260px] shrink-0 flex-col border-b lg:border-b-0 lg:border-r border-[var(--p-border)] bg-[var(--p-surface)]/95">
           {/* Smooth Borderless Search + Single Genre Filter Dropdown */}
           <div className="flex items-center gap-1.5 px-3 pt-3.5 pb-2">
             <div className="relative flex-1">
@@ -762,7 +774,7 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
             ) : (
               filteredGames.map((game) => {
                 const active = selectedGame?.id === game.id && viewMode === 'detail';
-                const stats = game.readSummaryStats();
+                const stats = statsByGameId.get(game.id) ?? game.readSummaryStats();
                 return (
                   <button
                     key={game.id}
@@ -786,10 +798,14 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
                       className="relative h-9 w-9 shrink-0 overflow-hidden rounded-md bg-[var(--p-surface-3)]"
                       style={{ boxShadow: 'inset 0 0 0 1px var(--p-thumb-ring)' }}
                     >
-                      {game.coverImage ? (
+                      {game.coverThumb || game.coverImage ? (
                         <img
-                          src={game.coverImage}
+                          src={game.coverThumb ?? game.coverImage}
                           alt=""
+                          width={36}
+                          height={36}
+                          loading="lazy"
+                          decoding="async"
                           className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
                         />
                       ) : (
@@ -872,7 +888,7 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
 
               <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 xl:grid-cols-3">
                 {filteredGames.map((game) => {
-                  const stats = game.readSummaryStats();
+                  const stats = statsByGameId.get(game.id) ?? game.readSummaryStats();
                   return (
                     <article
                       key={game.id}
@@ -894,6 +910,8 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
                           <img
                             src={game.coverImage}
                             alt={game.title}
+                            loading="lazy"
+                            decoding="async"
                             className="h-full w-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.06]"
                           />
                         )}
@@ -906,11 +924,11 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
                         />
 
                         <div className="absolute left-3.5 top-3 flex items-center gap-2">
-                          <span className="rounded-full bg-black/55 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-white/90 backdrop-blur-md">
+                          <span className="rounded-full border border-white/10 bg-black/75 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-white/95">
                             {game.genre}
                           </span>
                         </div>
-                        <span className="absolute right-3.5 top-3 rounded-full border border-white/10 bg-black/60 px-2 py-0.5 font-mono-num text-[10px] font-medium text-white/90 backdrop-blur-sm">
+                        <span className="absolute right-3.5 top-3 rounded-full border border-white/10 bg-black/75 px-2 py-0.5 font-mono-num text-[10px] font-medium text-white/95">
                           v{game.version}
                         </span>
 
@@ -1413,29 +1431,31 @@ export function SunGamesPortal({ games, onLaunchGame }: SunGamesPortalProps) {
         </main>
       </div>
 
-      {/* MODALS */}
-      {friendsOpen && (
-        <FriendsModal
-          data={friendsData}
-          onlineMap={onlineMap}
-          onRefresh={refreshFriends}
-          onClose={() => setFriendsOpen(false)}
-        />
-      )}
-      {accountOpen && <GlobalAccountModal onClose={() => setAccountOpen(false)} />}
-      {mpHubOpen && (
-        <MultiplayerHubModal
-          initialTab={mpHubInitialTab}
-          onJoinGame={(id) => launch(id)}
-          onClose={() => setMpHubOpen(false)}
-        />
-      )}
-      {achievementsGame && (
-        <GameAchievementsModal
-          game={achievementsGame}
-          onClose={() => setAchievementsGame(null)}
-        />
-      )}
+      {/* MODALS (Lazy-loaded on demand) */}
+      <Suspense fallback={null}>
+        {friendsOpen && (
+          <FriendsModal
+            data={friendsData}
+            onlineMap={onlineMap}
+            onRefresh={refreshFriends}
+            onClose={() => setFriendsOpen(false)}
+          />
+        )}
+        {accountOpen && <GlobalAccountModal onClose={() => setAccountOpen(false)} />}
+        {mpHubOpen && (
+          <MultiplayerHubModal
+            initialTab={mpHubInitialTab}
+            onJoinGame={(id) => launch(id)}
+            onClose={() => setMpHubOpen(false)}
+          />
+        )}
+        {achievementsGame && (
+          <GameAchievementsModal
+            game={achievementsGame}
+            onClose={() => setAchievementsGame(null)}
+          />
+        )}
+      </Suspense>
 
       {/* LIVE INCOMING PARTY / GAME INVITE TOASTS (Bottom-Right Obsidian Glass) */}
       {activeInvites.length > 0 && (

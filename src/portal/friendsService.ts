@@ -448,13 +448,28 @@ export function updateMyPresenceGame(gameId: string | null, gameTitle: string | 
   void trackSelfPresence();
 }
 
+let presenceRefCount = 0;
+
+export function stopGlobalOnlinePresence(): void {
+  const client = getSupabaseClient();
+  if (client && presenceChannel) {
+    void client.removeChannel(presenceChannel).catch(() => {});
+  }
+  presenceChannel = null;
+  presenceUserId = null;
+  presenceRefCount = 0;
+  latestOnlineMap = new Map();
+  emitPresence();
+}
+
 export function startGlobalOnlinePresence(): () => void {
   const client = getSupabaseClient();
   if (!client) return () => {};
   let active = true;
+  presenceRefCount += 1;
 
   void getSignedInUserId().then((uid) => {
-    if (!active || !uid) return;
+    if (!active || !uid || presenceRefCount <= 0) return;
     if (presenceChannel && presenceUserId === uid) {
       void trackSelfPresence();
       return;
@@ -489,7 +504,12 @@ export function startGlobalOnlinePresence(): () => void {
   });
 
   return () => {
+    if (!active) return;
     active = false;
+    presenceRefCount = Math.max(0, presenceRefCount - 1);
+    if (presenceRefCount === 0) {
+      stopGlobalOnlinePresence();
+    }
   };
 }
 

@@ -1,6 +1,6 @@
 import type { BrawlerId } from './types';
 
-export const BRAWLER_ASSET_VERSION = '3';
+export const BRAWLER_ASSET_VERSION = '4';
 
 export interface LoadedBrawlAssets {
   brawlers: Partial<Record<BrawlerId, HTMLImageElement>>;
@@ -37,7 +37,7 @@ function notifyListeners(): void {
 }
 
 export function getBrawlerImageUrl(id: BrawlerId): string {
-  return `/assets/sun-brawl/brawlers/${id}.png?v=${BRAWLER_ASSET_VERSION}`;
+  return `/assets/sun-brawl/brawlers/${id}.webp?v=${BRAWLER_ASSET_VERSION}`;
 }
 
 export function isBrawlerImageLoaded(id: BrawlerId): boolean {

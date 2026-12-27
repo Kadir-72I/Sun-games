@@ -467,14 +467,14 @@ export class BuckshotAudioEngine {
     return promise;
   }
 
-  /** Preload lobby track first, then table & sudden_death silently in background */
+  /**
+   * Eagerly preload only the active lobby track (`bgm_lobby.mp3`) on initial mount;
+   * `table` and `sudden_death` load on-demand when entering the table so lobby RAM stays lean.
+   */
   preloadMusic(): void {
     if (this.preloadTriggered) return;
     this.preloadTriggered = true;
-    void this.loadTrackBuffer('lobby').finally(() => {
-      void this.loadTrackBuffer('table');
-      void this.loadTrackBuffer('sudden_death');
-    });
+    void this.loadTrackBuffer('lobby');
   }
 
   async unlock(): Promise<void> {
@@ -783,7 +783,7 @@ export class BuckshotAudioEngine {
     }
   }
 
-  /** Clean full teardown when leaving BUCKSHOT -> portal main menu (guarantees zero music leak!) */
+  /** Clean full teardown when leaving BUCKSHOT -> portal main menu (frees ~120 MB PCM + disconnects DSP!) */
   dispose(): void {
     this.disarmAutoplayUnlock();
     this.musicMood = 'off';
@@ -802,7 +802,34 @@ export class BuckshotAudioEngine {
     this.timedDucks.clear();
     this.duckChannels.clear();
     this.currentDuckFactor = 1;
-    this.applyDuckGain(0.02);
+
+    // Release ~110-150 MB of decoded Float32 PCM AudioBuffers & allow clean reload on next entry
+    this.trackBuffers.clear();
+    this.externalSfxBuffers.clear();
+    this.preloadTriggered = false;
+
+    // Disconnect ConvolverNode, DynamicsCompressorNode & music bus from shared coreAudio
+    for (const n of [
+      this.reverbSend,
+      this.reverbNode,
+      this.sfxMaster,
+      this.musicDuckGain,
+      this.musicBusGain,
+    ]) {
+      if (!n) continue;
+      try {
+        n.disconnect();
+      } catch {
+        // ignore
+      }
+    }
+    this.reverbSend = null;
+    this.reverbNode = null;
+    this.sfxMaster = null;
+    this.musicDuckGain = null;
+    this.musicBusGain = null;
+    this.boundSfxCtx = null;
+    this.boundMusicCtx = null;
   }
 
   // =========================================================================

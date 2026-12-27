@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import React, { Suspense, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Maximize2, Minimize2, Trophy } from 'lucide-react';
-import type { GameManifest } from '../engine/types';
+import type { GameComponentProps, GameManifest } from '../engine/types';
 import { AudioPopover } from './AudioPopover';
 import { ErrorBoundary } from './ErrorBoundary';
 import { GameAchievementsModal } from './GameAchievementsModal';
@@ -14,20 +14,82 @@ interface GameShellProps {
   onExit: () => void;
 }
 
+/**
+ * Isolated achievement counter so `sun-games-save-updated` events only re-render
+ * this tiny pill instead of re-rendering the entire active game canvas/tree.
+ */
+const GameShellAchievementsPill = React.memo(function GameShellAchievementsPill({
+  game,
+  onOpen,
+}: {
+  game: GameManifest;
+  onOpen: () => void;
+}) {
+  const [, setTick] = useState(0);
+
+  useEffect(() => {
+    const onSaveChange = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ gameId?: string }>).detail;
+      if (!detail?.gameId || detail.gameId === '*' || detail.gameId === game.id) {
+        setTick((t) => t + 1);
+      }
+    };
+    window.addEventListener('sun-games-save-updated', onSaveChange);
+    return () => window.removeEventListener('sun-games-save-updated', onSaveChange);
+  }, [game.id]);
+
+  const stats = game.readSummaryStats();
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      className="flex items-center gap-1 px-2 py-0.5 rounded bg-[var(--p-surface-3)] hover:bg-[var(--p-surface-hover)] border border-[var(--p-border-strong)] hover:border-[var(--p-accent-border)] text-[11px] font-medium text-[var(--p-text)] transition cursor-pointer"
+      title={`${game.title} Başarımlarını Gör`}
+    >
+      <Trophy className="w-3 h-3 text-[var(--p-accent-bright)]" />
+      <span className="font-mono-num">
+        {stats.achievementsUnlocked}/{stats.achievementsTotal}
+      </span>
+    </button>
+  );
+});
+
+/**
+ * Memoized game host so fullscreen toggles, achievements modal, or header updates
+ * never trigger unnecessary re-renders of the running game component.
+ */
+const ActiveGameViewport = React.memo(function ActiveGameViewport({
+  Component,
+  title,
+  onExit,
+}: {
+  Component: React.ComponentType<GameComponentProps>;
+  title: string;
+  onExit: () => void;
+}) {
+  return (
+    <ErrorBoundary fallbackTitle={`${title} Çalışma Hatası`} onResetToPortal={onExit}>
+      <Suspense
+        fallback={
+          <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-[#09090b] text-stone-200">
+            <div className="h-9 w-9 rounded-full border-2 border-amber-500/30 border-t-amber-400 animate-spin" />
+            <div className="text-xs font-bold tracking-wider uppercase text-stone-400">
+              {title} yükleniyor...
+            </div>
+          </div>
+        }
+      >
+        <Component onExitToPortal={onExit} />
+      </Suspense>
+    </ErrorBoundary>
+  );
+});
+
 export function GameShell({ game, onExit }: GameShellProps) {
   const [theme] = usePortalTheme();
   const containerRef = useRef<HTMLDivElement>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [achievementsOpen, setAchievementsOpen] = useState(false);
-  const [, setRefreshTick] = useState(0);
-
-  useEffect(() => {
-    const onSaveChange = () => setRefreshTick((t) => t + 1);
-    window.addEventListener('sun-games-save-updated', onSaveChange);
-    return () => window.removeEventListener('sun-games-save-updated', onSaveChange);
-  }, []);
-
-  const stats = game.readSummaryStats();
 
   useEffect(() => {
     const onFsChange = () => {
@@ -49,8 +111,6 @@ export function GameShell({ game, onExit }: GameShellProps) {
       // Fullscreen might be blocked in some contexts
     }
   };
-
-  const GameComponent = game.Component;
 
   return (
     <div
@@ -87,21 +147,14 @@ export function GameShell({ game, onExit }: GameShellProps) {
 
         <div className="flex items-center gap-1.5">
           <PartyBar compact align="bottom-right" />
-          <button
-            type="button"
-            onClick={() => {
+          <GameShellAchievementsPill
+            game={game}
+            onOpen={() => {
               coreAudio.ensureContext();
               coreAudio.playUiClick(620);
               setAchievementsOpen(true);
             }}
-            className="flex items-center gap-1 px-2 py-0.5 rounded bg-[var(--p-surface-3)] hover:bg-[var(--p-surface-hover)] border border-[var(--p-border-strong)] hover:border-[var(--p-accent-border)] text-[11px] font-medium text-[var(--p-text)] transition cursor-pointer"
-            title={`${game.title} Başarımlarını Gör`}
-          >
-            <Trophy className="w-3 h-3 text-[var(--p-accent-bright)]" />
-            <span className="font-mono-num">
-              {stats.achievementsUnlocked}/{stats.achievementsTotal}
-            </span>
-          </button>
+          />
           <AudioPopover compact />
           <button
             type="button"
@@ -121,9 +174,7 @@ export function GameShell({ game, onExit }: GameShellProps) {
 
       {/* Main Game Viewport */}
       <main className="relative flex-1 min-h-0 overflow-hidden">
-        <ErrorBoundary fallbackTitle={`${game.title} Çalışma Hatası`} onResetToPortal={onExit}>
-          <GameComponent onExitToPortal={onExit} />
-        </ErrorBoundary>
+        <ActiveGameViewport Component={game.Component} title={game.title} onExit={onExit} />
       </main>
 
       {achievementsOpen && (

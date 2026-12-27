@@ -1,7 +1,36 @@
+import { lazy } from 'react';
+import { loadGameSave } from '../../engine/storage';
 import type { GameManifest } from '../../engine/types';
-import { ImperiumGame } from './ImperiumGame';
-import { IMPERIUM_GAME_ID, loadImperiumSave } from './save';
-import { IMPERIUM_ACHIEVEMENTS } from './scenarios';
+import { IMPERIUM_ACHIEVEMENTS } from './achievements';
+
+const IMPERIUM_GAME_ID = 'imperium-ages';
+
+interface ImperiumSaveSummary {
+  totalPlayTimeSeconds: number;
+  bestEmpireSize: number;
+  unlockedAchievements: string[];
+  lastPlayedAt?: string;
+}
+
+const DEFAULT_SUMMARY: ImperiumSaveSummary = {
+  totalPlayTimeSeconds: 0,
+  bestEmpireSize: 0,
+  unlockedAchievements: [],
+};
+
+function loadImperiumSummary(): ImperiumSaveSummary {
+  const s = loadGameSave<ImperiumSaveSummary>(IMPERIUM_GAME_ID, DEFAULT_SUMMARY);
+  return {
+    totalPlayTimeSeconds: Number(s.totalPlayTimeSeconds) || 0,
+    bestEmpireSize: Number(s.bestEmpireSize) || 0,
+    unlockedAchievements: Array.isArray(s.unlockedAchievements) ? s.unlockedAchievements : [],
+    lastPlayedAt: typeof s.lastPlayedAt === 'string' ? s.lastPlayedAt : undefined,
+  };
+}
+
+const ImperiumGame = lazy(() =>
+  import('./ImperiumGame').then((m) => ({ default: m.ImperiumGame })),
+);
 
 export const imperiumManifest: GameManifest = {
   id: IMPERIUM_GAME_ID,
@@ -21,12 +50,13 @@ export const imperiumManifest: GameManifest = {
   ],
   accentColor: '#fbbf24',
   secondaryColor: '#38bdf8',
-  coverImage: '/covers/imperium-ages.jpg?v=3',
+  coverImage: '/covers/imperium-ages.webp?v=4',
+  coverThumb: '/covers/thumbs/imperium-ages.webp?v=4',
   controlsHint:
     'Sol Tık: Seç / Yürüt • Sağ Tık: Hızlı Yürüyüş • Sürükle / WASD: Harita • Tekerlek: Yakınlaş (Şehirler) • SPACE: Sonraki Tur',
   featured: true,
   readSummaryStats: () => {
-    const save = loadImperiumSave();
+    const save = loadImperiumSummary();
     return {
       playTimeSeconds: save.totalPlayTimeSeconds,
       bestScoreLabel: 'En Büyük İmparatorluk',
@@ -37,7 +67,7 @@ export const imperiumManifest: GameManifest = {
     };
   },
   readAchievements: () => {
-    const unlocked = new Set(loadImperiumSave().unlockedAchievements);
+    const unlocked = new Set(loadImperiumSummary().unlockedAchievements);
     return IMPERIUM_ACHIEVEMENTS.map((a) => ({
       id: a.id,
       name: a.name,

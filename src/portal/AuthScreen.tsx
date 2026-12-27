@@ -391,9 +391,12 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
         aria-label="Oyun vitrini"
         className="relative hidden flex-1 overflow-hidden bg-[#090b0f] lg:block"
       >
-        {/* Crossfading Full-Bleed Covers */}
+        {/* Crossfading Full-Bleed Covers (only mount active + next slide to avoid 7x upfront decode) */}
         {showcaseGames.map((game, idx) => {
           const active = idx === slideIdx;
+          const nextIdx = (slideIdx + 1) % Math.max(1, showcaseGames.length);
+          const prevIdx = (slideIdx - 1 + showcaseGames.length) % Math.max(1, showcaseGames.length);
+          if (!active && idx !== nextIdx && idx !== prevIdx) return null;
           return (
             <div
               key={game.id}
@@ -405,6 +408,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
                 <img
                   src={game.coverImage}
                   alt={game.title}
+                  decoding="async"
+                  loading={active ? 'eager' : 'lazy'}
                   className="h-full w-full object-cover object-center transition-transform duration-[6500ms] ease-out"
                   style={{ transform: active ? 'scale(1.045)' : 'scale(1)' }}
                 />

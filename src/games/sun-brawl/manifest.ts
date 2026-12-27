@@ -1,7 +1,11 @@
+import { lazy } from 'react';
 import type { GameManifest } from '../../engine/types';
 import { BRAWL_ACHIEVEMENTS } from './data';
 import { loadBrawlSave, SUN_BRAWL_GAME_ID } from './save';
-import { SunBrawlGame } from './SunBrawlGame';
+
+const SunBrawlGame = lazy(() =>
+  import('./SunBrawlGame').then((m) => ({ default: m.SunBrawlGame })),
+);
 
 export const sunBrawlManifest: GameManifest = {
   id: SUN_BRAWL_GAME_ID,
@@ -21,7 +25,8 @@ export const sunBrawlManifest: GameManifest = {
   ],
   accentColor: '#facc15',
   secondaryColor: '#38bdf8',
-  coverImage: '/covers/sun-brawl.jpg?v=3',
+  coverImage: '/covers/sun-brawl.webp?v=4',
+  coverThumb: '/covers/thumbs/sun-brawl.webp?v=4',
   controlsHint:
     'WASD: Hareket • Kısa Tık: Oto-Nişan • Basılı Tut: Manuel • Sağ/E: SÜPER • Q/F: Aksesuar • C/SHIFT: HİPERŞARJ',
   featured: true,

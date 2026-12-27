@@ -516,10 +516,10 @@ export const StrikeHud: React.FC<StrikeHudProps> = ({
           return (
             <div
               key={kf.id}
-              className={`flex items-center gap-1.5 border px-2.5 py-1 text-sm font-bold tracking-wide shadow-lg backdrop-blur-sm ${
+              className={`flex items-center gap-1.5 border px-2.5 py-1 text-sm font-bold tracking-wide shadow-lg ${
                 isMeInvolved
-                  ? 'border-[#ef4444] bg-black/78 shadow-[0_0_10px_rgba(239,68,68,0.35)]'
-                  : 'border-white/10 bg-black/62'
+                  ? 'border-[#ef4444] bg-black/88 shadow-[0_0_10px_rgba(239,68,68,0.35)]'
+                  : 'border-white/12 bg-black/82'
               }`}
             >
               <span className={kf.killerTeam === 'ct' ? 'text-[#8ec5ff]' : 'text-[#f5c774]'}>
@@ -735,7 +735,7 @@ export const StrikeHud: React.FC<StrikeHudProps> = ({
         )}
         {showMultiKill && (
           <div
-            className="border-y-2 px-6 py-1 text-center shadow-2xl backdrop-blur-sm"
+            className="border-y-2 px-6 py-1 text-center shadow-2xl"
             style={{
               borderColor: (multiKill?.streak ?? 0) >= 5 ? '#facc15' : '#ef4444',
               background:

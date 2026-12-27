@@ -844,6 +844,10 @@ export const MonopolyBoard3D: React.FC<MonopolyBoard3DProps> = ({
     const animate = (nowMs: number) => {
       if (disposed) return;
       rafId = requestAnimationFrame(animate);
+      if (document.hidden) {
+        prevTime = nowMs;
+        return;
+      }
       const dt = Math.min((nowMs - prevTime) / 1000, 0.05);
       prevTime = nowMs;
       elapsed += dt;
@@ -1051,7 +1055,6 @@ export const MonopolyBoard3D: React.FC<MonopolyBoard3DProps> = ({
         }
       }
 
-      if (document.hidden) return;
       perfCtrl.tick(dt);
       ctxObj.vfx.update(dt, elapsed);
       controls.update();

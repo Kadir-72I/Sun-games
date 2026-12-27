@@ -26,11 +26,14 @@ function loadAudioSettings(): AudioSettings {
 class CoreAudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private masterLimiter: DynamicsCompressorNode | null = null;
   private sfxGain: GainNode | null = null;
   private musicGain: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
   private settings: AudioSettings = loadAudioSettings();
   private listeners = new Set<(s: AudioSettings) => void>();
+  private visibilityBound = false;
+  private activeVoiceExpiry: number[] = [];
 
   getSettings(): AudioSettings {
     return { ...this.settings };
@@ -50,6 +53,41 @@ class CoreAudioEngine {
     for (const fn of this.listeners) fn(this.getSettings());
   }
 
+  private bindVisibilitySuspend(): void {
+    if (this.visibilityBound || typeof document === 'undefined') return;
+    this.visibilityBound = true;
+    document.addEventListener('visibilitychange', () => {
+      if (!this.ctx) return;
+      if (document.hidden) {
+        if (this.ctx.state === 'running') {
+          this.ctx.suspend().catch(() => {});
+        }
+      } else if (!this.settings.muted && this.ctx.state === 'suspended') {
+        this.ctx.resume().catch(() => {});
+      }
+    });
+  }
+
+  /**
+   * Lightweight global SFX polyphony cap (no timers/GC churn) so intense combat
+   * never saturates the Web Audio thread.
+   */
+  tryAcquireVoice(durationSec = 0.2, maxVoices = 24): boolean {
+    if (this.settings.muted) return false;
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    // Prune expired voices in-place
+    let write = 0;
+    for (let i = 0; i < this.activeVoiceExpiry.length; i++) {
+      if (this.activeVoiceExpiry[i] > now) {
+        this.activeVoiceExpiry[write++] = this.activeVoiceExpiry[i];
+      }
+    }
+    this.activeVoiceExpiry.length = write;
+    if (this.activeVoiceExpiry.length >= maxVoices) return false;
+    this.activeVoiceExpiry.push(now + Math.max(40, Math.min(4000, durationSec * 1000)));
+    return true;
+  }
+
   ensureContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
     try {
@@ -63,12 +101,23 @@ class CoreAudioEngine {
         this.sfxGain = this.ctx.createGain();
         this.musicGain = this.ctx.createGain();
 
+        // Global transparent output limiter prevents clipping when multiple games/voices overlap
+        const limiter = this.ctx.createDynamicsCompressor();
+        limiter.threshold.setValueAtTime(-5, this.ctx.currentTime);
+        limiter.knee.setValueAtTime(10, this.ctx.currentTime);
+        limiter.ratio.setValueAtTime(10, this.ctx.currentTime);
+        limiter.attack.setValueAtTime(0.002, this.ctx.currentTime);
+        limiter.release.setValueAtTime(0.12, this.ctx.currentTime);
+        this.masterLimiter = limiter;
+
         this.sfxGain.connect(this.masterGain);
         this.musicGain.connect(this.masterGain);
-        this.masterGain.connect(this.ctx.destination);
+        this.masterGain.connect(this.masterLimiter);
+        this.masterLimiter.connect(this.ctx.destination);
         this.applyVolumes();
+        this.bindVisibilitySuspend();
       }
-      if (this.ctx.state === 'suspended') {
+      if (this.ctx.state === 'suspended' && (typeof document === 'undefined' || !document.hidden)) {
         this.ctx.resume().catch(() => {});
       }
       return this.ctx;
@@ -132,7 +181,7 @@ class CoreAudioEngine {
   playUiClick(pitch = 620): void {
     const ctx = this.ensureContext();
     const out = this.sfxGain;
-    if (!ctx || !out || this.settings.muted) return;
+    if (!ctx || !out || !this.tryAcquireVoice(0.08)) return;
     const now = ctx.currentTime;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
@@ -143,6 +192,14 @@ class CoreAudioEngine {
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
     osc.connect(gain);
     gain.connect(out);
+    osc.onended = () => {
+      try {
+        osc.disconnect();
+        gain.disconnect();
+      } catch {
+        // ignore
+      }
+    };
     osc.start(now);
     osc.stop(now + 0.07);
   }
@@ -150,7 +207,7 @@ class CoreAudioEngine {
   playUiHover(): void {
     const ctx = this.ensureContext();
     const out = this.sfxGain;
-    if (!ctx || !out || this.settings.muted) return;
+    if (!ctx || !out || !this.tryAcquireVoice(0.05)) return;
     const now = ctx.currentTime;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
@@ -161,6 +218,14 @@ class CoreAudioEngine {
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.035);
     osc.connect(gain);
     gain.connect(out);
+    osc.onended = () => {
+      try {
+        osc.disconnect();
+        gain.disconnect();
+      } catch {
+        // ignore
+      }
+    };
     osc.start(now);
     osc.stop(now + 0.04);
   }
@@ -169,7 +234,7 @@ class CoreAudioEngine {
   playArcaneClick(intense = false): void {
     const ctx = this.ensureContext();
     const out = this.sfxGain;
-    if (!ctx || !out || this.settings.muted) return;
+    if (!ctx || !out || !this.tryAcquireVoice(0.16)) return;
 
     const now = ctx.currentTime;
     const noiseBuf = this.getNoiseBuffer();
@@ -190,6 +255,15 @@ class CoreAudioEngine {
       src.connect(filter);
       filter.connect(nGain);
       nGain.connect(out);
+      src.onended = () => {
+        try {
+          src.disconnect();
+          filter.disconnect();
+          nGain.disconnect();
+        } catch {
+          // ignore
+        }
+      };
       src.start(now, Math.random() * 0.6, 0.16);
     }
 
@@ -203,6 +277,14 @@ class CoreAudioEngine {
       oGain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
       osc.connect(oGain);
       oGain.connect(out);
+      osc.onended = () => {
+        try {
+          osc.disconnect();
+          oGain.disconnect();
+        } catch {
+          // ignore
+        }
+      };
       osc.start(now);
       osc.stop(now + 0.12);
     }

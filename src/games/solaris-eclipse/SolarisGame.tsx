@@ -232,7 +232,11 @@ export function SolarisGame(_props: GameComponentProps) {
         let lastTime = performance.now();
         const loop = (now: number) => {
           rafRef.current = requestAnimationFrame(loop);
-          const dt = (now - lastTime) / 1000;
+          if (document.hidden) {
+            lastTime = now;
+            return;
+          }
+          const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
           lastTime = now;
 
           const curCanvas = canvasRef.current;

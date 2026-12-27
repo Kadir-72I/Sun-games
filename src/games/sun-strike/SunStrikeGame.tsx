@@ -387,6 +387,10 @@ export const SunStrikeGame: React.FC<GameComponentProps> = ({ onExitToPortal }) 
 
     const loop = (nowMs: number) => {
       rafId = window.requestAnimationFrame(loop);
+      if (document.hidden) {
+        lastMs = nowMs;
+        return;
+      }
       const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastMs) / 1000));
       lastMs = nowMs;
 
@@ -694,7 +698,7 @@ export const SunStrikeGame: React.FC<GameComponentProps> = ({ onExitToPortal }) 
             <div className="cs2-font absolute inset-0 z-30 flex flex-col items-center justify-center bg-[#090d13] text-white">
               <div
                 className="absolute inset-0 bg-cover bg-center opacity-30"
-                style={{ backgroundImage: "url('/covers/sun-strike-2.jpg')" }}
+                style={{ backgroundImage: "url('/covers/sun-strike-2.webp?v=2')" }}
               />
               <div className="absolute inset-0 bg-gradient-to-t from-[#090d13] via-[#090d13]/70 to-[#090d13]/85" />
               <div className="relative z-10 flex w-[480px] max-w-[90vw] flex-col items-center text-center">

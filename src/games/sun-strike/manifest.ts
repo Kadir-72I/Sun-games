@@ -1,7 +1,11 @@
+import { lazy } from 'react';
 import type { GameManifest } from '../../engine/types';
 import { getRankForElo } from './skins';
 import { loadStrikeSave, STRIKE_ACHIEVEMENTS } from './save';
-import { SunStrikeGame } from './SunStrikeGame';
+
+const SunStrikeGame = lazy(() =>
+  import('./SunStrikeGame').then((m) => ({ default: m.SunStrikeGame })),
+);
 
 export const sunStrikeManifest: GameManifest = {
   id: 'sun-strike-2',
@@ -20,7 +24,8 @@ export const sunStrikeManifest: GameManifest = {
   ],
   accentColor: '#f97316',
   secondaryColor: '#38bdf8',
-  coverImage: '/covers/sun-strike-2.jpg?v=1',
+  coverImage: '/covers/sun-strike-2.webp?v=2',
+  coverThumb: '/covers/thumbs/sun-strike-2.webp?v=2',
   controlsHint:
     'WASD: Hareket • Shift: Sessiz Yürü • Ctrl: Eğil • Sol Tık: Ateş • Sağ Tık: Dürbün • R: Şarjör • B: Satın Al • E: C4 Kur/İmha • F: İncele • G: Silah At • 1-5: Slot • TAB: Skor',
   featured: true,

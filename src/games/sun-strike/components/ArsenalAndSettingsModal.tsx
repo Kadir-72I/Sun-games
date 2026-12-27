@@ -227,7 +227,7 @@ export const ArsenalAndSettingsModal: React.FC<ArsenalAndSettingsModalProps> = (
               <div className="flex flex-col gap-4 md:col-span-6">
                 <div
                   className="relative flex h-56 items-center justify-center overflow-hidden border border-white/15 bg-cover bg-center"
-                  style={{ backgroundImage: "url('/covers/sun-strike-2.jpg')" }}
+                  style={{ backgroundImage: "url('/covers/sun-strike-2.webp?v=2')" }}
                 >
                   <div className="absolute inset-0 bg-black/20" />
                   <div className="relative">

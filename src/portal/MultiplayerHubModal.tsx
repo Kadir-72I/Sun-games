@@ -300,10 +300,13 @@ export function MultiplayerHubModal({
   );
 
   useEffect(() => {
+    if (tab !== 'rooms') return;
     void fetchRooms();
-    const id = window.setInterval(fetchRooms, 4000);
+    const id = window.setInterval(() => {
+      if (!document.hidden) void fetchRooms();
+    }, 4000);
     return () => window.clearInterval(id);
-  }, [fetchRooms, serverPool.activeHost]);
+  }, [fetchRooms, serverPool.activeHost, tab]);
 
   useEffect(() => {
     if (tab === 'leaderboard') void fetchLeaderboard(lbGame);

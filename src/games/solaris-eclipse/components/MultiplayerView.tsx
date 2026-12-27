@@ -256,6 +256,10 @@ export function MultiplayerView({ save, onAwardEssence }: MultiplayerViewProps) 
 
       const loop = (now: number) => {
         rafRef.current = requestAnimationFrame(loop);
+        if (document.hidden) {
+          lastTime = now;
+          return;
+        }
         const dt = Math.min((now - lastTime) / 1000, 0.05);
         lastTime = now;
 
@@ -534,7 +538,7 @@ export function MultiplayerView({ save, onAwardEssence }: MultiplayerViewProps) 
                 {snap.players.map((pl) => (
                   <div
                     key={pl.id}
-                    className={`px-3 py-1.5 rounded-xl bg-black/65 backdrop-blur-md border text-xs flex items-center justify-between gap-3 ${
+                    className={`px-3 py-1.5 rounded-xl bg-black/88 border text-xs flex items-center justify-between gap-3 ${
                       pl.id === playerId ? 'border-amber-400/60' : 'border-white/15'
                     }`}
                   >
@@ -593,7 +597,7 @@ export function MultiplayerView({ save, onAwardEssence }: MultiplayerViewProps) 
 
                 {/* Non-blocking 1-2-3 Quick Card Strip for Local Player (Co-op) */}
                 {me.pendingCards.length > 0 && (
-                  <div className="pointer-events-auto mt-3 flex items-center gap-2 bg-black/80 backdrop-blur-md border border-amber-400/50 rounded-2xl p-2 shadow-2xl">
+                  <div className="pointer-events-auto mt-3 flex items-center gap-2 bg-[#0a0c12]/94 border border-amber-400/50 rounded-2xl p-2 shadow-2xl">
                     <span className="text-[10px] font-extrabold text-amber-300 px-2">
                       SEVİYE {me.level}!
                     </span>

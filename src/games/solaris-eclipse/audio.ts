@@ -13,6 +13,9 @@ interface SolarisBus {
   sfxLimiter: DynamicsCompressorNode;
   musicLimiter: DynamicsCompressorNode;
   reverb: ConvolverNode;
+  musicReverb: ConvolverNode;
+  sfxReverbFilter: BiquadFilterNode;
+  musicReverbFilter: BiquadFilterNode;
 }
 
 interface MusicProfile {
@@ -246,11 +249,15 @@ class SolarisAudio {
       sfxLimiter,
       musicLimiter,
       reverb,
+      musicReverb,
+      sfxReverbFilter,
+      musicReverbFilter,
     };
     return this.bus;
   }
 
   private connectSfx(node: AudioNode, bus: SolarisBus, wetAmount = 0.35): void {
+    if (!coreAudio.tryAcquireVoice(0.22, 24)) return;
     node.connect(bus.sfxDry);
     if (wetAmount > 0.01) {
       const send = bus.ctx.createGain();
@@ -282,6 +289,28 @@ class SolarisAudio {
   stopAll(): void {
     this.mode = 'none';
     this.stopMusicLoop();
+    if (this.bus) {
+      const b = this.bus;
+      this.bus = null;
+      for (const n of [
+        b.sfxDry,
+        b.sfxWet,
+        b.musicDry,
+        b.musicWet,
+        b.reverb,
+        b.musicReverb,
+        b.sfxReverbFilter,
+        b.musicReverbFilter,
+        b.sfxLimiter,
+        b.musicLimiter,
+      ]) {
+        try {
+          n.disconnect();
+        } catch {
+          // ignore
+        }
+      }
+    }
   }
 
   private stopMusicLoop(): void {

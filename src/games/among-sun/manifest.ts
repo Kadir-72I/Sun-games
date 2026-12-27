@@ -1,7 +1,11 @@
+import { lazy } from 'react';
 import type { GameManifest } from '../../engine/types';
-import { AmongSunGame } from './AmongSunGame';
 import { AMONG_ACHIEVEMENTS } from './constants';
 import { loadAmongSave } from './save';
+
+const AmongSunGame = lazy(() =>
+  import('./AmongSunGame').then((m) => ({ default: m.AmongSunGame })),
+);
 
 export const amongSunManifest: GameManifest = {
   id: 'among-sun',
@@ -20,7 +24,8 @@ export const amongSunManifest: GameManifest = {
   ],
   accentColor: '#10b981',
   secondaryColor: '#f43f5e',
-  coverImage: '/covers/among-sun.jpg?v=3',
+  coverImage: '/covers/among-sun.webp?v=4',
+  coverThumb: '/covers/thumbs/among-sun.webp?v=4',
   controlsHint:
     'WASD / Oklar: Hareket • E: Kullan / Görev / Kamera / Radar • R: Ceset Raporla • Q: Öldür • F: Sabotaj / Şerif Ateş • V: Havalandırma (1/2 Geçiş) • X: Şekil Değiştir • C: Vitals / Koruma Kalkanı • TAB: Harita',
   featured: false,

@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { loadMpProfile } from '../engine/mpProfile';
 import { readUrlPartyInvite, storePendingInvite } from '../engine/mpUtils';
 import { PartyClient, type PartyChatMessage, type PartyStateView } from '../engine/partyClient';
@@ -157,79 +157,94 @@ export const PartyProvider: React.FC<{
     };
   }, []);
 
-  // Connect Node /ws/party as fallback (and for URL party invites when not using cloud party)
-  useEffect(() => {
-    const client = clientRef.current!;
-    const pendingParty = readUrlPartyInvite();
+  const wsStartedRef = useRef(false);
 
-    if (pendingParty?.code && isSupabaseConfigured()) {
-      void getSignedInUserId().then((uid) => {
-        if (uid) {
-          attachCloudParty(pendingParty.code, uid);
-        }
+  const ensureWsPartyConnected = useCallback(
+    (autoJoinCode?: string) => {
+      const client = clientRef.current!;
+      if (wsStartedRef.current) return;
+      wsStartedRef.current = true;
+      client.connect({
+        onConnectionChange: setWsConnected,
+        onWelcome: (id, host) => {
+          if (!cloudPartyRef.current) setMemberId(id);
+          if (host) setLocalHost(host);
+          if (autoJoinCode && !cloudPartyRef.current) {
+            const prof = loadMpProfile();
+            client.joinParty(autoJoinCode, {
+              profileId: prof.id,
+              name: prof.name,
+              avatarId: prof.avatarId,
+            });
+          }
+        },
+        onPartyState: (next) => {
+          if (cloudPartyRef.current) return;
+          setParty(next);
+          setChat(next?.chat ?? []);
+          setError(null);
+        },
+        onChat: (msg) => {
+          if (cloudPartyRef.current) return;
+          setChat((prev) => [...prev.slice(-39), msg]);
+        },
+        onLaunch: (ev) => {
+          if (cloudPartyRef.current) return;
+          activeLaunchIdRef.current = ev.launchId;
+          if (ev.leaderId === client.memberId) {
+            onNavigateRef.current(ev.gameId);
+          }
+        },
+        onRoomReady: (ev) => {
+          if (cloudPartyRef.current) return;
+          if (ev.gameId && ev.code) {
+            storePendingInvite({
+              gameId: ev.gameId,
+              code: ev.code,
+              host: ev.hostAddress || undefined,
+              password: ev.password || undefined,
+            });
+            onNavigateRef.current(ev.gameId);
+          }
+        },
+        onKicked: (message) => {
+          if (cloudPartyRef.current) return;
+          setParty(null);
+          setChat([]);
+          setError(message);
+        },
+        onError: (message) => {
+          if (!cloudPartyRef.current) setError(message);
+        },
       });
+    },
+    [],
+  );
+
+  // Only connect /ws/party on startup if a pending URL party invite exists (avoids idle WS ping/reconnect loop)
+  useEffect(() => {
+    const pendingParty = readUrlPartyInvite();
+    if (pendingParty?.code) {
+      if (isSupabaseConfigured()) {
+        void getSignedInUserId().then((uid) => {
+          if (uid) {
+            attachCloudParty(pendingParty.code, uid);
+          } else {
+            ensureWsPartyConnected(pendingParty.code);
+          }
+        });
+      } else {
+        ensureWsPartyConnected(pendingParty.code);
+      }
     }
 
-    client.connect({
-      onConnectionChange: setWsConnected,
-      onWelcome: (id, host) => {
-        if (!cloudPartyRef.current) setMemberId(id);
-        if (host) setLocalHost(host);
-        if (pendingParty?.code && !cloudPartyRef.current) {
-          const prof = loadMpProfile();
-          client.joinParty(pendingParty.code, {
-            profileId: prof.id,
-            name: prof.name,
-            avatarId: prof.avatarId,
-          });
-        }
-      },
-      onPartyState: (next) => {
-        if (cloudPartyRef.current) return;
-        setParty(next);
-        setChat(next?.chat ?? []);
-        setError(null);
-      },
-      onChat: (msg) => {
-        if (cloudPartyRef.current) return;
-        setChat((prev) => [...prev.slice(-39), msg]);
-      },
-      onLaunch: (ev) => {
-        if (cloudPartyRef.current) return;
-        activeLaunchIdRef.current = ev.launchId;
-        if (ev.leaderId === client.memberId) {
-          onNavigateRef.current(ev.gameId);
-        }
-      },
-      onRoomReady: (ev) => {
-        if (cloudPartyRef.current) return;
-        if (ev.gameId && ev.code) {
-          storePendingInvite({
-            gameId: ev.gameId,
-            code: ev.code,
-            host: ev.hostAddress || undefined,
-            password: ev.password || undefined,
-          });
-          onNavigateRef.current(ev.gameId);
-        }
-      },
-      onKicked: (message) => {
-        if (cloudPartyRef.current) return;
-        setParty(null);
-        setChat([]);
-        setError(message);
-      },
-      onError: (message) => {
-        if (!cloudPartyRef.current) setError(message);
-      },
-    });
-
     return () => {
-      client.disconnect();
+      wsStartedRef.current = false;
+      clientRef.current?.disconnect();
       cloudPartyRef.current?.disconnect();
       cloudPartyRef.current = null;
     };
-  }, [attachCloudParty]);
+  }, [attachCloudParty, ensureWsPartyConnected]);
 
   const useCloudParty = isSupabaseConfigured() && Boolean(signedInUid);
   const connected = useCloudParty || wsConnected;
@@ -241,9 +256,10 @@ export const PartyProvider: React.FC<{
       attachCloudParty(code, signedInUid);
       return code;
     }
+    ensureWsPartyConnected();
     clientRef.current?.createParty(getProfilePayload());
     return null;
-  }, [attachCloudParty, party?.code, signedInUid, useCloudParty]);
+  }, [attachCloudParty, ensureWsPartyConnected, party?.code, signedInUid, useCloudParty]);
 
   const joinParty = useCallback(
     (code: string) => {
@@ -253,9 +269,10 @@ export const PartyProvider: React.FC<{
         attachCloudParty(clean, signedInUid);
         return;
       }
+      ensureWsPartyConnected(clean);
       clientRef.current?.joinParty(clean, getProfilePayload());
     },
-    [attachCloudParty, signedInUid, useCloudParty],
+    [attachCloudParty, ensureWsPartyConnected, signedInUid, useCloudParty],
   );
 
   const leaveParty = useCallback(() => {
@@ -341,29 +358,44 @@ export const PartyProvider: React.FC<{
 
   const isLeader = Boolean(party && party.leaderId === memberId);
 
-  return (
-    <PartyContext.Provider
-      value={{
-        connected,
-        memberId,
-        localHost,
-        party,
-        chat,
-        error,
-        isLeader,
-        createParty,
-        joinParty,
-        leaveParty,
-        toggleReady,
-        sendChat,
-        kickMember,
-        launchGameForParty,
-        notifyRoomReady,
-      }}
-    >
-      {children}
-    </PartyContext.Provider>
+  const contextValue = useMemo<PartyContextValue>(
+    () => ({
+      connected,
+      memberId,
+      localHost,
+      party,
+      chat,
+      error,
+      isLeader,
+      createParty,
+      joinParty,
+      leaveParty,
+      toggleReady,
+      sendChat,
+      kickMember,
+      launchGameForParty,
+      notifyRoomReady,
+    }),
+    [
+      connected,
+      memberId,
+      localHost,
+      party,
+      chat,
+      error,
+      isLeader,
+      createParty,
+      joinParty,
+      leaveParty,
+      toggleReady,
+      sendChat,
+      kickMember,
+      launchGameForParty,
+      notifyRoomReady,
+    ],
   );
+
+  return <PartyContext.Provider value={contextValue}>{children}</PartyContext.Provider>;
 };
 
 export function useParty(): PartyContextValue {
