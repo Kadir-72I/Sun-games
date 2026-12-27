@@ -1,5 +1,12 @@
 import { clamp, TAU } from '../../engine/math';
 import { getBiomeFloorCache } from './floorTextures';
+import {
+  getArenaRimSprite,
+  getEclipseMaskSprite,
+  getRadialGlowSprite,
+  getScreenVignetteCanvas,
+  getSolarColumnSprite,
+} from './glowCache';
 import type { SolarisSimulation } from './simulation';
 import {
   drawBossSprite,
@@ -54,23 +61,28 @@ export function renderSolaris(
   if (aura) {
     const r = aura.evolved ? 200 : 112 + aura.level * 18;
     const pulse = 0.92 + Math.sin(sim.elapsed * 5) * 0.08;
+    const drawR = r * pulse;
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
-    const grad = ctx.createRadialGradient(
-      sim.player.x,
-      sim.player.y,
-      r * 0.15,
-      sim.player.x,
-      sim.player.y,
-      r,
+    const auraSprite = getRadialGlowSprite(
+      aura.evolved ? 'aura_evo' : 'aura_base',
+      aura.evolved
+        ? [
+            [0, 'rgba(251, 191, 36, 0.02)'],
+            [0.78, 'rgba(251, 191, 36, 0.19)'],
+            [1, 'rgba(0,0,0,0)'],
+          ]
+        : [
+            [0, 'rgba(52, 211, 153, 0.02)'],
+            [0.78, 'rgba(52, 211, 153, 0.14)'],
+            [1, 'rgba(0,0,0,0)'],
+          ],
+      128,
+      0.15,
     );
-    grad.addColorStop(0, aura.evolved ? 'rgba(251, 191, 36, 0.02)' : 'rgba(52, 211, 153, 0.02)');
-    grad.addColorStop(0.78, aura.evolved ? 'rgba(251, 191, 36, 0.19)' : 'rgba(52, 211, 153, 0.14)');
-    grad.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.arc(sim.player.x, sim.player.y, r * pulse, 0, TAU);
-    ctx.fill();
+    if (auraSprite) {
+      ctx.drawImage(auraSprite, sim.player.x - drawR, sim.player.y - drawR, drawR * 2, drawR * 2);
+    }
 
     ctx.strokeStyle = aura.evolved ? 'rgba(253, 224, 71, 0.6)' : 'rgba(52, 211, 153, 0.5)';
     ctx.lineWidth = aura.evolved ? 2.5 : 1.8;
@@ -223,14 +235,10 @@ function renderArenaFloor(ctx: CanvasRenderingContext2D, sim: SolarisSimulation)
   }
 
   // 5. Outward-Darkening Eclipse Mist Rim Vignette (Arena Depth!)
-  const rimGrad = ctx.createRadialGradient(0, 0, arenaR * 0.82, 0, 0, arenaR);
-  rimGrad.addColorStop(0, 'rgba(0, 0, 0, 0)');
-  rimGrad.addColorStop(0.7, 'rgba(4, 3, 10, 0.38)');
-  rimGrad.addColorStop(1, 'rgba(2, 2, 6, 0.88)');
-  ctx.fillStyle = rimGrad;
-  ctx.beginPath();
-  ctx.arc(0, 0, arenaR, 0, TAU);
-  ctx.fill();
+  const rimSprite = getArenaRimSprite();
+  if (rimSprite) {
+    ctx.drawImage(rimSprite, -arenaR, -arenaR, arenaR * 2, arenaR * 2);
+  }
 
   ctx.restore();
 
@@ -290,14 +298,19 @@ function renderGroundDecals(ctx: CanvasRenderingContext2D, sim: SolarisSimulatio
 
     if (d.kind === 'crater') {
       ctx.globalAlpha = 0.58 * alpha;
-      const g = ctx.createRadialGradient(0, 0, d.radius * 0.1, 0, 0, d.radius);
-      g.addColorStop(0, 'rgba(5, 3, 8, 0.92)');
-      g.addColorStop(0.65, 'rgba(20, 10, 8, 0.55)');
-      g.addColorStop(1, 'rgba(0, 0, 0, 0)');
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.arc(0, 0, d.radius, 0, TAU);
-      ctx.fill();
+      const craterSprite = getRadialGlowSprite(
+        'decal_crater',
+        [
+          [0, 'rgba(5, 3, 8, 0.92)'],
+          [0.65, 'rgba(20, 10, 8, 0.55)'],
+          [1, 'rgba(0, 0, 0, 0)'],
+        ],
+        96,
+        0.1,
+      );
+      if (craterSprite) {
+        ctx.drawImage(craterSprite, -d.radius, -d.radius, d.radius * 2, d.radius * 2);
+      }
 
       // Radiating fracture cracks with faint glowing ember rim
       ctx.strokeStyle = d.color;
@@ -312,14 +325,19 @@ function renderGroundDecals(ctx: CanvasRenderingContext2D, sim: SolarisSimulatio
       }
     } else if (d.kind === 'scorch') {
       ctx.globalAlpha = 0.45 * alpha;
-      const g = ctx.createRadialGradient(0, 0, 2, 0, 0, d.radius);
-      g.addColorStop(0, 'rgba(6, 4, 10, 0.85)');
-      g.addColorStop(0.7, 'rgba(30, 12, 18, 0.4)');
-      g.addColorStop(1, 'rgba(0, 0, 0, 0)');
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.arc(0, 0, d.radius, 0, TAU);
-      ctx.fill();
+      const scorchSprite = getRadialGlowSprite(
+        'decal_scorch',
+        [
+          [0, 'rgba(6, 4, 10, 0.85)'],
+          [0.7, 'rgba(30, 12, 18, 0.4)'],
+          [1, 'rgba(0, 0, 0, 0)'],
+        ],
+        96,
+        0.04,
+      );
+      if (scorchSprite) {
+        ctx.drawImage(scorchSprite, -d.radius, -d.radius, d.radius * 2, d.radius * 2);
+      }
     } else if (d.kind === 'slash') {
       // Subtle dark-ember sword/axe gouge scratch on stone
       ctx.globalAlpha = 0.34 * alpha;
@@ -374,14 +392,21 @@ function renderShadowDomain(ctx: CanvasRenderingContext2D, sim: SolarisSimulatio
   if (!dom) return;
   const alpha = clamp(dom.timer / dom.maxTimer, 0, 1);
   ctx.save();
-  const g = ctx.createRadialGradient(dom.x, dom.y, 16, dom.x, dom.y, dom.radius);
-  g.addColorStop(0, `rgba(192, 132, 252, ${0.24 * alpha})`);
-  g.addColorStop(0.75, `rgba(88, 28, 135, ${0.3 * alpha})`);
-  g.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = g;
-  ctx.beginPath();
-  ctx.arc(dom.x, dom.y, dom.radius, 0, TAU);
-  ctx.fill();
+  const domSprite = getRadialGlowSprite(
+    'shadow_domain',
+    [
+      [0, 'rgba(192, 132, 252, 0.24)'],
+      [0.75, 'rgba(88, 28, 135, 0.3)'],
+      [1, 'rgba(0,0,0,0)'],
+    ],
+    128,
+    0.06,
+  );
+  if (domSprite) {
+    ctx.globalAlpha = alpha;
+    ctx.drawImage(domSprite, dom.x - dom.radius, dom.y - dom.radius, dom.radius * 2, dom.radius * 2);
+    ctx.globalAlpha = 1;
+  }
 
   ctx.globalCompositeOperation = 'lighter';
   ctx.strokeStyle = `rgba(232, 121, 249, ${0.8 * alpha})`;
@@ -494,14 +519,19 @@ function renderShrine(ctx: CanvasRenderingContext2D, sim: SolarisSimulation): vo
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
 
-  const grad = ctx.createRadialGradient(s.x, s.y, 6, s.x, s.y, s.radius);
-  grad.addColorStop(0, 'rgba(253, 224, 71, 0.35)');
-  grad.addColorStop(0.7, 'rgba(251, 191, 36, 0.14)');
-  grad.addColorStop(1, 'rgba(251, 191, 36, 0)');
-  ctx.fillStyle = grad;
-  ctx.beginPath();
-  ctx.arc(s.x, s.y, s.radius, 0, TAU);
-  ctx.fill();
+  const shrineSprite = getRadialGlowSprite(
+    'shrine_glow',
+    [
+      [0, 'rgba(253, 224, 71, 0.35)'],
+      [0.7, 'rgba(251, 191, 36, 0.14)'],
+      [1, 'rgba(251, 191, 36, 0)'],
+    ],
+    128,
+    0.07,
+  );
+  if (shrineSprite) {
+    ctx.drawImage(shrineSprite, s.x - s.radius, s.y - s.radius, s.radius * 2, s.radius * 2);
+  }
 
   ctx.strokeStyle = '#fde047';
   ctx.lineWidth = 2.5;
@@ -599,12 +629,12 @@ function renderHazards(ctx: CanvasRenderingContext2D, sim: SolarisSimulation): v
       if ((h.kind === 'solarPillar' || h.kind === 'templeBeam') && progress > 0.3) {
         ctx.globalCompositeOperation = 'lighter';
         const colW = h.radius * (0.42 + progress * 0.58);
-        const colGrad = ctx.createLinearGradient(h.x - colW, h.y, h.x + colW, h.y);
-        colGrad.addColorStop(0, 'rgba(253,224,71,0)');
-        colGrad.addColorStop(0.5, `rgba(254,249,195,${0.62 * progress})`);
-        colGrad.addColorStop(1, 'rgba(253,224,71,0)');
-        ctx.fillStyle = colGrad;
-        ctx.fillRect(h.x - colW, h.y - 720, colW * 2, 720);
+        const colSprite = getSolarColumnSprite();
+        if (colSprite) {
+          ctx.globalAlpha = progress;
+          ctx.drawImage(colSprite, h.x - colW, h.y - 720, colW * 2, 720);
+          ctx.globalAlpha = 1;
+        }
       }
 
       if (h.kind === 'shadowRift') {
@@ -637,24 +667,44 @@ function renderHazards(ctx: CanvasRenderingContext2D, sim: SolarisSimulation): v
       const alpha = clamp(h.timer / h.maxTimer, 0, 1);
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
-      const g = ctx.createRadialGradient(h.x, h.y, 4, h.x, h.y, h.radius);
-      if (h.kind === 'sacredSigil') {
-        g.addColorStop(0, `rgba(254, 240, 138, ${0.4 * alpha})`);
-        g.addColorStop(0.7, `rgba(251, 191, 36, ${0.22 * alpha})`);
-        g.addColorStop(1, 'rgba(251, 191, 36, 0)');
-      } else if (h.kind === 'enemyBurn') {
-        g.addColorStop(0, `rgba(244, 63, 94, ${0.44 * alpha})`);
-        g.addColorStop(0.65, `rgba(234, 88, 12, ${0.26 * alpha})`);
-        g.addColorStop(1, 'rgba(244, 63, 94, 0)');
-      } else {
-        g.addColorStop(0, `rgba(253, 224, 71, ${0.32 * alpha})`);
-        g.addColorStop(0.65, `rgba(249, 115, 22, ${0.22 * alpha})`);
-        g.addColorStop(1, 'rgba(249, 115, 22, 0)');
+      const burnSprite =
+        h.kind === 'sacredSigil'
+          ? getRadialGlowSprite(
+              'burn_sigil',
+              [
+                [0, 'rgba(254, 240, 138, 0.4)'],
+                [0.7, 'rgba(251, 191, 36, 0.22)'],
+                [1, 'rgba(251, 191, 36, 0)'],
+              ],
+              128,
+              0.05,
+            )
+          : h.kind === 'enemyBurn'
+            ? getRadialGlowSprite(
+                'burn_enemy',
+                [
+                  [0, 'rgba(244, 63, 94, 0.44)'],
+                  [0.65, 'rgba(234, 88, 12, 0.26)'],
+                  [1, 'rgba(244, 63, 94, 0)'],
+                ],
+                128,
+                0.05,
+              )
+            : getRadialGlowSprite(
+                'burn_player',
+                [
+                  [0, 'rgba(253, 224, 71, 0.32)'],
+                  [0.65, 'rgba(249, 115, 22, 0.22)'],
+                  [1, 'rgba(249, 115, 22, 0)'],
+                ],
+                128,
+                0.05,
+              );
+      if (burnSprite) {
+        ctx.globalAlpha = alpha;
+        ctx.drawImage(burnSprite, h.x - h.radius, h.y - h.radius, h.radius * 2, h.radius * 2);
+        ctx.globalAlpha = 1;
       }
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.arc(h.x, h.y, h.radius, 0, TAU);
-      ctx.fill();
 
       if (h.kind === 'sacredSigil') {
         ctx.strokeStyle = `rgba(253, 224, 71, ${0.78 * alpha})`;
@@ -671,14 +721,21 @@ function renderHazards(ctx: CanvasRenderingContext2D, sim: SolarisSimulation): v
       ctx.save();
       ctx.translate(h.x, h.y);
       ctx.globalCompositeOperation = 'lighter';
-      const g = ctx.createRadialGradient(0, 0, 8, 0, 0, h.radius);
-      g.addColorStop(0, `rgba(56, 189, 248, ${0.44 * alpha})`);
-      g.addColorStop(0.55, `rgba(168, 85, 247, ${0.24 * alpha})`);
-      g.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.arc(0, 0, h.radius, 0, TAU);
-      ctx.fill();
+      const voidSprite = getRadialGlowSprite(
+        'void_anomaly',
+        [
+          [0, 'rgba(56, 189, 248, 0.44)'],
+          [0.55, 'rgba(168, 85, 247, 0.24)'],
+          [1, 'rgba(0,0,0,0)'],
+        ],
+        128,
+        0.04,
+      );
+      if (voidSprite) {
+        ctx.globalAlpha = alpha;
+        ctx.drawImage(voidSprite, -h.radius, -h.radius, h.radius * 2, h.radius * 2);
+        ctx.globalAlpha = 1;
+      }
 
       ctx.rotate(-sim.elapsed * 3.8);
       ctx.strokeStyle = '#38bdf8';
@@ -907,14 +964,21 @@ function renderBossDeathRifts(ctx: CanvasRenderingContext2D, sim: SolarisSimulat
 
   // Expanding radiant collapse core
   const r = 50 + p * 220;
-  const g = ctx.createRadialGradient(0, 0, 4, 0, 0, r);
-  g.addColorStop(0, `rgba(255, 255, 255, ${0.85 * (1 - p * 0.4)})`);
-  g.addColorStop(0.45, `${seq.coreColor}aa`);
-  g.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = g;
-  ctx.beginPath();
-  ctx.arc(0, 0, r, 0, TAU);
-  ctx.fill();
+  const deathSprite = getRadialGlowSprite(
+    `boss_death_${seq.coreColor}`,
+    [
+      [0, 'rgba(255, 255, 255, 0.85)'],
+      [0.45, `${seq.coreColor}aa`],
+      [1, 'rgba(0,0,0,0)'],
+    ],
+    128,
+    0.04,
+  );
+  if (deathSprite) {
+    ctx.globalAlpha = 1 - p * 0.4;
+    ctx.drawImage(deathSprite, -r, -r, r * 2, r * 2);
+    ctx.globalAlpha = 1;
+  }
 
   // Cracking light rifts radiating outward!
   const riftCount = 8;
@@ -969,14 +1033,19 @@ function renderBlackHoles(ctx: CanvasRenderingContext2D, sim: SolarisSimulation)
     ctx.translate(bh.x, bh.y);
 
     ctx.globalCompositeOperation = 'lighter';
-    const g = ctx.createRadialGradient(0, 0, 10, 0, 0, bh.radius);
-    g.addColorStop(0, 'rgba(168, 85, 247, 0.62)');
-    g.addColorStop(0.5, bh.evolved ? 'rgba(251, 191, 36, 0.28)' : 'rgba(139, 92, 246, 0.24)');
-    g.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.arc(0, 0, bh.radius, 0, TAU);
-    ctx.fill();
+    const bhSprite = getRadialGlowSprite(
+      bh.evolved ? 'bh_evo' : 'bh_base',
+      [
+        [0, 'rgba(168, 85, 247, 0.62)'],
+        [0.5, bh.evolved ? 'rgba(251, 191, 36, 0.28)' : 'rgba(139, 92, 246, 0.24)'],
+        [1, 'rgba(0,0,0,0)'],
+      ],
+      128,
+      0.08,
+    );
+    if (bhSprite) {
+      ctx.drawImage(bhSprite, -bh.radius, -bh.radius, bh.radius * 2, bh.radius * 2);
+    }
 
     ctx.rotate(-sim.elapsed * (bh.evolved ? 4.5 : 3.2));
     ctx.strokeStyle = bh.evolved ? '#fde047' : '#c084fc';
@@ -1058,16 +1127,19 @@ function renderPhoenixes(ctx: CanvasRenderingContext2D, sim: SolarisSimulation):
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
   for (const bird of sim.phoenixes) {
-    if (bird.trail.length > 1) {
+    const tr = bird.trail;
+    if (tr.count > 1) {
       ctx.strokeStyle = bird.evolved ? '#fde047' : '#fb923c';
       ctx.lineWidth = bird.evolved ? 14 : 9;
       ctx.lineCap = 'round';
       ctx.globalAlpha = 0.42;
       ctx.beginPath();
-      bird.trail.forEach((pt, idx) => {
-        if (idx === 0) ctx.moveTo(pt.x, pt.y);
-        else ctx.lineTo(pt.x, pt.y);
-      });
+      const start = (tr.head - tr.count + tr.capacity) % tr.capacity;
+      for (let i = 0; i < tr.count; i++) {
+        const idx = (start + i) % tr.capacity;
+        if (i === 0) ctx.moveTo(tr.xs[idx], tr.ys[idx]);
+        else ctx.lineTo(tr.xs[idx], tr.ys[idx]);
+      }
       ctx.stroke();
     }
 
@@ -1162,66 +1234,111 @@ function renderSlashes(ctx: CanvasRenderingContext2D, sim: SolarisSimulation): v
 }
 
 function renderProjectiles(ctx: CanvasRenderingContext2D, sim: SolarisSimulation): void {
-  if (sim.projectiles.length === 0) return;
+  const projs = sim.projectiles;
+  const len = projs.length;
+  if (len === 0) return;
 
-  for (const pr of sim.projectiles) {
-    const ang = Math.atan2(pr.vy, pr.vx);
+  let hasAdditive = false;
 
-    if (!pr.fromPlayer) {
-      // HIGH-CONTRAST ENEMY BULLETS: dark crimson/obsidian outline + scorching white-red core!
-      ctx.save();
-      ctx.translate(pr.x, pr.y);
-      ctx.rotate(ang);
-
-      if (pr.kind === 'sniperBeam') {
-        const beamLen = pr.radius * 5.8;
-        ctx.fillStyle = '#450a0a';
-        ctx.fillRect(-beamLen * 0.5, -pr.radius * 0.95, beamLen, pr.radius * 1.9);
-        ctx.globalCompositeOperation = 'lighter';
-        ctx.fillStyle = '#ef4444';
-        ctx.fillRect(-beamLen * 0.48, -pr.radius * 0.65, beamLen * 0.96, pr.radius * 1.3);
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(-beamLen * 0.42, -pr.radius * 0.25, beamLen * 0.84, pr.radius * 0.5);
-      } else {
-        // Dark outer contrast ring so enemy orbs stand out immediately in bullet hell!
-        ctx.fillStyle = '#14040a';
-        ctx.beginPath();
-        ctx.arc(0, 0, pr.radius + 3.2, 0, TAU);
-        ctx.fill();
-
-        ctx.fillStyle = pr.color;
-        ctx.beginPath();
-        ctx.arc(0, 0, pr.radius + 1, 0, TAU);
-        ctx.fill();
-
-        ctx.fillStyle = '#fff1f2';
-        ctx.beginPath();
-        ctx.arc(0, 0, pr.radius * 0.52, 0, TAU);
-        ctx.fill();
-      }
-      ctx.restore();
+  // PASS 1: Non-additive high-contrast enemy bullets (no composite-op switches or per-bullet save/restore!)
+  for (let i = 0; i < len; i++) {
+    const pr = projs[i];
+    if (pr.dead) continue;
+    if (pr.fromPlayer) {
+      hasAdditive = true;
       continue;
     }
 
-    // PLAYER PROJECTILES: Radiant additive gold/sky-blue with luminous trails
-    ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
-    if (pr.trail.length > 1) {
-      ctx.strokeStyle = pr.color;
-      ctx.lineCap = 'round';
-      ctx.lineWidth = pr.radius * 1.05;
-      ctx.globalAlpha = 0.42;
+    if (pr.kind === 'sniperBeam') {
+      hasAdditive = true;
+      const ang = Math.atan2(pr.vy, pr.vx);
+      const beamLen = pr.radius * 5.8;
+      ctx.translate(pr.x, pr.y);
+      ctx.rotate(ang);
+      ctx.fillStyle = '#450a0a';
+      ctx.fillRect(-beamLen * 0.5, -pr.radius * 0.95, beamLen, pr.radius * 1.9);
+      ctx.rotate(-ang);
+      ctx.translate(-pr.x, -pr.y);
+    } else {
+      // Dark outer contrast ring so enemy orbs stand out immediately in bullet hell!
+      ctx.fillStyle = '#14040a';
       ctx.beginPath();
-      for (let i = 0; i < pr.trail.length; i++) {
-        const pt = pr.trail[i];
-        if (i === 0) ctx.moveTo(pt.x, pt.y);
-        else ctx.lineTo(pt.x, pt.y);
-      }
-      ctx.lineTo(pr.x, pr.y);
-      ctx.stroke();
+      ctx.arc(pr.x, pr.y, pr.radius + 3.2, 0, TAU);
+      ctx.fill();
+
+      ctx.fillStyle = pr.color;
+      ctx.beginPath();
+      ctx.arc(pr.x, pr.y, pr.radius + 1, 0, TAU);
+      ctx.fill();
+
+      ctx.fillStyle = '#fff1f2';
+      ctx.beginPath();
+      ctx.arc(pr.x, pr.y, pr.radius * 0.52, 0, TAU);
+      ctx.fill();
+    }
+  }
+
+  if (!hasAdditive) return;
+
+  // PASS 2: Single batched additive pass for ALL player projectiles + sniper beam cores!
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+
+  // 2a. Player projectile luminous trails (single globalAlpha = 0.42 batch)
+  ctx.globalAlpha = 0.42;
+  ctx.lineCap = 'round';
+  for (let i = 0; i < len; i++) {
+    const pr = projs[i];
+    if (pr.dead || !pr.fromPlayer) continue;
+    const tr = pr.trail;
+    if (!tr || tr.count < 2) continue;
+    ctx.strokeStyle = pr.color;
+    ctx.lineWidth = pr.radius * 1.05;
+    ctx.beginPath();
+    const start = (tr.head - tr.count + tr.capacity) % tr.capacity;
+    for (let k = 0; k < tr.count; k++) {
+      const idx = (start + k) % tr.capacity;
+      if (k === 0) ctx.moveTo(tr.xs[idx], tr.ys[idx]);
+      else ctx.lineTo(tr.xs[idx], tr.ys[idx]);
+    }
+    ctx.lineTo(pr.x, pr.y);
+    ctx.stroke();
+  }
+
+  // 2b. Additive cores & bodies (single globalAlpha = 1 batch)
+  ctx.globalAlpha = 1;
+  for (let i = 0; i < len; i++) {
+    const pr = projs[i];
+    if (pr.dead) continue;
+
+    if (!pr.fromPlayer) {
+      if (pr.kind !== 'sniperBeam') continue;
+      const ang = Math.atan2(pr.vy, pr.vx);
+      const beamLen = pr.radius * 5.8;
+      ctx.translate(pr.x, pr.y);
+      ctx.rotate(ang);
+      ctx.fillStyle = '#ef4444';
+      ctx.fillRect(-beamLen * 0.48, -pr.radius * 0.65, beamLen * 0.96, pr.radius * 1.3);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(-beamLen * 0.42, -pr.radius * 0.25, beamLen * 0.84, pr.radius * 0.5);
+      ctx.rotate(-ang);
+      ctx.translate(-pr.x, -pr.y);
+      continue;
     }
 
-    ctx.globalAlpha = 1;
+    if (pr.kind === 'plasma') {
+      ctx.fillStyle = pr.color;
+      ctx.beginPath();
+      ctx.arc(pr.x, pr.y, pr.radius * 1.35, 0, TAU);
+      ctx.fill();
+      ctx.fillStyle = pr.coreColor;
+      ctx.beginPath();
+      ctx.arc(pr.x, pr.y, pr.radius * 0.6, 0, TAU);
+      ctx.fill();
+      continue;
+    }
+
+    const ang = Math.atan2(pr.vy, pr.vx);
     ctx.translate(pr.x, pr.y);
     ctx.rotate(ang);
 
@@ -1235,7 +1352,6 @@ function renderProjectiles(ctx: CanvasRenderingContext2D, sim: SolarisSimulation
     } else if (pr.kind === 'magmaWave') {
       ctx.strokeStyle = pr.color;
       ctx.lineWidth = 11;
-      ctx.lineCap = 'round';
       ctx.beginPath();
       ctx.arc(-8, 0, pr.radius * 1.35, -1.05, 1.05);
       ctx.stroke();
@@ -1270,8 +1386,12 @@ function renderProjectiles(ctx: CanvasRenderingContext2D, sim: SolarisSimulation
       ctx.arc(0, 0, pr.radius * 0.6, 0, TAU);
       ctx.fill();
     }
-    ctx.restore();
+
+    ctx.rotate(-ang);
+    ctx.translate(-pr.x, -pr.y);
   }
+
+  ctx.restore();
 }
 
 function renderAmbientMotes(ctx: CanvasRenderingContext2D, sim: SolarisSimulation): void {
@@ -1436,67 +1556,62 @@ function renderScreenOverlay(
     ctx.restore();
   }
 
-  // 2. Noctis Phase 3 Eclipse Darkness Narrowing
+  // 2. Noctis Phase 3 Eclipse Darkness Narrowing (cached offscreen mask)
   if (sim.eclipseDarknessTimer > 0) {
     const intensity = clamp(Math.min(sim.eclipseDarknessTimer, 1.0), 0, 1);
     const px = (sim.player.x - sim.camera.x) * sim.camera.zoom + w * 0.5;
     const py = (sim.player.y - sim.camera.y) * sim.camera.zoom + h * 0.5;
-    const eclipseGrad = ctx.createRadialGradient(px, py, 120, px, py, Math.max(w, h) * 0.44);
-    eclipseGrad.addColorStop(0, 'rgba(0,0,0,0)');
-    eclipseGrad.addColorStop(0.55, `rgba(10, 4, 22, ${0.52 * intensity})`);
-    eclipseGrad.addColorStop(1, `rgba(4, 2, 10, ${0.9 * intensity})`);
-    ctx.fillStyle = eclipseGrad;
-    ctx.fillRect(0, 0, w, h);
+    const r = Math.max(w, h) * 0.44;
+    const mask = getEclipseMaskSprite();
+    if (mask) {
+      ctx.save();
+      ctx.globalAlpha = intensity;
+      ctx.drawImage(mask, px - r, py - r, r * 2, r * 2);
+      ctx.fillStyle = 'rgba(4, 2, 10, 0.9)';
+      const topH = Math.max(0, py - r);
+      const botY = py + r;
+      const botH = Math.max(0, h - botY);
+      const leftW = Math.max(0, px - r);
+      const rightX = px + r;
+      const rightW = Math.max(0, w - rightX);
+      if (topH > 0) ctx.fillRect(0, 0, w, topH);
+      if (botH > 0) ctx.fillRect(0, botY, w, botH);
+      if (leftW > 0) ctx.fillRect(0, topH, leftW, h - topH - botH);
+      if (rightW > 0) ctx.fillRect(rightX, topH, rightW, h - topH - botH);
+      ctx.restore();
+    }
   }
 
-  // 3. Base subtle cinematic vignette
-  const vig = ctx.createRadialGradient(
-    w * 0.5,
-    h * 0.5,
-    Math.min(w, h) * 0.36,
-    w * 0.5,
-    h * 0.5,
-    Math.max(w, h) * 0.74,
-  );
-  vig.addColorStop(0, 'rgba(0,0,0,0)');
-  vig.addColorStop(1, 'rgba(4,3,8,0.52)');
-  ctx.fillStyle = vig;
-  ctx.fillRect(0, 0, w, h);
+  // 3. Base subtle cinematic vignette (cached offscreen canvas, rebuilt only on resize)
+  const baseVig = getScreenVignetteCanvas('base', w, h);
+  if (baseVig) {
+    ctx.drawImage(baseVig, 0, 0, w, h);
+  }
 
   // 4. Low HP (<30%) Pulsing Crimson Edge Warning Vignette!
   const hpRatio = sim.player.hp / Math.max(1, sim.player.maxHp);
   if (hpRatio < 0.3 && sim.player.hp > 0) {
     const danger = (0.3 - hpRatio) / 0.3;
     const pulse = 0.55 + Math.sin(sim.elapsed * 7.5) * 0.45;
-    const lowVig = ctx.createRadialGradient(
-      w * 0.5,
-      h * 0.5,
-      Math.min(w, h) * 0.32,
-      w * 0.5,
-      h * 0.5,
-      Math.max(w, h) * 0.72,
-    );
-    lowVig.addColorStop(0, 'rgba(0,0,0,0)');
-    lowVig.addColorStop(1, `rgba(220, 38, 38, ${(0.22 + danger * 0.28) * pulse})`);
-    ctx.fillStyle = lowVig;
-    ctx.fillRect(0, 0, w, h);
+    const lowVig = getScreenVignetteCanvas('lowHp', w, h);
+    if (lowVig) {
+      ctx.save();
+      ctx.globalAlpha = (0.22 + danger * 0.28) * pulse;
+      ctx.drawImage(lowVig, 0, 0, w, h);
+      ctx.restore();
+    }
   }
 
   // 5. Ultimate 0.22s Cinematic Edge Focus Vignette!
   if (sim.ultCinematicTimer > 0) {
     const uAlpha = clamp(sim.ultCinematicTimer / 0.22, 0, 1);
-    const ultVig = ctx.createRadialGradient(
-      w * 0.5,
-      h * 0.5,
-      Math.min(w, h) * 0.26,
-      w * 0.5,
-      h * 0.5,
-      Math.max(w, h) * 0.68,
-    );
-    ultVig.addColorStop(0, 'rgba(0,0,0,0)');
-    ultVig.addColorStop(1, `rgba(4, 2, 12, ${0.46 * uAlpha})`);
-    ctx.fillStyle = ultVig;
-    ctx.fillRect(0, 0, w, h);
+    const ultVig = getScreenVignetteCanvas('ult', w, h);
+    if (ultVig) {
+      ctx.save();
+      ctx.globalAlpha = uAlpha;
+      ctx.drawImage(ultVig, 0, 0, w, h);
+      ctx.restore();
+    }
   }
 
   // 6. Off-screen Beacons (Shrine, Boss, or last <= 3 enemies)

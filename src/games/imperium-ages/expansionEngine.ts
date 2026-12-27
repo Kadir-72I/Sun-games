@@ -187,13 +187,8 @@ export interface NationResourceSummary {
   popGrowthMult: number;
 }
 
-/** Strategic Resources inventory & balanced gameplay impact (never hard-locks, rewards trade & conquest!) */
-export function getNationResourceSummary(
-  state: ImperiumGameState,
-  nationId: string,
-): NationResourceSummary {
-  const { byId } = getWorldMap();
-  const empty = (): Record<ResourceType, number> => ({
+function createEmptyResourceMap(): Record<ResourceType, number> {
+  return {
     grain: 0,
     iron: 0,
     gold: 0,
@@ -201,34 +196,21 @@ export function getNationResourceSummary(
     silk: 0,
     timber: 0,
     uranium: 0,
-  });
-  const owned = empty();
-  const imported = empty();
-  const exported = empty();
+  };
+}
 
-  for (const p of Object.values(state.provinces)) {
-    if (p.isSea || p.ownerId !== nationId || p.controllerId !== nationId) continue;
-    const res = byId[p.id]?.resource;
-    if (res && res in owned) owned[res]++;
-  }
-
-  const isBlockaded = (state.activeBlockades ?? []).some((b) => b.targetId === nationId);
-
-  for (const deal of state.resourceTrades ?? []) {
-    if (deal.untilTurn <= state.turn) continue;
-    if (deal.buyerId === nationId && !isBlockaded) {
-      imported[deal.resource]++;
-    } else if (deal.sellerId === nationId) {
-      exported[deal.resource]++;
-    }
-  }
-
-  const effective = empty();
+function finalizeResourceSummary(
+  nation: NationState | undefined,
+  owned: Record<ResourceType, number>,
+  imported: Record<ResourceType, number>,
+  exported: Record<ResourceType, number>,
+  isBlockaded: boolean,
+): NationResourceSummary {
+  const effective = createEmptyResourceMap();
   for (const k of Object.keys(owned) as ResourceType[]) {
     effective[k] = Math.max(0, owned[k] + imported[k] - exported[k]);
   }
 
-  const nation = state.nations[nationId];
   const fMod = nation ? getFocusModifiers(nation) : null;
   const pScale = fMod?.resourcePenaltyScale ?? 1.0;
 
@@ -260,6 +242,120 @@ export function getNationResourceSummary(
     nukeCostMult: Number(nukeCostMult.toFixed(2)),
     popGrowthMult,
   };
+}
+
+/** Single-pass O(2,770) grouping of all non-sea provinces by ownerId. */
+export function buildProvincesByOwner(state: ImperiumGameState): Map<string, ProvinceState[]> {
+  const byOwner = new Map<string, ProvinceState[]>();
+  for (const p of Object.values(state.provinces)) {
+    if (p.isSea) continue;
+    let list = byOwner.get(p.ownerId);
+    if (!list) {
+      list = [];
+      byOwner.set(p.ownerId, list);
+    }
+    list.push(p);
+  }
+  return byOwner;
+}
+
+/** Single-pass O(2,770 + T + N) computation of NationResourceSummary for every nation. */
+export function buildAllNationResourceSummaries(
+  state: ImperiumGameState,
+): Map<string, NationResourceSummary> {
+  const { byId } = getWorldMap();
+  const ownedByNation = new Map<string, Record<ResourceType, number>>();
+  const importedByNation = new Map<string, Record<ResourceType, number>>();
+  const exportedByNation = new Map<string, Record<ResourceType, number>>();
+
+  const nationIds = Object.keys(state.nations);
+  for (let i = 0; i < nationIds.length; i++) {
+    const nid = nationIds[i];
+    ownedByNation.set(nid, createEmptyResourceMap());
+    importedByNation.set(nid, createEmptyResourceMap());
+    exportedByNation.set(nid, createEmptyResourceMap());
+  }
+
+  for (const p of Object.values(state.provinces)) {
+    if (p.isSea || p.ownerId !== p.controllerId) continue;
+    const res = byId[p.id]?.resource;
+    if (!res) continue;
+    let owned = ownedByNation.get(p.ownerId);
+    if (!owned) {
+      owned = createEmptyResourceMap();
+      ownedByNation.set(p.ownerId, owned);
+    }
+    if (res in owned) owned[res]++;
+  }
+
+  const blockadedSet = new Set<string>();
+  const blockades = state.activeBlockades ?? [];
+  for (let i = 0; i < blockades.length; i++) {
+    blockadedSet.add(blockades[i].targetId);
+  }
+
+  const trades = state.resourceTrades ?? [];
+  for (let i = 0; i < trades.length; i++) {
+    const deal = trades[i];
+    if (deal.untilTurn <= state.turn) continue;
+    if (!blockadedSet.has(deal.buyerId)) {
+      const imp = importedByNation.get(deal.buyerId);
+      if (imp && deal.resource in imp) imp[deal.resource]++;
+    }
+    if (deal.sellerId !== deal.buyerId) {
+      const exp = exportedByNation.get(deal.sellerId);
+      if (exp && deal.resource in exp) exp[deal.resource]++;
+    }
+  }
+
+  const result = new Map<string, NationResourceSummary>();
+  for (let i = 0; i < nationIds.length; i++) {
+    const nid = nationIds[i];
+    const owned = ownedByNation.get(nid) ?? createEmptyResourceMap();
+    const imported = importedByNation.get(nid) ?? createEmptyResourceMap();
+    const exported = exportedByNation.get(nid) ?? createEmptyResourceMap();
+    result.set(
+      nid,
+      finalizeResourceSummary(
+        state.nations[nid],
+        owned,
+        imported,
+        exported,
+        blockadedSet.has(nid),
+      ),
+    );
+  }
+  return result;
+}
+
+/** Strategic Resources inventory & balanced gameplay impact (never hard-locks, rewards trade & conquest!) */
+export function getNationResourceSummary(
+  state: ImperiumGameState,
+  nationId: string,
+): NationResourceSummary {
+  const { byId } = getWorldMap();
+  const owned = createEmptyResourceMap();
+  const imported = createEmptyResourceMap();
+  const exported = createEmptyResourceMap();
+
+  for (const p of Object.values(state.provinces)) {
+    if (p.isSea || p.ownerId !== nationId || p.controllerId !== nationId) continue;
+    const res = byId[p.id]?.resource;
+    if (res && res in owned) owned[res]++;
+  }
+
+  const isBlockaded = (state.activeBlockades ?? []).some((b) => b.targetId === nationId);
+
+  for (const deal of state.resourceTrades ?? []) {
+    if (deal.untilTurn <= state.turn) continue;
+    if (deal.buyerId === nationId && !isBlockaded) {
+      imported[deal.resource]++;
+    } else if (deal.sellerId === nationId) {
+      exported[deal.resource]++;
+    }
+  }
+
+  return finalizeResourceSummary(state.nations[nationId], owned, imported, exported, isBlockaded);
 }
 
 /** Propose a 20-turn Strategic Resource Import deal with another nation */

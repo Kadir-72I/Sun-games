@@ -20,6 +20,346 @@ function rRect(
 }
 
 const floorCache = new Map<string, HTMLCanvasElement>();
+const glowSpriteCache = new Map<string, HTMLCanvasElement>();
+const tracerSpriteCache = new Map<string, HTMLCanvasElement>();
+
+let craterSpriteCache: HTMLCanvasElement | null = null;
+let poisonPuddleSpriteCache: HTMLCanvasElement | null = null;
+let fireRingSpriteCache: HTMLCanvasElement | null = null;
+let respawnBeamSpriteCache: HTMLCanvasElement | null = null;
+let safeLidSpriteCache: HTMLCanvasElement | null = null;
+
+interface WallLayerCacheEntry {
+  mapRef: BrawlArenaMap;
+  mapKey: string;
+  brokenCount: number;
+  canvas: HTMLCanvasElement;
+}
+let wallLayerCache: WallLayerCacheEntry | null = null;
+
+interface WaterTileInfo {
+  c: number;
+  r: number;
+  hasN: boolean;
+  hasS: boolean;
+  hasW: boolean;
+  hasE: boolean;
+}
+interface WaterLayerCacheEntry {
+  mapRef: BrawlArenaMap;
+  mapKey: string;
+  canvas: HTMLCanvasElement | null;
+  tiles: WaterTileInfo[];
+}
+let waterLayerCache: WaterLayerCacheEntry | null = null;
+
+interface MinimapBaseCacheEntry {
+  mapRef: BrawlArenaMap;
+  brokenCount: number;
+  mw: number;
+  mh: number;
+  canvas: HTMLCanvasElement;
+}
+let minimapBaseCache: MinimapBaseCacheEntry | null = null;
+
+const safeHpLabelCache = new WeakMap<SafeEntity, { hpInt: number; pctInt: number; text: string }>();
+
+const WALL_PAD_X = 12;
+const WALL_PAD_TOP = 24;
+const WALL_PAD_BOTTOM = 12;
+
+function releaseCanvas(canvas: HTMLCanvasElement | null | undefined): void {
+  if (!canvas) return;
+  canvas.width = 0;
+  canvas.height = 0;
+}
+
+function colorWithAlpha(color: string, alpha: number): string {
+  const a = Math.max(0, Math.min(1, alpha));
+  const trimmed = color.trim();
+  if (trimmed.startsWith('#')) {
+    const hex = trimmed.slice(1);
+    if (hex.length === 3) {
+      const r = parseInt(hex[0] + hex[0], 16);
+      const g = parseInt(hex[1] + hex[1], 16);
+      const b = parseInt(hex[2] + hex[2], 16);
+      return `rgba(${r}, ${g}, ${b}, ${a})`;
+    }
+    if (hex.length === 6) {
+      const r = parseInt(hex.slice(0, 2), 16);
+      const g = parseInt(hex.slice(2, 4), 16);
+      const b = parseInt(hex.slice(4, 6), 16);
+      return `rgba(${r}, ${g}, ${b}, ${a})`;
+    }
+  }
+  const rgbMatch = trimmed.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+  if (rgbMatch) {
+    return `rgba(${rgbMatch[1]}, ${rgbMatch[2]}, ${rgbMatch[3]}, ${a})`;
+  }
+  return trimmed;
+}
+
+/**
+ * Tiny cached offscreen radial glow sprite helper — replaces expensive per-frame
+ * ctx.shadowBlur and per-entity createRadialGradient calls with a single GPU blit.
+ */
+export function getGlowSprite(color: string, size = 64): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  const key = `${color}_${size}`;
+  const existing = glowSpriteCache.get(key);
+  if (existing) return existing;
+
+  if (glowSpriteCache.size >= 64) {
+    for (const c of glowSpriteCache.values()) releaseCanvas(c);
+    glowSpriteCache.clear();
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  const half = size * 0.5;
+  const grad = ctx.createRadialGradient(half, half, 0, half, half, half);
+  grad.addColorStop(0, colorWithAlpha(color, 0.85));
+  grad.addColorStop(0.38, colorWithAlpha(color, 0.42));
+  grad.addColorStop(0.72, colorWithAlpha(color, 0.14));
+  grad.addColorStop(1, colorWithAlpha(color, 0));
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+
+  glowSpriteCache.set(key, canvas);
+  return canvas;
+}
+
+/**
+ * Cached horizontal bullet/laser tracer sprite (transparent tail -> color -> white head).
+ */
+export function getTracerSprite(color: string): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  const existing = tracerSpriteCache.get(color);
+  if (existing) return existing;
+
+  if (tracerSpriteCache.size >= 32) {
+    for (const c of tracerSpriteCache.values()) releaseCanvas(c);
+    tracerSpriteCache.clear();
+  }
+
+  const w = 64;
+  const h = 16;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  const grad = ctx.createLinearGradient(0, h * 0.5, w, h * 0.5);
+  grad.addColorStop(0, colorWithAlpha(color, 0));
+  grad.addColorStop(0.6, colorWithAlpha(color, 0.82));
+  grad.addColorStop(1, '#ffffff');
+  ctx.strokeStyle = grad;
+  ctx.lineWidth = h * 0.72;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(h * 0.5, h * 0.5);
+  ctx.lineTo(w - h * 0.5, h * 0.5);
+  ctx.stroke();
+
+  tracerSpriteCache.set(color, canvas);
+  return canvas;
+}
+
+export function getCraterSprite(): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  if (craterSpriteCache) return craterSpriteCache;
+  const s = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = s;
+  canvas.height = s;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  const half = s * 0.5;
+  const g = ctx.createRadialGradient(half, half, half * 0.14, half, half, half);
+  g.addColorStop(0, 'rgba(15, 10, 8, 0.88)');
+  g.addColorStop(0.65, 'rgba(38, 28, 22, 0.55)');
+  g.addColorStop(1, 'rgba(38, 28, 22, 0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, s, s);
+  craterSpriteCache = canvas;
+  return canvas;
+}
+
+export function getPoisonPuddleSprite(): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  if (poisonPuddleSpriteCache) return poisonPuddleSpriteCache;
+  const s = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = s;
+  canvas.height = s;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  const half = s * 0.5;
+  const g = ctx.createRadialGradient(half, half, half * 0.15, half, half, half);
+  g.addColorStop(0, 'rgba(74, 222, 128, 0.78)');
+  g.addColorStop(0.7, 'rgba(22, 163, 74, 0.35)');
+  g.addColorStop(1, 'rgba(22, 163, 74, 0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, s, s);
+  poisonPuddleSpriteCache = canvas;
+  return canvas;
+}
+
+export function getFireRingSprite(): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  if (fireRingSpriteCache) return fireRingSpriteCache;
+  const s = 96;
+  const canvas = document.createElement('canvas');
+  canvas.width = s;
+  canvas.height = s;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  const half = s * 0.5;
+  const g = ctx.createRadialGradient(half, half, half * 0.12, half, half, half);
+  g.addColorStop(0, 'rgba(232, 121, 249, 0.34)');
+  g.addColorStop(0.6, 'rgba(249, 115, 22, 0.38)');
+  g.addColorStop(1, 'rgba(239, 68, 68, 0.08)');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(half, half, half, 0, Math.PI * 2);
+  ctx.fill();
+  fireRingSpriteCache = canvas;
+  return canvas;
+}
+
+export function getRespawnBeamSprite(): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  if (respawnBeamSpriteCache) return respawnBeamSpriteCache;
+  const canvas = document.createElement('canvas');
+  canvas.width = 8;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  const bg = ctx.createLinearGradient(0, 0, 0, 64);
+  bg.addColorStop(0, 'rgba(254, 240, 138, 0)');
+  bg.addColorStop(0.65, 'rgba(250, 204, 21, 0.72)');
+  bg.addColorStop(1, 'rgba(255, 255, 255, 0.92)');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, 8, 64);
+  respawnBeamSpriteCache = canvas;
+  return canvas;
+}
+
+function getSafeLidSprite(): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  if (safeLidSpriteCache) return safeLidSpriteCache;
+  const canvas = document.createElement('canvas');
+  canvas.width = 72;
+  canvas.height = 54;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  const lidGrad = ctx.createLinearGradient(0, 2, 0, 50);
+  lidGrad.addColorStop(0, '#fef08a');
+  lidGrad.addColorStop(0.55, '#eab308');
+  lidGrad.addColorStop(1, '#b45309');
+  ctx.fillStyle = lidGrad;
+  ctx.strokeStyle = '#0f172a';
+  ctx.lineWidth = 3.8;
+  rRect(ctx, 4, 4, 64, 46, 10);
+  ctx.fill();
+  ctx.stroke();
+  safeLidSpriteCache = canvas;
+  return canvas;
+}
+
+/**
+ * Releases all offscreen canvases cached by mapArt (floor, baked walls, water, minimap, glow/effect sprites).
+ * Call on match end / unmount to prevent GPU backing-store accumulation across matches.
+ */
+export function clearMapArtCaches(): void {
+  for (const c of floorCache.values()) releaseCanvas(c);
+  floorCache.clear();
+  for (const c of glowSpriteCache.values()) releaseCanvas(c);
+  glowSpriteCache.clear();
+  for (const c of tracerSpriteCache.values()) releaseCanvas(c);
+  tracerSpriteCache.clear();
+
+  releaseCanvas(wallLayerCache?.canvas);
+  wallLayerCache = null;
+
+  releaseCanvas(waterLayerCache?.canvas);
+  waterLayerCache = null;
+
+  releaseCanvas(minimapBaseCache?.canvas);
+  minimapBaseCache = null;
+
+  releaseCanvas(craterSpriteCache);
+  craterSpriteCache = null;
+  releaseCanvas(poisonPuddleSpriteCache);
+  poisonPuddleSpriteCache = null;
+  releaseCanvas(fireRingSpriteCache);
+  fireRingSpriteCache = null;
+  releaseCanvas(respawnBeamSpriteCache);
+  respawnBeamSpriteCache = null;
+  releaseCanvas(safeLidSpriteCache);
+  safeLidSpriteCache = null;
+}
+
+/**
+ * Offscreen-baked static minimap grid (walls, steel, bushes, gem mine).
+ * Rebuilt ONLY when the map changes or brokenTileCount changes.
+ */
+export function getMinimapBaseCanvas(
+  map: BrawlArenaMap,
+  getTile: (c: number, r: number) => TileKind,
+  mw: number,
+  mh: number,
+  brokenCount: number,
+): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  if (
+    minimapBaseCache &&
+    minimapBaseCache.mapRef === map &&
+    minimapBaseCache.brokenCount === brokenCount &&
+    minimapBaseCache.mw === mw &&
+    minimapBaseCache.mh === mh
+  ) {
+    return minimapBaseCache.canvas;
+  }
+
+  releaseCanvas(minimapBaseCache?.canvas);
+  const canvas = document.createElement('canvas');
+  canvas.width = mw;
+  canvas.height = mh;
+  const mctx = canvas.getContext('2d');
+  if (!mctx) return null;
+
+  mctx.fillStyle = 'rgba(15, 23, 42, 0.65)';
+  mctx.fillRect(0, 0, mw, mh);
+
+  const tw = mw / map.cols;
+  const th = mh / map.rows;
+  for (let r = 0; r < map.rows; r++) {
+    for (let c = 0; c < map.cols; c++) {
+      const k = getTile(c, r);
+      if (k === 'wall' || k === 'steel') {
+        mctx.fillStyle = k === 'steel' ? 'rgba(148, 163, 184, 0.45)' : 'rgba(148, 163, 184, 0.28)';
+        mctx.fillRect(c * tw, r * th, tw + 0.5, th + 0.5);
+      } else if (k === 'bush') {
+        mctx.fillStyle = 'rgba(34, 197, 94, 0.32)';
+        mctx.fillRect(c * tw, r * th, tw + 0.5, th + 0.5);
+      } else if (k === 'gem_mine') {
+        mctx.fillStyle = '#c084fc';
+        mctx.beginPath();
+        mctx.arc((c + 0.5) * tw, (r + 0.5) * th, 4.2, 0, Math.PI * 2);
+        mctx.fill();
+      }
+    }
+  }
+
+  minimapBaseCache = { mapRef: map, brokenCount, mw, mh, canvas };
+  return canvas;
+}
 
 function hash2d(c: number, r: number): number {
   return (((c * 73856093) ^ (r * 19349663)) >>> 0);
@@ -271,13 +611,7 @@ export function drawBrokenTileRubble(
   ctx.restore();
 }
 
-/**
- * 4-Way Bitmask Auto-Tiled 2.5D Walls & Steel Blocks:
- * Removes internal grid seams between adjacent walls, renders crisp connected outer edges,
- * textured top caps, 20px extruded vertical front faces (only on exposed southern edges),
- * and soft directional drop shadows!
- */
-export function drawAutoTiledWalls(
+function bakeAutoTiledWallsToContext(
   ctx: CanvasRenderingContext2D,
   map: BrawlArenaMap,
   getTile: (c: number, r: number) => TileKind,
@@ -483,12 +817,155 @@ export function drawAutoTiledWalls(
   }
 }
 
+function getBakedWallLayer(
+  map: BrawlArenaMap,
+  getTile: (c: number, r: number) => TileKind,
+  brokenCount: number,
+): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  const mapKey = `${map.id}_${map.cols}_${map.rows}`;
+  if (
+    wallLayerCache &&
+    wallLayerCache.mapRef === map &&
+    wallLayerCache.mapKey === mapKey &&
+    wallLayerCache.brokenCount === brokenCount
+  ) {
+    return wallLayerCache.canvas;
+  }
+
+  releaseCanvas(wallLayerCache?.canvas);
+  const ww = map.cols * TILE_SIZE;
+  const wh = map.rows * TILE_SIZE;
+  const canvas = document.createElement('canvas');
+  canvas.width = ww + WALL_PAD_X * 2;
+  canvas.height = wh + WALL_PAD_TOP + WALL_PAD_BOTTOM;
+  const wctx = canvas.getContext('2d');
+  if (!wctx) return null;
+
+  wctx.save();
+  wctx.translate(WALL_PAD_X, WALL_PAD_TOP);
+  bakeAutoTiledWallsToContext(wctx, map, getTile, 0, map.cols - 1, 0, map.rows - 1);
+  wctx.restore();
+
+  wallLayerCache = { mapRef: map, mapKey, brokenCount, canvas };
+  return canvas;
+}
+
 /**
- * Natural Shoreline Shimmering Water — zero black outlines, warm sandy/rocky edge bank,
- * smooth depth gradient, and gently drifting white-turquoise caustic surface ripples!
+ * 4-Way Bitmask Auto-Tiled 2.5D Walls & Steel Blocks:
+ * Offscreen-baked ONCE per map (invalidated only when brokenTileCount changes) so live 60 FPS
+ * rendering blits only the visible camera region in a single drawImage with ZERO per-frame gradients!
+ */
+export function drawAutoTiledWalls(
+  ctx: CanvasRenderingContext2D,
+  map: BrawlArenaMap,
+  getTile: (c: number, r: number) => TileKind,
+  minC: number,
+  maxC: number,
+  minR: number,
+  maxR: number,
+  brokenCount = 0,
+): void {
+  const baked = getBakedWallLayer(map, getTile, brokenCount);
+  if (!baked) {
+    bakeAutoTiledWallsToContext(ctx, map, getTile, minC, maxC, minR, maxR);
+    return;
+  }
+
+  const wx0 = minC * TILE_SIZE - 4;
+  const wy0 = minR * TILE_SIZE - 22;
+  const wx1 = (maxC + 1) * TILE_SIZE + 8;
+  const wy1 = (maxR + 1) * TILE_SIZE + 10;
+
+  const sx = Math.max(0, Math.floor(wx0 + WALL_PAD_X));
+  const sy = Math.max(0, Math.floor(wy0 + WALL_PAD_TOP));
+  const sx2 = Math.min(baked.width, Math.ceil(wx1 + WALL_PAD_X));
+  const sy2 = Math.min(baked.height, Math.ceil(wy1 + WALL_PAD_TOP));
+  const sw = sx2 - sx;
+  const sh = sy2 - sy;
+
+  if (sw > 0 && sh > 0) {
+    ctx.drawImage(baked, sx, sy, sw, sh, sx - WALL_PAD_X, sy - WALL_PAD_TOP, sw, sh);
+  }
+}
+
+function getBakedWaterLayer(
+  map: BrawlArenaMap,
+  getTile: (c: number, r: number) => TileKind,
+): WaterLayerCacheEntry | null {
+  if (typeof document === 'undefined') return null;
+  const mapKey = `${map.id}_${map.cols}_${map.rows}`;
+  if (waterLayerCache && waterLayerCache.mapRef === map && waterLayerCache.mapKey === mapKey) {
+    return waterLayerCache;
+  }
+
+  releaseCanvas(waterLayerCache?.canvas);
+  const tiles: WaterTileInfo[] = [];
+  for (let r = 0; r < map.rows; r++) {
+    for (let c = 0; c < map.cols; c++) {
+      if (getTile(c, r) !== 'water') continue;
+      tiles.push({
+        c,
+        r,
+        hasN: getTile(c, r - 1) === 'water',
+        hasS: getTile(c, r + 1) === 'water',
+        hasW: getTile(c - 1, r) === 'water',
+        hasE: getTile(c + 1, r) === 'water',
+      });
+    }
+  }
+
+  if (tiles.length === 0) {
+    waterLayerCache = { mapRef: map, mapKey, canvas: null, tiles };
+    return waterLayerCache;
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = map.cols * TILE_SIZE;
+  canvas.height = map.rows * TILE_SIZE;
+  const wctx = canvas.getContext('2d');
+  if (!wctx) return null;
+
+  for (const wt of tiles) {
+    const tx = wt.c * TILE_SIZE;
+    const ty = wt.r * TILE_SIZE;
+    const insetN = wt.hasN ? 0 : 4;
+    const insetS = wt.hasS ? 0 : 4;
+    const insetW = wt.hasW ? 0 : 4;
+    const insetE = wt.hasE ? 0 : 4;
+    if (!wt.hasN || !wt.hasS || !wt.hasW || !wt.hasE) {
+      wctx.fillStyle = 'rgba(180, 152, 112, 0.55)';
+      rRect(wctx, tx - 0.5, ty - 0.5, TILE_SIZE + 1, TILE_SIZE + 1, 8);
+      wctx.fill();
+    }
+
+    const wg = wctx.createLinearGradient(tx, ty, tx, ty + TILE_SIZE);
+    wg.addColorStop(0, '#0ea5e9');
+    wg.addColorStop(0.5, '#0284c7');
+    wg.addColorStop(1, '#0369a1');
+    wctx.fillStyle = wg;
+    rRect(
+      wctx,
+      tx + insetW - 0.5,
+      ty + insetN - 0.5,
+      TILE_SIZE - insetW - insetE + 1,
+      TILE_SIZE - insetN - insetS + 1,
+      wt.hasN || wt.hasS || wt.hasW || wt.hasE ? 4 : 9,
+    );
+    wctx.fill();
+  }
+
+  waterLayerCache = { mapRef: map, mapKey, canvas, tiles };
+  return waterLayerCache;
+}
+
+/**
+ * Natural Shoreline Shimmering Water — static shoreline bevel & turquoise depth gradient
+ * offscreen-baked ONCE per map; live frames do 1 cropped drawImage + cheap fillRect wave shimmer!
  */
 export function drawAnimatedWater(
   ctx: CanvasRenderingContext2D,
+  map: BrawlArenaMap,
   getTile: (c: number, r: number) => TileKind,
   minC: number,
   maxC: number,
@@ -496,72 +973,50 @@ export function drawAnimatedWater(
   maxR: number,
   timeSec: number,
 ): void {
-  for (let r = minR; r <= maxR; r++) {
-    for (let c = minC; c <= maxC; c++) {
-      if (getTile(c, r) !== 'water') continue;
-      const tx = c * TILE_SIZE;
-      const ty = r * TILE_SIZE;
-      const hasN = getTile(c, r - 1) === 'water';
-      const hasS = getTile(c, r + 1) === 'water';
-      const hasW = getTile(c - 1, r) === 'water';
-      const hasE = getTile(c + 1, r) === 'water';
+  const layer = getBakedWaterLayer(map, getTile);
+  if (!layer || !layer.canvas || layer.tiles.length === 0) return;
 
-      // Soft sandy/rocky shoreline recess bevel (replaces harsh dark edges)
-      const insetN = hasN ? 0 : 4;
-      const insetS = hasS ? 0 : 4;
-      const insetW = hasW ? 0 : 4;
-      const insetE = hasE ? 0 : 4;
-      if (!hasN || !hasS || !hasW || !hasE) {
-        ctx.fillStyle = 'rgba(180, 152, 112, 0.55)';
-        rRect(ctx, tx - 0.5, ty - 0.5, TILE_SIZE + 1, TILE_SIZE + 1, 8);
-        ctx.fill();
-      }
+  const sx = Math.max(0, minC * TILE_SIZE);
+  const sy = Math.max(0, minR * TILE_SIZE);
+  const sx2 = Math.min(layer.canvas.width, (maxC + 1) * TILE_SIZE);
+  const sy2 = Math.min(layer.canvas.height, (maxR + 1) * TILE_SIZE);
+  const sw = sx2 - sx;
+  const sh = sy2 - sy;
+  if (sw > 0 && sh > 0) {
+    ctx.drawImage(layer.canvas, sx, sy, sw, sh, sx, sy, sw, sh);
+  }
 
-      // Rich turquoise-to-deep-cerulean depth gradient
-      const wg = ctx.createLinearGradient(tx, ty, tx, ty + TILE_SIZE);
-      wg.addColorStop(0, '#0ea5e9');
-      wg.addColorStop(0.5, '#0284c7');
-      wg.addColorStop(1, '#0369a1');
-      ctx.fillStyle = wg;
-      rRect(
-        ctx,
-        tx + insetW - 0.5,
-        ty + insetN - 0.5,
-        TILE_SIZE - insetW - insetE + 1,
-        TILE_SIZE - insetN - insetS + 1,
-        hasN || hasS || hasW || hasE ? 4 : 9,
-      );
-      ctx.fill();
+  // Cheap animated shoreline foam & drifting wave highlights (zero per-tile gradients!)
+  for (let i = 0; i < layer.tiles.length; i++) {
+    const wt = layer.tiles[i];
+    if (wt.c < minC || wt.c > maxC || wt.r < minR || wt.r > maxR) continue;
+    const tx = wt.c * TILE_SIZE;
+    const ty = wt.r * TILE_SIZE;
+    const insetN = wt.hasN ? 0 : 4;
+    const insetS = wt.hasS ? 0 : 4;
+    const insetW = wt.hasW ? 0 : 4;
+    const insetE = wt.hasE ? 0 : 4;
 
-      // Gentle translucent turquoise shoreline lap foam
-      const lap = Math.sin(timeSec * 2.4 + c * 0.9 + r * 0.7) * 1.4;
-      ctx.fillStyle = 'rgba(186, 230, 253, 0.45)';
-      if (!hasN) {
-        rRect(ctx, tx + insetW + 2, ty + insetN + 1.5 + lap * 0.4, TILE_SIZE - insetW - insetE - 4, 3.2, 2);
-        ctx.fill();
-      }
-      if (!hasS) {
-        rRect(ctx, tx + insetW + 2, ty + TILE_SIZE - insetS - 4.5 - lap * 0.4, TILE_SIZE - insetW - insetE - 4, 2.8, 2);
-        ctx.fill();
-      }
-      if (!hasW) {
-        rRect(ctx, tx + insetW + 1.5, ty + insetN + 2, 3, TILE_SIZE - insetN - insetS - 4, 2);
-        ctx.fill();
-      }
-      if (!hasE) {
-        rRect(ctx, tx + TILE_SIZE - insetE - 4.5, ty + insetN + 2, 3, TILE_SIZE - insetN - insetS - 4, 2);
-        ctx.fill();
-      }
-
-      // Slow drifting white-turquoise surface reflection highlights
-      const drift = Math.sin(timeSec * 1.8 + c * 1.2 + r * 0.85) * 6;
-      ctx.fillStyle = 'rgba(224, 242, 254, 0.36)';
-      rRect(ctx, tx + 11 + drift, ty + 15, 19, 3, 1.5);
-      ctx.fill();
-      ctx.fillStyle = 'rgba(165, 243, 252, 0.3)';
-      rRect(ctx, tx + 19 - drift, ty + 35, 15, 2.5, 1.25);
-      ctx.fill();
+    const lap = Math.sin(timeSec * 2.4 + wt.c * 0.9 + wt.r * 0.7) * 1.4;
+    ctx.fillStyle = 'rgba(186, 230, 253, 0.45)';
+    if (!wt.hasN) {
+      ctx.fillRect(tx + insetW + 2, ty + insetN + 1.5 + lap * 0.4, TILE_SIZE - insetW - insetE - 4, 3);
     }
+    if (!wt.hasS) {
+      ctx.fillRect(tx + insetW + 2, ty + TILE_SIZE - insetS - 4.5 - lap * 0.4, TILE_SIZE - insetW - insetE - 4, 2.8);
+    }
+    if (!wt.hasW) {
+      ctx.fillRect(tx + insetW + 1.5, ty + insetN + 2, 3, TILE_SIZE - insetN - insetS - 4);
+    }
+    if (!wt.hasE) {
+      ctx.fillRect(tx + TILE_SIZE - insetE - 4.5, ty + insetN + 2, 3, TILE_SIZE - insetN - insetS - 4);
+    }
+
+    const drift = Math.sin(timeSec * 1.8 + wt.c * 1.2 + wt.r * 0.85) * 6;
+    ctx.fillStyle = 'rgba(224, 242, 254, 0.36)';
+    ctx.fillRect(tx + 11 + drift, ty + 15, 19, 3);
+    ctx.fillStyle = 'rgba(165, 243, 252, 0.3)';
+    ctx.fillRect(tx + 19 - drift, ty + 35, 15, 2.5);
   }
 }
 
@@ -712,14 +1167,13 @@ export function drawSpecialFloorTile(
     ctx.fill();
     ctx.stroke();
 
-    const mg = ctx.createRadialGradient(cx, cy, 3, cx, cy, 22);
-    mg.addColorStop(0, `rgba(240, 171, 252, ${pulse})`);
-    mg.addColorStop(0.6, `rgba(168, 85, 247, ${pulse * 0.65})`);
-    mg.addColorStop(1, 'rgba(30, 11, 54, 0)');
-    ctx.fillStyle = mg;
-    ctx.beginPath();
-    ctx.arc(cx, cy, 22, 0, Math.PI * 2);
-    ctx.fill();
+    const mineGlow = getGlowSprite('#e879f9', 48);
+    if (mineGlow) {
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, Math.min(1, pulse));
+      ctx.drawImage(mineGlow, cx - 24, cy - 24, 48, 48);
+      ctx.restore();
+    }
   } else if (tile === 'jump_pad') {
     const jPulse = 0.5 + 0.5 * Math.sin(timeSec * 7);
     ctx.fillStyle = '#1e293b';
@@ -876,15 +1330,16 @@ export function drawArmoredHeistSafe(
   ctx.fill();
   ctx.stroke();
 
-  // Raised armored golden lid
-  const lidGrad = ctx.createLinearGradient(0, -44, 0, 4);
-  lidGrad.addColorStop(0, sf.hitFlash > 0 ? '#ffffff' : '#fef08a');
-  lidGrad.addColorStop(0.55, sf.hitFlash > 0 ? '#ffffff' : '#eab308');
-  lidGrad.addColorStop(1, sf.hitFlash > 0 ? '#ffffff' : '#b45309');
-  ctx.fillStyle = lidGrad;
-  rRect(ctx, -32, -42, 64, 46, 10);
-  ctx.fill();
-  ctx.stroke();
+  // Raised armored golden lid (cached offscreen sprite when not flashing)
+  const lidSprite = sf.hitFlash > 0 ? null : getSafeLidSprite();
+  if (lidSprite) {
+    ctx.drawImage(lidSprite, -36, -46);
+  } else {
+    ctx.fillStyle = '#ffffff';
+    rRect(ctx, -32, -42, 64, 46, 10);
+    ctx.fill();
+    ctx.stroke();
+  }
 
   // Vault lock wheel
   ctx.fillStyle = '#334155';
@@ -954,9 +1409,16 @@ export function drawArmoredHeistSafe(
   ctx.fillStyle = isBlue ? '#38bdf8' : '#f43f5e';
   rRect(ctx, -bw * 0.5, -62, bw * Math.max(0, pct), 11, 3);
   ctx.fill();
+  const hpInt = Math.ceil(sf.hp);
+  const pctInt = Math.ceil(pct * 100);
+  let hpLabel = safeHpLabelCache.get(sf);
+  if (!hpLabel || hpLabel.hpInt !== hpInt || hpLabel.pctInt !== pctInt) {
+    hpLabel = { hpInt, pctInt, text: `${hpInt.toLocaleString('tr-TR')} (${pctInt}%)` };
+    safeHpLabelCache.set(sf, hpLabel);
+  }
   ctx.font = '900 10px sans-serif';
   ctx.textAlign = 'center';
   ctx.fillStyle = '#ffffff';
-  ctx.fillText(`${Math.ceil(sf.hp).toLocaleString('tr-TR')} (${Math.ceil(pct * 100)}%)`, 0, -53);
+  ctx.fillText(hpLabel.text, 0, -53);
   ctx.restore();
 }

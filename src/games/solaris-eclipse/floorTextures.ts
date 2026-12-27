@@ -1,4 +1,5 @@
 import { TAU } from '../../engine/math';
+import { clearGlowCache } from './glowCache';
 import type { BiomeId } from './types';
 
 export interface BiomeFloorCache {
@@ -464,4 +465,19 @@ export function getBiomeFloorCache(
   const entry: BiomeFloorCache = { tileCanvas, pattern, mosaicCanvas };
   cacheMap.set(biomeId, entry);
   return entry;
+}
+
+/**
+ * Releases all offscreen biome floor canvases & cached radial/vignette sprites
+ * when Solaris Eclipse unmounts so GPU/canvas backing stores do not leak.
+ */
+export function clearFloorTextureCache(): void {
+  for (const entry of cacheMap.values()) {
+    entry.tileCanvas.width = 0;
+    entry.tileCanvas.height = 0;
+    entry.mosaicCanvas.width = 0;
+    entry.mosaicCanvas.height = 0;
+  }
+  cacheMap.clear();
+  clearGlowCache();
 }

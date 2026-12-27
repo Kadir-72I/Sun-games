@@ -96,6 +96,10 @@ export const WorldConquestModal: React.FC<WorldConquestModalProps> = ({
     let frame = 0;
 
     const tick = () => {
+      if (document.hidden) {
+        raf = requestAnimationFrame(tick);
+        return;
+      }
       frame++;
       if (frame % 38 === 0) spawnFirework();
       if (frame % 6 === 0 && particles.length < 420) spawnConfetti();

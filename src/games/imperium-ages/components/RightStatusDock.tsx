@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { ChevronDown, ChevronUp, Compass, ScrollText, Swords } from 'lucide-react';
 import type { ImperiumGameState } from '../types';
 import { getWorldMap } from '../worldMap';
@@ -6,12 +6,14 @@ import { NationFlag } from './NationFlag';
 
 interface RightStatusDockProps {
   state: ImperiumGameState;
+  stateVersion?: number;
   onOpenPeace: (warId: string) => void;
   onFocusProvince: (provId: string) => void;
 }
 
-export const RightStatusDock: React.FC<RightStatusDockProps> = ({
+export const RightStatusDock: React.FC<RightStatusDockProps> = React.memo(({
   state,
+  stateVersion = 0,
   onOpenPeace,
   onFocusProvince,
 }) => {
@@ -20,9 +22,14 @@ export const RightStatusDock: React.FC<RightStatusDockProps> = ({
 
   const { byId } = getWorldMap();
   const playerId = state.playerNationId;
-  const myWars = state.wars.filter((w) => w.attackerId === playerId || w.defenderId === playerId);
-  const myRoutes = (state.armyRoutes ?? []).filter((r) => r.nationId === playerId);
-  const news = state.newsFeed.slice(0, 12);
+  const { myWars, myRoutes, news } = useMemo(() => {
+    return {
+      myWars: state.wars.filter((w) => w.attackerId === playerId || w.defenderId === playerId),
+      myRoutes: (state.armyRoutes ?? []).filter((r) => r.nationId === playerId),
+      news: state.newsFeed.slice(0, 12),
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state, stateVersion, playerId]);
 
   if (collapsed) {
     return (
@@ -203,4 +210,4 @@ export const RightStatusDock: React.FC<RightStatusDockProps> = ({
       )}
     </div>
   );
-};
+});

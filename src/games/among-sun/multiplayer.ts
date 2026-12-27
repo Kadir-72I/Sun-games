@@ -52,6 +52,7 @@ export class AmongMpClient {
   private customHost = '';
   private pingTimer: number | null = null;
   private reconnectTimer: number | null = null;
+  private leaveResetTimer: number | null = null;
   private closed = false;
   private reconnectAttempt = 0;
   private sessionToken: { roomCode: string; playerId: string; token: string } | null = null;
@@ -363,14 +364,20 @@ export class AmongMpClient {
     };
   }
 
-  send(payload: unknown, droppable = false): void {
+  private sendRaw(raw: string, droppable = false): void {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
     if (droppable && this.ws.bufferedAmount > 48 * 1024) return;
     try {
-      this.ws.send(JSON.stringify(payload));
+      this.ws.send(raw);
     } catch {
       // ignore
     }
+  }
+
+  send(payload: unknown, droppable = false): void {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    if (droppable && this.ws.bufferedAmount > 48 * 1024) return;
+    this.sendRaw(JSON.stringify(payload), droppable);
   }
 
   requestRoomsList(): void {
@@ -460,9 +467,10 @@ export class AmongMpClient {
 
   sendClientAction(action: AmongClientAction, droppable = false): void {
     const reliable = !droppable;
+    const raw = JSON.stringify({ type: 'client_action', action });
     if (this.hostId && this.hostId !== this.playerId && this.p2p.isPeerOpen(this.hostId, reliable)) {
       if (
-        this.p2p.send(this.hostId, JSON.stringify({ type: 'client_action', action }), {
+        this.p2p.send(this.hostId, raw, {
           reliable,
           maxBuffered: 24 * 1024,
         })
@@ -470,7 +478,7 @@ export class AmongMpClient {
         return;
       }
     }
-    this.send({ type: 'client_action', action }, droppable);
+    this.sendRaw(raw, droppable);
   }
 
   sendHostCheckpoint(checkpoint: AmongSimulationCheckpoint): void {
@@ -482,17 +490,19 @@ export class AmongMpClient {
   }
 
   sendHostView(view: PublicAmongView, targetPlayerId?: string): void {
-    const raw = JSON.stringify({ type: 'host_view', view });
+    const raw = JSON.stringify(
+      targetPlayerId ? { type: 'host_view', view, targetPlayerId } : { type: 'host_view', view },
+    );
     if (targetPlayerId && targetPlayerId !== '__SPECTATORS__') {
       if (this.p2p.sendToPeer(targetPlayerId, raw, 32 * 1024)) return;
-      this.send({ type: 'host_view', view, targetPlayerId }, true);
+      this.sendRaw(raw, true);
       return;
     }
     if (!targetPlayerId) {
       const sent = this.p2p.broadcast(raw, 32 * 1024);
       if (sent >= this.expectedPeers && this.expectedPeers > 0) return;
     }
-    this.send({ type: 'host_view', view, targetPlayerId }, true);
+    this.sendRaw(raw, true);
   }
 
   leaveRoom(): void {
@@ -504,7 +514,11 @@ export class AmongMpClient {
     this.send({ type: 'leave_room' });
     this.cb.onRoomState?.(null);
     if (this.customHost) {
-      window.setTimeout(() => {
+      if (this.leaveResetTimer !== null) {
+        window.clearTimeout(this.leaveResetTimer);
+      }
+      this.leaveResetTimer = window.setTimeout(() => {
+        this.leaveResetTimer = null;
         if (this.customHost) this.setServerHost('');
       }, 120);
     }
@@ -518,6 +532,10 @@ export class AmongMpClient {
     if (this.reconnectTimer !== null) {
       window.clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
+    }
+    if (this.leaveResetTimer !== null) {
+      window.clearTimeout(this.leaveResetTimer);
+      this.leaveResetTimer = null;
     }
     if (this.ws) {
       this.ws.onopen = null;

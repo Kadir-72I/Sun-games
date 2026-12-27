@@ -593,7 +593,23 @@ export class ImperiumMpClient {
     targetPlayerId?: string;
     toastForNation?: { nationId: string; text: string; tone: 'ok' | 'err' | 'war' } | null;
   }): void {
-    this.send({ type: 'sync_state', ...opts });
+    // Strip bulky historical playback blobs from live mid-match broadcasts (guests already hold
+    // historyInitialOwners from match_start / reconnect, and append incremental deltas on turnResolved).
+    // Full state with history is preserved when targeting a specific reconnecting/spectating player!
+    let outboundState = opts.state;
+    if (!opts.targetPlayerId) {
+      const latestDelta =
+        opts.turnResolved && opts.state.historyDeltas && opts.state.historyDeltas.length > 0
+          ? [opts.state.historyDeltas[opts.state.historyDeltas.length - 1]]
+          : undefined;
+      outboundState = {
+        ...opts.state,
+        historySnapshots: undefined,
+        historyInitialOwners: undefined,
+        historyDeltas: latestDelta,
+      };
+    }
+    this.send({ type: 'sync_state', ...opts, state: outboundState });
   }
 
   sendChat(text: string): void {

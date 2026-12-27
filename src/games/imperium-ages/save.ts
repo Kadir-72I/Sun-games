@@ -224,11 +224,23 @@ export function saveImperiumGlobal(data: ImperiumGlobalSave): boolean {
   return true;
 }
 
+export function addImperiumPlayTime(deltaSeconds: number): void {
+  const secs = Math.floor(deltaSeconds);
+  if (secs <= 0) return;
+  const global = loadImperiumSave();
+  global.totalPlayTimeSeconds += secs;
+  saveImperiumGlobal(global);
+}
+
 export function saveCampaignToSlot(
   slotId: 1 | 2 | 3,
   state: ImperiumGameState,
+  playTimeDelta = 0,
 ): { save: ImperiumGlobalSave; ok: boolean } {
   const global = loadImperiumSave();
+  if (playTimeDelta > 0) {
+    global.totalPlayTimeSeconds += Math.floor(playTimeDelta);
+  }
   const player = state.nations[state.playerNationId];
   const ownedCount = Object.values(state.provinces).filter(
     (p) => p.ownerId === state.playerNationId && !p.isSea,

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Coins,
@@ -43,6 +43,7 @@ export type CountryDiplomacyAction =
 
 interface CountryInfoModalProps {
   state: ImperiumGameState;
+  stateVersion?: number;
   nationId: string;
   onOpenEmpire: (tab?: EmpireModalTab) => void;
   onDiplomacyAction: (targetId: string, action: CountryDiplomacyAction) => void;
@@ -67,8 +68,9 @@ interface CountryInfoModalProps {
   onClose: () => void;
 }
 
-export const CountryInfoModal: React.FC<CountryInfoModalProps> = ({
+export const CountryInfoModal: React.FC<CountryInfoModalProps> = React.memo(({
   state,
+  stateVersion = 0,
   nationId,
   onOpenEmpire,
   onDiplomacyAction,
@@ -121,18 +123,77 @@ export const CountryInfoModal: React.FC<CountryInfoModalProps> = ({
     };
   }, [nationId, nation?.leaderPhotoUrl, leaderMeta.photoUrl, leaderMeta.wikiTitle]);
 
-  if (!nation) return null;
-
-  const { byId } = getWorldMap();
   const playerId = state.playerNationId;
   const player = state.nations[playerId];
   const isPlayer = nationId === playerId;
-  const provs = getNationProvinces(state, nationId);
-  const fin = calculateNationFinances(state, nationId);
-  const totalArmy = getNationTotalArmy(state, nationId);
-  const avgUnrest =
-    provs.length > 0 ? Math.round(provs.reduce((s, p) => s + p.unrest, 0) / provs.length) : 0;
-  const activeWars = state.wars.filter((w) => w.attackerId === nationId || w.defenderId === nationId);
+
+  const {
+    provs,
+    fin,
+    totalArmy,
+    avgUnrest,
+    activeWars,
+    rel,
+    warWithMe,
+    playerWars,
+    incomingFromThis,
+    theirRes,
+    purchasable,
+  } = useMemo(() => {
+    if (!nation) {
+      return {
+        provs: [],
+        fin: calculateNationFinances(state, nationId),
+        totalArmy: 0,
+        avgUnrest: 0,
+        activeWars: [],
+        rel: null,
+        warWithMe: undefined,
+        playerWars: [],
+        incomingFromThis: [],
+        theirRes: null,
+        purchasable: [],
+      };
+    }
+    const nationProvs = getNationProvinces(state, nationId);
+    const nationFin = calculateNationFinances(state, nationId);
+    const army = getNationTotalArmy(state, nationId);
+    const unrest =
+      nationProvs.length > 0
+        ? Math.round(nationProvs.reduce((s, p) => s + p.unrest, 0) / nationProvs.length)
+        : 0;
+    const wars = state.wars.filter((w) => w.attackerId === nationId || w.defenderId === nationId);
+    const relation = !isPlayer ? getRelation(state, playerId, nationId) : null;
+    const warMe = !isPlayer ? findWarBetween(state, playerId, nationId) : undefined;
+    const pWars = state.wars.filter((w) => w.attackerId === playerId || w.defenderId === playerId);
+    const incoming = !isPlayer
+      ? state.incomingOffers.filter(
+          (o) => o.fromNationId === nationId && (o.toNationId ?? playerId) === playerId,
+        )
+      : [];
+    const res = !isPlayer && !warMe ? getNationResourceSummary(state, nationId) : null;
+    const buyable = !isPlayer && !warMe
+      ? nationProvs.filter((p) => !p.isCapital && p.controllerId === nationId).slice(0, 25)
+      : [];
+    return {
+      provs: nationProvs,
+      fin: nationFin,
+      totalArmy: army,
+      avgUnrest: unrest,
+      activeWars: wars,
+      rel: relation,
+      warWithMe: warMe,
+      playerWars: pWars,
+      incomingFromThis: incoming,
+      theirRes: res,
+      purchasable: buyable,
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state, stateVersion, nationId, playerId, isPlayer, Boolean(nation)]);
+
+  if (!nation) return null;
+
+  const { byId } = getWorldMap();
   const capitalName = byId[nation.capitalId]?.nameTr ?? nation.capitalId;
   const leaderName = leaderMeta.name || nation.leaderName || `${nation.name} Lideri`;
   const leaderTitle = leaderMeta.title || nation.leaderTitle || 'Devlet Lideri';
@@ -143,14 +204,6 @@ export const CountryInfoModal: React.FC<CountryInfoModalProps> = ({
     .map((w) => w[0]?.toUpperCase() ?? '')
     .join('');
 
-  const rel = !isPlayer ? getRelation(state, playerId, nationId) : null;
-  const warWithMe = !isPlayer ? findWarBetween(state, playerId, nationId) : undefined;
-  const playerWars = state.wars.filter((w) => w.attackerId === playerId || w.defenderId === playerId);
-  const incomingFromThis = !isPlayer
-    ? state.incomingOffers.filter(
-        (o) => o.fromNationId === nationId && (o.toNationId ?? playerId) === playerId,
-      )
-    : [];
   const hasSpy = (player?.spyTargetIds ?? []).includes(nationId);
 
   return (
@@ -619,8 +672,7 @@ export const CountryInfoModal: React.FC<CountryInfoModalProps> = ({
               )}
 
               {/* Strategic Resource Import from this Country */}
-              {sideTab !== 'overview' && !warWithMe && onResourceTrade && (() => {
-                const theirRes = getNationResourceSummary(state, nationId);
+              {sideTab !== 'overview' && !warWithMe && onResourceTrade && theirRes && (() => {
                 const avail = (['oil', 'iron', 'uranium', 'gold', 'grain', 'silk', 'timber'] as ResourceType[]).filter(
                   (r) => theirRes.effective[r] >= 1,
                 );
@@ -649,9 +701,7 @@ export const CountryInfoModal: React.FC<CountryInfoModalProps> = ({
               })()}
 
               {/* Alaska-Style Province Purchase */}
-              {sideTab !== 'overview' && !warWithMe && onPurchaseProvince && (() => {
-                const purchasable = provs.filter((p) => !p.isCapital && p.controllerId === nationId).slice(0, 25);
-                if (purchasable.length === 0) return null;
+              {sideTab !== 'overview' && !warWithMe && onPurchaseProvince && purchasable.length > 0 && (() => {
                 const chosenId = purchasable.some((p) => p.id === buyCityId) ? buyCityId : purchasable[0].id;
                 const evalRes = evaluateProvincePurchase(state, playerId, nationId, chosenId);
                 return (
@@ -690,4 +740,4 @@ export const CountryInfoModal: React.FC<CountryInfoModalProps> = ({
       </div>
     </aside>
   );
-};
+});

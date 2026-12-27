@@ -1,12 +1,19 @@
 import { angleDiff, clamp, dist, randRange, TAU } from '../../../engine/math';
 import { getBiomeById, getHeroById } from '../data';
+import { SpatialGrid2D } from '../spatialGrid';
 import type { BiomeId, HeroDefinition, HeroId } from '../types';
 import type {
   MpClientInput,
+  MpEnemySnap,
+  MpFxBurstSnap,
   MpMatchSummary,
   MpMode,
+  MpPlayerSnap,
+  MpProjSnap,
   MpQuickCard,
   MpRoomState,
+  MpRuneSnap,
+  MpSlashSnap,
   MpWorldSnapshot,
 } from './protocol';
 
@@ -77,6 +84,7 @@ interface MpEnemyRuntime {
   attackTimer: number;
   bossPhase: number;
   orbitCd: number;
+  dead?: boolean;
 }
 
 interface MpProjectileRuntime {
@@ -94,6 +102,7 @@ interface MpProjectileRuntime {
   pierce: number;
   hitIds: Set<string>;
   splashRadius?: number;
+  dead?: boolean;
 }
 
 interface MpSlashRuntime {
@@ -172,6 +181,10 @@ export class MultiplayerSimulation {
   ended = false;
   private nextId = 1;
   private onMatchEnd: (summary: MpMatchSummary) => void;
+
+  readonly enemyGrid = new SpatialGrid2D<MpEnemyRuntime>(112);
+  private inEnemyLoop = false;
+  private alivePlayersBuf: MpPlayerRuntime[] = [];
 
   constructor(room: MpRoomState, onMatchEnd: (summary: MpMatchSummary) => void) {
     this.mode = room.mode;
@@ -318,6 +331,7 @@ export class MultiplayerSimulation {
       return;
     }
 
+    this.rebuildEnemyGrid();
     this.updatePlayers(dt);
     this.updateProjectiles(dt);
     this.updateSlashes(dt);
@@ -328,6 +342,41 @@ export class MultiplayerSimulation {
     } else {
       this.updatePvpMode(dt);
     }
+  }
+
+  private rebuildEnemyGrid(): void {
+    this.enemyGrid.clear();
+    const list = this.enemies;
+    for (let i = 0; i < list.length; i++) {
+      const e = list[i];
+      if (!e.dead && e.hp > 0) this.enemyGrid.insert(e);
+    }
+  }
+
+  private compactEnemies(): void {
+    const arr = this.enemies;
+    let write = 0;
+    for (let i = 0; i < arr.length; i++) {
+      const e = arr[i];
+      if (!e.dead && e.hp > 0) {
+        if (write !== i) arr[write] = e;
+        write++;
+      }
+    }
+    arr.length = write;
+  }
+
+  private compactProjectiles(): void {
+    const arr = this.projectiles;
+    let write = 0;
+    for (let i = 0; i < arr.length; i++) {
+      const pr = arr[i];
+      if (!pr.dead) {
+        if (write !== i) arr[write] = pr;
+        write++;
+      }
+    }
+    arr.length = write;
   }
 
   private updatePlayers(dt: number): void {
@@ -441,12 +490,12 @@ export class MultiplayerSimulation {
             const a = p.orbitalAngle + (i / p.orbitalsCount) * TAU;
             const ox = p.x + Math.cos(a) * 95;
             const oy = p.y + Math.sin(a) * 95;
-            for (const e of [...this.enemies]) {
-              if (e.hp > 0 && e.orbitCd <= 0 && dist(ox, oy, e.x, e.y) <= 16 + e.radius) {
+            this.enemyGrid.forEachInRadius(ox, oy, 16, (e) => {
+              if (e.hp > 0 && !e.dead && e.orbitCd <= 0) {
                 e.orbitCd = 0.34;
                 this.damageEnemy(p, e, 24 * p.dmgMult);
               }
-            }
+            });
           }
         }
         if (p.auraLevel > 0) {
@@ -455,11 +504,11 @@ export class MultiplayerSimulation {
           if (p.auraTick <= 0) {
             p.auraTick = 0.36;
             const ar = 115 + p.auraLevel * 18;
-            for (const e of [...this.enemies]) {
-              if (e.hp > 0 && dist(p.x, p.y, e.x, e.y) <= ar + e.radius) {
+            this.enemyGrid.forEachInRadius(p.x, p.y, ar, (e) => {
+              if (e.hp > 0 && !e.dead) {
                 this.damageEnemy(p, e, (12 + p.auraLevel * 5) * p.dmgMult);
               }
-            }
+            });
           }
         }
       }
@@ -498,15 +547,15 @@ export class MultiplayerSimulation {
       });
 
       if (this.mode === 'coop') {
-        for (const e of [...this.enemies]) {
-          if (e.hp <= 0) continue;
+        this.enemyGrid.forEachInRadius(p.x, p.y, r, (e) => {
+          if (e.hp <= 0 || e.dead) return;
           const d = dist(p.x, p.y, e.x, e.y);
           const ang = Math.atan2(e.y - p.y, e.x - p.x);
-          if (d <= r + e.radius && (Math.abs(angleDiff(p.aimAngle, ang)) <= arc * 0.56 || d < 50)) {
+          if (Math.abs(angleDiff(p.aimAngle, ang)) <= arc * 0.56 || d < 50) {
             this.damageEnemy(p, e, dmg);
             if (p.berserkTimer > 0) p.hp = Math.min(p.maxHp, p.hp + 4);
           }
-        }
+        });
       } else {
         for (const target of this.players) {
           if (target.id === p.id || target.downed) continue;
@@ -585,11 +634,11 @@ export class MultiplayerSimulation {
       const rad = 225;
       this.addShockwave(p.x, p.y, rad, '#fbbf24', 0.42);
       if (this.mode === 'coop') {
-        for (const e of [...this.enemies]) {
-          if (e.hp > 0 && dist(p.x, p.y, e.x, e.y) <= rad + e.radius) {
+        this.enemyGrid.forEachInRadius(p.x, p.y, rad, (e) => {
+          if (e.hp > 0 && !e.dead) {
             this.damageEnemy(p, e, dmg * 2.6);
           }
-        }
+        });
       } else {
         for (const t of this.players) {
           if (t.id !== p.id && !t.downed && dist(p.x, p.y, t.x, t.y) <= rad + t.radius) {
@@ -650,25 +699,28 @@ export class MultiplayerSimulation {
     if (this.projectiles.length > 150) {
       this.projectiles.splice(0, this.projectiles.length - 150);
     }
-    const snap = [...this.projectiles];
-    for (const pr of snap) {
-      const idx = this.projectiles.indexOf(pr);
-      if (idx === -1) continue;
+    const projs = this.projectiles;
+    for (let i = projs.length - 1; i >= 0; i--) {
+      const pr = projs[i];
+      if (!pr || pr.dead) continue;
       pr.life -= dt;
       if (pr.life <= 0) {
-        this.projectiles.splice(idx, 1);
+        pr.dead = true;
         continue;
       }
       pr.x += pr.vx * dt;
       pr.y += pr.vy * dt;
 
       if (pr.ownerId === 'enemy') {
-        for (const p of this.players) {
+        for (let k = 0; k < this.players.length; k++) {
+          const p = this.players[k];
           if (p.downed) continue;
-          if (dist(pr.x, pr.y, p.x, p.y) <= pr.r + p.radius - 3) {
+          const dx = pr.x - p.x;
+          const dy = pr.y - p.y;
+          const hitR = pr.r + p.radius - 3;
+          if (dx * dx + dy * dy <= hitR * hitR) {
             this.damagePlayer(p, pr.damage, pr.x, pr.y, null);
-            const cur = this.projectiles.indexOf(pr);
-            if (cur !== -1) this.projectiles.splice(cur, 1);
+            pr.dead = true;
             break;
           }
         }
@@ -679,42 +731,45 @@ export class MultiplayerSimulation {
       if (!owner) continue;
 
       if (this.mode === 'coop') {
-        for (const e of [...this.enemies]) {
-          if (e.hp <= 0 || pr.hitIds.has(`e:${e.id}`)) continue;
-          if (dist(pr.x, pr.y, e.x, e.y) <= pr.r + e.radius) {
-            pr.hitIds.add(`e:${e.id}`);
-            this.damageEnemy(owner, e, pr.damage);
-            if (pr.splashRadius) {
-              this.addShockwave(pr.x, pr.y, pr.splashRadius, pr.color, 0.22);
-              for (const other of [...this.enemies]) {
-                if (other.hp > 0 && other.id !== e.id && dist(pr.x, pr.y, other.x, other.y) <= pr.splashRadius + other.radius) {
-                  this.damageEnemy(owner, other, pr.damage * 0.6);
-                }
+        this.enemyGrid.forEachInRadius(pr.x, pr.y, pr.r, (e) => {
+          if (pr.dead) return false;
+          if (e.hp <= 0 || e.dead || pr.hitIds.has(`e:${e.id}`)) return;
+          pr.hitIds.add(`e:${e.id}`);
+          this.damageEnemy(owner, e, pr.damage);
+          if (pr.splashRadius) {
+            this.addShockwave(pr.x, pr.y, pr.splashRadius, pr.color, 0.22);
+            this.enemyGrid.forEachInRadius(pr.x, pr.y, pr.splashRadius, (other) => {
+              if (other.hp > 0 && !other.dead && other.id !== e.id) {
+                this.damageEnemy(owner, other, pr.damage * 0.6);
               }
-            }
-            if (pr.pierce > 0) pr.pierce--;
-            else {
-              const cur = this.projectiles.indexOf(pr);
-              if (cur !== -1) this.projectiles.splice(cur, 1);
-              break;
-            }
+            });
           }
-        }
+          if (pr.pierce > 0) {
+            pr.pierce--;
+          } else {
+            pr.dead = true;
+            return false;
+          }
+        });
       } else {
         // PvP: damage opposing players!
-        for (const target of this.players) {
+        for (let k = 0; k < this.players.length; k++) {
+          const target = this.players[k];
           if (target.id === pr.ownerId || target.downed || pr.hitIds.has(target.id)) continue;
-          if (dist(pr.x, pr.y, target.x, target.y) <= pr.r + target.radius) {
+          const dx = pr.x - target.x;
+          const dy = pr.y - target.y;
+          const hitR = pr.r + target.radius;
+          if (dx * dx + dy * dy <= hitR * hitR) {
             pr.hitIds.add(target.id);
             this.damagePlayer(target, pr.damage, pr.x, pr.y, owner);
             if (pr.splashRadius) this.addShockwave(pr.x, pr.y, pr.splashRadius, pr.color, 0.22);
-            const cur = this.projectiles.indexOf(pr);
-            if (cur !== -1) this.projectiles.splice(cur, 1);
+            pr.dead = true;
             break;
           }
         }
       }
     }
+    this.compactProjectiles();
   }
 
   private updateCoopMode(dt: number): void {
@@ -743,17 +798,25 @@ export class MultiplayerSimulation {
       }
     }
 
-    // Update enemies
-    const alivePlayers = this.players.filter((p) => !p.downed);
-    for (const e of [...this.enemies]) {
-      if (e.hp <= 0) continue;
+    // Update enemies (reverse-index, zero array clone)
+    const alivePlayers = this.alivePlayersBuf;
+    alivePlayers.length = 0;
+    for (let i = 0; i < this.players.length; i++) {
+      if (!this.players[i].downed) alivePlayers.push(this.players[i]);
+    }
+    this.inEnemyLoop = true;
+    const list = this.enemies;
+    for (let i = list.length - 1; i >= 0; i--) {
+      const e = list[i];
+      if (!e || e.dead || e.hp <= 0) continue;
       if (e.hitFlash > 0) e.hitFlash = Math.max(0, e.hitFlash - dt * 6);
       if (e.orbitCd > 0) e.orbitCd = Math.max(0, e.orbitCd - dt);
 
       // Chase nearest alive player
       let target = alivePlayers[0];
       let bestD = Infinity;
-      for (const ap of alivePlayers) {
+      for (let k = 0; k < alivePlayers.length; k++) {
+        const ap = alivePlayers[k];
         const d = dist(e.x, e.y, ap.x, ap.y);
         if (d < bestD) {
           bestD = d;
@@ -798,6 +861,8 @@ export class MultiplayerSimulation {
         this.damagePlayer(target, e.damage, e.x, e.y, null);
       }
     }
+    this.inEnemyLoop = false;
+    this.compactEnemies();
 
     // Check wave clear
     if (this.waveToSpawn === 0 && this.enemies.length === 0) {
@@ -841,7 +906,7 @@ export class MultiplayerSimulation {
     }[kind];
 
     const hp = Math.round(specs.hp * wScale);
-    this.enemies.push({
+    const enemy: MpEnemyRuntime = {
       id: this.nextId++,
       kind,
       x,
@@ -860,12 +925,14 @@ export class MultiplayerSimulation {
       attackTimer: randRange(1.8, 3.0),
       bossPhase: 1,
       orbitCd: 0,
-    });
+    };
+    this.enemies.push(enemy);
+    this.enemyGrid.insert(enemy);
   }
 
   private spawnBoss(w: number, pMult: number): void {
     const bossHp = Math.round((1900 + w * 220) * pMult);
-    this.enemies.push({
+    const boss: MpEnemyRuntime = {
       id: this.nextId++,
       kind: 'boss',
       name: w >= 10 ? 'AZRATH' : 'MALAKOR',
@@ -886,11 +953,13 @@ export class MultiplayerSimulation {
       attackTimer: 2.0,
       bossPhase: 1,
       orbitCd: 0,
-    });
+    };
+    this.enemies.push(boss);
+    this.enemyGrid.insert(boss);
   }
 
   private damageEnemy(attacker: MpPlayerRuntime, e: MpEnemyRuntime, rawDmg: number): void {
-    if (e.hp <= 0) return;
+    if (e.hp <= 0 || e.dead) return;
     const isCrit = Math.random() < clamp(attacker.hero.stats.critChance + attacker.critBonus, 0, 0.9);
     const dmg = Math.max(1, Math.round(rawDmg * (isCrit ? 1.85 : 1)));
     e.hp -= dmg;
@@ -898,8 +967,16 @@ export class MultiplayerSimulation {
     attacker.damageDealt += dmg;
 
     if (e.hp <= 0) {
-      const idx = this.enemies.indexOf(e);
-      if (idx !== -1) this.enemies.splice(idx, 1);
+      e.hp = 0;
+      e.dead = true;
+      if (!this.inEnemyLoop) {
+        const idx = this.enemies.indexOf(e);
+        if (idx !== -1) {
+          const last = this.enemies.length - 1;
+          if (idx !== last) this.enemies[idx] = this.enemies[last];
+          this.enemies.pop();
+        }
+      }
       attacker.kills++;
       this.addShockwave(e.x, e.y, e.kind === 'boss' ? 280 : 65, e.color, 0.35);
 
@@ -917,7 +994,11 @@ export class MultiplayerSimulation {
 
       if (e.kind === 'boss') {
         this.waveToSpawn = 0;
-        this.enemies = [];
+        for (let m = this.enemies.length - 1; m >= 0; m--) {
+          this.enemies[m].hp = 0;
+          this.enemies[m].dead = true;
+        }
+        if (!this.inEnemyLoop) this.enemies.length = 0;
       }
     }
   }
@@ -1133,6 +1214,202 @@ export class MultiplayerSimulation {
       })),
     };
     this.onMatchEnd(summary);
+  }
+
+  /**
+   * Populates a preallocated snapshot object in-place for zero-GC 60 FPS Host rendering
+   * without creating a throwaway network snapshot every frame.
+   */
+  populateRenderSnapshot(target: MpWorldSnapshot): MpWorldSnapshot {
+    target.mode = this.mode;
+    target.biomeId = this.biomeId;
+    target.arenaRadius = this.arenaRadius;
+    target.elapsed = this.elapsed;
+    target.wave = this.wave;
+    target.totalWaves = this.totalWaves;
+    target.waveRemaining = this.waveToSpawn + this.enemies.length;
+    target.pvpRound = this.pvpRound;
+    target.pvpMaxRounds = this.pvpMaxRounds;
+    target.banner = this.banner;
+    target.bannerSub = this.bannerSub;
+
+    const pOut = target.players;
+    for (let i = 0; i < this.players.length; i++) {
+      const p = this.players[i];
+      let slot: MpPlayerSnap | undefined = pOut[i];
+      if (!slot) {
+        slot = {
+          id: p.id,
+          name: p.name,
+          heroId: p.hero.id,
+          color: p.hero.color,
+          x: 0,
+          y: 0,
+          aimAngle: 0,
+          hp: 0,
+          maxHp: 0,
+          shield: 0,
+          downed: false,
+          reviveProgress: 0,
+          dashRatio: 1,
+          activeRatio: 1,
+          activeCooldownSec: 0,
+          berserk: false,
+          furyTimer: 0,
+          kills: 0,
+          damageDealt: 0,
+          roundWins: 0,
+          level: 1,
+          xpRatio: 0,
+          pendingCards: p.pendingCards,
+          orbitalsCount: 0,
+          orbitalAngle: 0,
+          auraRadius: 0,
+        };
+        pOut[i] = slot;
+      }
+      slot.id = p.id;
+      slot.name = p.name;
+      slot.heroId = p.hero.id;
+      slot.color = p.hero.color;
+      slot.x = p.x;
+      slot.y = p.y;
+      slot.aimAngle = p.aimAngle;
+      slot.hp = Math.ceil(p.hp);
+      slot.maxHp = Math.ceil(p.maxHp);
+      slot.shield = Math.ceil(p.shield);
+      slot.downed = p.downed;
+      slot.reviveProgress = p.reviveProgress;
+      slot.dashRatio = clamp(1 - p.dashCooldown / p.dashMaxCooldown, 0, 1);
+      slot.activeRatio = clamp(1 - p.activeCooldown / p.activeMaxCooldown, 0, 1);
+      slot.activeCooldownSec = p.activeCooldown;
+      slot.berserk = p.berserkTimer > 0;
+      slot.furyTimer = p.furyTimer;
+      slot.kills = p.kills;
+      slot.damageDealt = p.damageDealt;
+      slot.roundWins = p.roundWins;
+      slot.level = p.level;
+      slot.xpRatio = clamp(p.xp / Math.max(1, p.xpToNext), 0, 1);
+      slot.pendingCards = p.pendingCards;
+      slot.orbitalsCount = p.orbitalsCount;
+      slot.orbitalAngle = p.orbitalAngle;
+      slot.auraRadius = p.auraLevel > 0 ? 115 + p.auraLevel * 18 : 0;
+    }
+    pOut.length = this.players.length;
+
+    const eOut = target.enemies;
+    let eWrite = 0;
+    for (let i = 0; i < this.enemies.length; i++) {
+      const e = this.enemies[i];
+      if (e.dead || e.hp <= 0) continue;
+      let slot: MpEnemySnap | undefined = eOut[eWrite];
+      if (!slot) {
+        slot = {
+          id: e.id,
+          kind: e.kind,
+          name: e.name,
+          title: e.title,
+          x: 0,
+          y: 0,
+          radius: 0,
+          hp: 0,
+          maxHp: 0,
+          color: e.color,
+          coreColor: e.coreColor,
+          hitFlash: false,
+          bossPhase: 1,
+        };
+        eOut[eWrite] = slot;
+      }
+      slot.id = e.id;
+      slot.kind = e.kind;
+      slot.name = e.name;
+      slot.title = e.title;
+      slot.x = e.x;
+      slot.y = e.y;
+      slot.radius = e.radius;
+      slot.hp = Math.ceil(e.hp);
+      slot.maxHp = Math.ceil(e.maxHp);
+      slot.color = e.color;
+      slot.coreColor = e.coreColor;
+      slot.hitFlash = e.hitFlash > 0.25;
+      slot.bossPhase = e.bossPhase;
+      eWrite++;
+    }
+    eOut.length = eWrite;
+
+    const prOut = target.projectiles;
+    let prWrite = 0;
+    for (let i = 0; i < this.projectiles.length; i++) {
+      const pr = this.projectiles[i];
+      if (pr.dead) continue;
+      let slot: MpProjSnap | undefined = prOut[prWrite];
+      if (!slot) {
+        slot = { x: 0, y: 0, vx: 0, vy: 0, r: 0, color: '', core: '', ownerId: '' };
+        prOut[prWrite] = slot;
+      }
+      slot.x = pr.x;
+      slot.y = pr.y;
+      slot.vx = pr.vx;
+      slot.vy = pr.vy;
+      slot.r = pr.r;
+      slot.color = pr.color;
+      slot.core = pr.core;
+      slot.ownerId = pr.ownerId;
+      prWrite++;
+    }
+    prOut.length = prWrite;
+
+    const sOut = target.slashes;
+    for (let i = 0; i < this.slashes.length; i++) {
+      const s = this.slashes[i];
+      let slot: MpSlashSnap | undefined = sOut[i];
+      if (!slot) {
+        slot = { x: 0, y: 0, angle: 0, arc: 0, r: 0, color: '', ratio: 0 };
+        sOut[i] = slot;
+      }
+      slot.x = s.x;
+      slot.y = s.y;
+      slot.angle = s.angle;
+      slot.arc = s.arc;
+      slot.r = s.r;
+      slot.color = s.color;
+      slot.ratio = clamp(s.life / s.maxLife, 0, 1);
+    }
+    sOut.length = this.slashes.length;
+
+    const rOut = target.runes;
+    for (let i = 0; i < this.runes.length; i++) {
+      const r = this.runes[i];
+      let slot: MpRuneSnap | undefined = rOut[i];
+      if (!slot) {
+        slot = { id: r.id, x: 0, y: 0, kind: r.kind };
+        rOut[i] = slot;
+      }
+      slot.id = r.id;
+      slot.x = r.x;
+      slot.y = r.y;
+      slot.kind = r.kind;
+    }
+    rOut.length = this.runes.length;
+
+    const swOut = target.shockwaves;
+    for (let i = 0; i < this.shockwaves.length; i++) {
+      const s = this.shockwaves[i];
+      let slot: MpFxBurstSnap | undefined = swOut[i];
+      if (!slot) {
+        slot = { x: 0, y: 0, r: 0, color: '', ratio: 0 };
+        swOut[i] = slot;
+      }
+      slot.x = s.x;
+      slot.y = s.y;
+      slot.r = s.r;
+      slot.color = s.color;
+      slot.ratio = clamp(s.life / s.maxLife, 0, 1);
+    }
+    swOut.length = this.shockwaves.length;
+
+    return target;
   }
 
   createSnapshot(): MpWorldSnapshot {

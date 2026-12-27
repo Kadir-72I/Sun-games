@@ -20,6 +20,7 @@ import {
 import { MpReconnectBanner } from '../../components/MpReconnectBanner';
 import { MpPingBadge } from '../../components/MpRoomTools';
 import { coreAudio } from '../../engine/audio';
+import { getRecommended2dDpr } from '../../engine/gpuPerf';
 import { SnapshotInterpolator } from '../../engine/mpNet';
 import { loadMpProfile, reportMpMatchResult } from '../../engine/mpProfile';
 import { consumePendingInvite, type MpChatMessage } from '../../engine/mpUtils';
@@ -152,6 +153,104 @@ const ACTION_TONE_STYLES: Record<
   },
 };
 
+/** Static HUD icon elements so React.memo on TacticalActionButton never invalidates on icon prop */
+const ICON_SHIELD = <Shield className="h-6 w-6" />;
+const ICON_CROSSHAIR = <Crosshair className="h-6 w-6" />;
+const ICON_ACTIVITY = <Activity className="h-5 w-5" />;
+const ICON_SPARKLES = <Sparkles className="h-5 w-5" />;
+const ICON_SABOTAGE = <ShieldAlert className="h-5 w-5" />;
+const ICON_WIND = <Wind className="h-5 w-5" />;
+const ICON_SKULL = <Skull className="h-6 w-6" />;
+const ICON_MAP = <MapIcon className="h-5 w-5" />;
+const ICON_MEGAPHONE = <Megaphone className="h-6 w-6" />;
+const ICON_CAMERA = <Camera className="h-6 w-6" />;
+const ICON_WRENCH = <Wrench className="h-6 w-6" />;
+
+/** Returns true when a state delta requires an immediate React HUD sync (bypassing ~10-11 Hz throttle) */
+function shouldForceUiSync(prev: PublicAmongView | null, next: PublicAmongView): boolean {
+  if (!prev) return true;
+  if (prev.phase !== next.phase) return true;
+  if (prev.commsSabotaged !== next.commsSabotaged) return true;
+  if (prev.totalTasksCompleted !== next.totalTasksCompleted) return true;
+  if (prev.totalTasksCount !== next.totalTasksCount) return true;
+  if (prev.bodies.length !== next.bodies.length) return true;
+  if (prev.killEvent?.id !== next.killEvent?.id) return true;
+
+  // Immediate sync on any new network event (SFX/toast/achievement/chat/vote)
+  if (prev.events.length !== next.events.length) return true;
+  if (
+    prev.events.length > 0 &&
+    prev.events[prev.events.length - 1].id !== next.events[next.events.length - 1].id
+  ) {
+    return true;
+  }
+
+  // Sabotage start/stop/panel progress/light switch/reactor hold changes
+  const pSab = prev.sabotage;
+  const nSab = next.sabotage;
+  if (Boolean(pSab) !== Boolean(nSab)) return true;
+  if (pSab && nSab) {
+    if (pSab.kind !== nSab.kind) return true;
+    if (pSab.fixedPanels.length !== nSab.fixedPanels.length) return true;
+    if (pSab.kind === 'lights') {
+      for (let i = 0; i < 5; i++) {
+        if (pSab.lightSwitches[i] !== nSab.lightSwitches[i]) return true;
+      }
+    } else if (pSab.kind === 'reactor') {
+      const pTop = pSab.holdingReactorPanels?.panel_reactor_top?.length ?? 0;
+      const nTop = nSab.holdingReactorPanels?.panel_reactor_top?.length ?? 0;
+      const pBot = pSab.holdingReactorPanels?.panel_reactor_bot?.length ?? 0;
+      const nBot = nSab.holdingReactorPanels?.panel_reactor_bot?.length ?? 0;
+      if (pTop !== nTop || pBot !== nBot) return true;
+    }
+  }
+
+  // Meeting state transitions & chat/vote reveals
+  const pMeet = prev.meeting;
+  const nMeet = next.meeting;
+  if (Boolean(pMeet) !== Boolean(nMeet)) return true;
+  if (pMeet && nMeet) {
+    if (
+      pMeet.startedAt !== nMeet.startedAt ||
+      pMeet.chat.length !== nMeet.chat.length ||
+      pMeet.voteRevealStartedAt !== nMeet.voteRevealStartedAt ||
+      pMeet.resolved !== nMeet.resolved
+    ) {
+      return true;
+    }
+  }
+
+  // Alive count or local player vent/death state change
+  let prevAlive = 0;
+  let nextAlive = 0;
+  let prevMeVent: string | null = null;
+  let nextMeVent: string | null = null;
+  for (let i = 0; i < prev.actors.length; i++) {
+    const a = prev.actors[i];
+    if (a.alive) prevAlive += 1;
+    if (a.id === prev.myId) prevMeVent = a.inVentId;
+  }
+  for (let i = 0; i < next.actors.length; i++) {
+    const a = next.actors[i];
+    if (a.alive) nextAlive += 1;
+    if (a.id === next.myId) nextMeVent = a.inVentId;
+  }
+  if (prevAlive !== nextAlive || prevMeVent !== nextMeVent) return true;
+
+  // Local player task completion count change
+  let prevMyDone = 0;
+  let nextMyDone = 0;
+  for (let i = 0; i < prev.myTasks.length; i++) {
+    if (prev.myTasks[i].completed) prevMyDone += 1;
+  }
+  for (let i = 0; i < next.myTasks.length; i++) {
+    if (next.myTasks[i].completed) nextMyDone += 1;
+  }
+  if (prevMyDone !== nextMyDone) return true;
+
+  return false;
+}
+
 /** Circular Ergonomic Tactical Action Button with Radial SVG Cooldown Ring & Corner Keycap */
 const TacticalActionButton: React.FC<{
   label: string;
@@ -164,7 +263,7 @@ const TacticalActionButton: React.FC<{
   tone: ActionButtonTone;
   size?: 'md' | 'lg';
   onClick: () => void;
-}> = ({
+}> = React.memo(({
   label,
   keyBadge,
   subLabel,
@@ -242,7 +341,174 @@ const TacticalActionButton: React.FC<{
       </span>
     </button>
   );
-};
+});
+
+const HudTaskProgressCard = React.memo<{
+  commsSabotaged: boolean;
+  taskPct: number;
+}>(({ commsSabotaged, taskPct }) => (
+  <div className="rounded-xl border border-slate-400/20 bg-[#0B1220]/94 px-3 py-2 shadow-[0_8px_24px_rgba(0,0,0,0.4)]">
+    <div className="mb-1.5 flex items-center justify-between font-mono text-[10px] font-black uppercase tracking-wider">
+      <span className={commsSabotaged ? 'text-rose-400' : 'text-slate-300'}>
+        {commsSabotaged ? 'İLETİŞİM KESİLDİ' : 'TOPLAM GÖREV'}
+      </span>
+      <span
+        className={`tabular-nums ${
+          commsSabotaged ? 'text-rose-400 animate-pulse' : 'text-emerald-400'
+        }`}
+      >
+        {commsSabotaged ? 'SİNYAL YOK' : `%${taskPct}`}
+      </span>
+    </div>
+    <div className="relative h-2.5 w-full overflow-hidden rounded-full border border-slate-700/80 bg-[#060b14]">
+      {commsSabotaged ? (
+        <div className="h-full w-full bg-rose-600/65 animate-pulse" />
+      ) : (
+        <div
+          className="h-full bg-gradient-to-r from-emerald-600 via-emerald-400 to-teal-300 transition-all duration-300"
+          style={{ width: `${taskPct}%` }}
+        />
+      )}
+      <div className="pointer-events-none absolute inset-0 flex justify-evenly">
+        {[0, 1, 2, 3, 4, 5, 6].map((i) => (
+          <span key={i} className="h-full w-px bg-[#0B1220]/65" />
+        ))}
+      </div>
+    </div>
+  </div>
+));
+
+const HudTaskListPanel = React.memo<{
+  commsSabotaged: boolean;
+  myTeam: PublicAmongView['myTeam'];
+  myTasks: TaskInstance[];
+  myDoneTasks: number;
+  tasksCollapsed: boolean;
+  sabotageTaskLine: string | null;
+  onToggleCollapse: () => void;
+}>(({
+  commsSabotaged,
+  myTeam,
+  myTasks,
+  myDoneTasks,
+  tasksCollapsed,
+  sabotageTaskLine,
+  onToggleCollapse,
+}) => (
+  <div className="overflow-hidden rounded-xl border border-slate-400/20 bg-[#0B1220]/94 shadow-[0_8px_24px_rgba(0,0,0,0.4)]">
+    <button
+      type="button"
+      onClick={onToggleCollapse}
+      className="flex w-full items-center justify-between px-3 py-2 font-mono text-[10px] font-black uppercase tracking-wider text-slate-200 hover:bg-white/[0.04] cursor-pointer"
+    >
+      <span className="truncate tabular-nums">
+        {commsSabotaged
+          ? 'SİNYAL YOK'
+          : myTeam === 'crew'
+            ? `GÖREVLER (${myDoneTasks}/${myTasks.length})`
+            : myTeam === 'neutral'
+              ? 'SAHTE GÖREVLER (KENDİNİ ATTIR)'
+              : 'SAHTE GÖREV LİSTESİ'}
+      </span>
+      {tasksCollapsed ? (
+        <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+      ) : (
+        <ChevronUp className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+      )}
+    </button>
+
+    {!tasksCollapsed && (
+      <div className="border-t border-slate-400/12">
+        {sabotageTaskLine && (
+          <div className="border-b border-rose-500/30 bg-rose-950/55 px-3 py-2 font-mono text-[10px] font-bold text-rose-200 animate-pulse">
+            {sabotageTaskLine}
+          </div>
+        )}
+        {commsSabotaged ? (
+          <div className="px-3 py-2.5 font-mono text-[10px] font-semibold text-rose-300/90">
+            Görev listesi için Yönetim odasındaki radyoyu hizala.
+          </div>
+        ) : (
+          <ul className="space-y-1.5 px-3 py-2 text-[11px]">
+            {myTasks.map((t) => {
+              const roomLabel = ROOM_BY_ID[t.roomId]?.name ?? '';
+              const showRoom =
+                roomLabel && !t.title.toLowerCase().includes(roomLabel.toLowerCase());
+              return (
+                <li
+                  key={t.id}
+                  className={`flex items-start gap-1.5 leading-snug ${
+                    t.completed ? 'text-emerald-400/80' : 'text-slate-100'
+                  }`}
+                >
+                  <span
+                    className={`mt-0.5 shrink-0 font-mono text-[10px] font-black ${
+                      t.completed ? 'text-emerald-400' : 'text-slate-500'
+                    }`}
+                  >
+                    {t.completed ? '✓' : '•'}
+                  </span>
+                  <span className={`truncate ${t.completed ? 'line-through' : ''}`}>
+                    {t.title}
+                    {showRoom && <span className="text-slate-400"> — {roomLabel}</span>}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+    )}
+  </div>
+));
+
+const HudTelemetryPill = React.memo<{
+  sabotageHeadline: string | null;
+  elapsedMins: string;
+  elapsedSecs: string;
+  aliveCount: number;
+  currentRoomName: string;
+  roleToast: string | null;
+  taskDoneBanner: string | null;
+}>(({
+  sabotageHeadline,
+  elapsedMins,
+  elapsedSecs,
+  aliveCount,
+  currentRoomName,
+  roleToast,
+  taskDoneBanner,
+}) => (
+  <div className="hidden md:flex flex-col items-center gap-1.5">
+    {sabotageHeadline ? (
+      <div className="rounded-xl border border-rose-500/65 bg-[#1b0910]/95 px-4 py-1.5 font-mono text-xs font-black tracking-wide text-rose-100 shadow-[0_0_20px_rgba(239,68,68,0.35)] animate-pulse tabular-nums">
+        {sabotageHeadline}
+      </div>
+    ) : (
+      <div className="flex items-center gap-2.5 rounded-xl border border-slate-400/20 bg-[#0B1220]/94 px-4 py-1.5 font-mono text-[11px] font-bold text-slate-200 shadow-[0_8px_24px_rgba(0,0,0,0.4)] tabular-nums">
+        <span className="font-black text-white">
+          {elapsedMins}:{elapsedSecs}
+        </span>
+        <span className="text-slate-600">•</span>
+        <span className="text-slate-300">{aliveCount} OYUNCU HAYATTA</span>
+        <span className="text-slate-600">•</span>
+        <span className="text-cyan-300">{currentRoomName}</span>
+      </div>
+    )}
+
+    {roleToast && (
+      <div className="rounded-xl border border-cyan-400/60 bg-[#071926]/95 px-4 py-1.5 text-center font-mono text-[11px] font-black tracking-wide text-cyan-200 shadow-[0_0_18px_rgba(34,211,238,0.3)]">
+        {roleToast}
+      </div>
+    )}
+
+    {taskDoneBanner && (
+      <div className="rounded-xl border border-emerald-400/60 bg-[#061c14]/95 px-4 py-1.5 text-center font-mono text-[11px] font-black tracking-wide text-emerald-300 shadow-[0_0_18px_rgba(16,185,129,0.3)]">
+        {taskDoneBanner}
+      </div>
+    )}
+  </div>
+));
 
 export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) => {
   const { notifyRoomReady } = useParty();
@@ -304,6 +570,7 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
   const partyNotifiedCodeRef = useRef<string | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const canvasSizeRef = useRef({ width: 0, height: 0 });
   const simRef = useRef<AmongSunSimulation | null>(null);
   const localIdRef = useRef('local_player');
   const mpClientRef = useRef<AmongMpClient | null>(null);
@@ -311,16 +578,92 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
   const mpPlayerIdRef = useRef('');
   const isMpMatchRef = useRef(false);
   const viewRef = useRef<PublicAmongView | null>(null);
+  const lastUiViewRef = useRef<PublicAmongView | null>(null);
+  const lastGuestUiSyncRef = useRef<number>(0);
   const keysRef = useRef<Set<string>>(new Set());
   const lastMoveSentRef = useRef({ vx: 0, vy: 0, at: 0 });
   const prevPhaseRef = useRef<string>('');
   const matchRecordedRef = useRef(false);
   const lastSoloSettingsRef = useRef<AmongMatchSettings>(DEFAULT_AMONG_SETTINGS);
+  const saveRef = useRef<AmongSaveData>(save);
+  const playTimeStartMsRef = useRef<number | null>(null);
+  const pendingPlaySecRef = useRef<number>(0);
+  const timeoutsRef = useRef<Set<number>>(new Set());
+  const mountedRef = useRef(true);
+
+  const modalFlagsRef = useRef({
+    openTask,
+    openSabotagePanelId,
+    showCameras,
+    showAdminMap,
+    showVitals,
+    showSabotageMenu,
+    showShapeshift,
+    mpIsSpectator,
+  });
+  modalFlagsRef.current = {
+    openTask,
+    openSabotagePanelId,
+    showCameras,
+    showAdminMap,
+    showVitals,
+    showSabotageMenu,
+    showShapeshift,
+    mpIsSpectator,
+  };
 
   mpRoomRef.current = mpRoom;
   mpPlayerIdRef.current = mpPlayerId;
   isMpMatchRef.current = isMpMatch;
-  viewRef.current = view;
+  saveRef.current = save;
+
+  const scheduleTimeout = useCallback((fn: () => void, ms: number) => {
+    const id = window.setTimeout(() => {
+      timeoutsRef.current.delete(id);
+      if (mountedRef.current) fn();
+    }, ms);
+    timeoutsRef.current.add(id);
+    return id;
+  }, []);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    const timers = timeoutsRef.current;
+    return () => {
+      mountedRef.current = false;
+      timers.forEach((id) => window.clearTimeout(id));
+      timers.clear();
+    };
+  }, []);
+
+  const collectPendingPlaySec = useCallback(() => {
+    if (playTimeStartMsRef.current === null) return;
+    const now = performance.now();
+    const wholeSec = Math.floor((now - playTimeStartMsRef.current) / 1000);
+    if (wholeSec > 0) {
+      pendingPlaySecRef.current += wholeSec;
+      playTimeStartMsRef.current += wholeSec * 1000;
+    }
+  }, []);
+
+  const flushPlayTime = useCallback(
+    (syncReactState: boolean) => {
+      collectPendingPlaySec();
+      const delta = pendingPlaySecRef.current;
+      if (delta <= 0) return;
+      pendingPlaySecRef.current = 0;
+      const updated: AmongSaveData = {
+        ...saveRef.current,
+        playTimeSeconds: saveRef.current.playTimeSeconds + delta,
+      };
+      saveRef.current = updated;
+      saveAmongData(updated);
+      if (syncReactState && mountedRef.current) {
+        setSave(updated);
+      }
+    },
+    [collectPendingPlaySec],
+  );
 
   const closeAllPanels = useCallback(() => {
     setOpenTask(null);
@@ -342,8 +685,15 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
 
   const recordStatPatch = useCallback(
     (updater: (prev: AmongSaveData) => { next: AmongSaveData; extraAchievements?: string[] }) => {
+      collectPendingPlaySec();
+      const pendingPlayDelta = pendingPlaySecRef.current;
+      pendingPlaySecRef.current = 0;
       setSave((prev) => {
-        const { next, extraAchievements = [] } = updater(prev);
+        const basePrev =
+          pendingPlayDelta > 0
+            ? { ...prev, playTimeSeconds: prev.playTimeSeconds + pendingPlayDelta }
+            : prev;
+        const { next, extraAchievements = [] } = updater(basePrev);
         const candidates = [...extraAchievements];
         if (next.crewWins >= 1) candidates.push('first_crew_win');
         if (next.impostorWins >= 1) candidates.push('first_imp_win');
@@ -363,11 +713,12 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
         if (unlocked.length > 0) {
           setNewlyUnlocked((old) => Array.from(new Set([...old, ...unlocked])));
         }
+        saveRef.current = withAch;
         saveAmongData(withAch);
         return withAch;
       });
     },
-    [],
+    [collectPendingPlaySec],
   );
 
   const buildSimulationHooks = useCallback(
@@ -451,11 +802,11 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
         if (actorId === myId) {
           amongAudio.playGuardianAwaken();
           setRoleToast('👼 KORUYUCU MELEK UYANDI! [C] tuşuyla canlı bir oyuncuya 10sn kalkan ver!');
-          window.setTimeout(() => setRoleToast(null), 5000);
+          scheduleTimeout(() => setRoleToast(null), 5000);
         }
       },
     }),
-    [recordStatPatch],
+    [recordStatPatch, scheduleTimeout],
   );
 
   const startSoloMatch = useCallback(
@@ -486,7 +837,11 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
       });
       petTrackerRef.current.reset();
       simRef.current = sim;
-      setView(sim.buildViewForPlayer('local_player', false));
+      const initialView = sim.buildViewForPlayer('local_player', false);
+      viewRef.current = initialView;
+      lastUiViewRef.current = initialView;
+      lastGuestUiSyncRef.current = 0;
+      setView(initialView);
       setScreen('game');
       amongAudio.playShhh();
     },
@@ -517,7 +872,7 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
       onHostMigrated: (newHostId, newHostName, room, checkpoint) => {
         setMpRoom(room);
         setMpHostMigratedName(newHostName);
-        window.setTimeout(() => setMpHostMigratedName(null), 4500);
+        scheduleTimeout(() => setMpHostMigratedName(null), 4500);
         const myPid = mpPlayerIdRef.current;
         if (room.inGame && newHostId === myPid) {
           if (checkpoint) {
@@ -532,13 +887,16 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
             localIdRef.current = myPid;
             const fresh = restored.buildViewForPlayer(myPid, false);
             viewRef.current = fresh;
+            lastUiViewRef.current = fresh;
             setView(fresh);
             setRoleToast('👑 Yeni oda kurucusu sensin — maç kesintisiz devralındı!');
-            window.setTimeout(() => setRoleToast(null), 4000);
+            scheduleTimeout(() => setRoleToast(null), 4000);
           } else {
             simRef.current = null;
             mpClientRef.current?.returnLobby();
             setIsMpMatch(false);
+            viewRef.current = null;
+            lastUiViewRef.current = null;
             setView(null);
             setScreen('dropship');
             setMpError('Önceki kurucu bağlantı koptuğu için maç Dropship lobisine döndürüldü.');
@@ -646,12 +1004,20 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
           });
           petTrackerRef.current.reset();
           simRef.current = sim;
-          setView(sim.buildViewForPlayer(myPid, false));
+          const initialView = sim.buildViewForPlayer(myPid, false);
+          viewRef.current = initialView;
+          lastUiViewRef.current = initialView;
+          lastGuestUiSyncRef.current = 0;
+          setView(initialView);
           setScreen('game');
           amongAudio.playShhh();
         } else {
           petTrackerRef.current.reset();
           simRef.current = null;
+          viewRef.current = null;
+          lastUiViewRef.current = null;
+          lastGuestUiSyncRef.current = 0;
+          setView(null);
           setScreen('game');
           amongAudio.playShhh();
         }
@@ -661,7 +1027,16 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
       },
       onHostView: (remoteView) => {
         actorInterpRef.current.push(remoteView.actors);
-        setView(remoteView);
+        viewRef.current = remoteView;
+        const now = performance.now();
+        if (
+          shouldForceUiSync(lastUiViewRef.current, remoteView) ||
+          now - lastGuestUiSyncRef.current >= 95
+        ) {
+          lastGuestUiSyncRef.current = now;
+          lastUiViewRef.current = remoteView;
+          setView(remoteView);
+        }
       },
       onDropshipPose: (pose) => {
         remoteDropshipPosesRef.current[pose.playerId] = pose;
@@ -703,7 +1078,7 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
       amongAudio.dispose();
       client.disconnect();
     };
-  }, [buildSimulationHooks, closeAllPanels, notifyRoomReady]);
+  }, [buildSimulationHooks, closeAllPanels, notifyRoomReady, scheduleTimeout]);
 
   // Process sequential network events (Guest SFX + Guest Cloud Stats/Achievements + Nearby Distance SFX!)
   useEffect(() => {
@@ -793,7 +1168,7 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
         if (ev.actorId === view.myId) {
           amongAudio.playGuardianAwaken();
           setRoleToast('👼 KORUYUCU MELEK UYANDI! [C] tuşuyla canlı bir oyuncuya 10sn kalkan ver!');
-          window.setTimeout(() => setRoleToast(null), 5000);
+          scheduleTimeout(() => setRoleToast(null), 5000);
         }
       } else if (ev.kind === 'sabotage_start') {
         amongAudio.playSabotageAlert((ev.meta as SabotageKind) || undefined);
@@ -820,7 +1195,7 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
         }
       }
     }
-  }, [view, recordStatPatch]);
+  }, [view, recordStatPatch, scheduleTimeout]);
 
   // Trigger Authentic Kill / Death Cutscene Overlay whenever YOU kill or get killed!
   useEffect(() => {
@@ -982,18 +1357,33 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
     dispatchAction,
   ]);
 
-  // Active play time counter
+  // Active play time RAM accumulation — flushed ONLY on match end, meaningful stat change, unmount, visibilitychange(hidden) & pagehide!
   useEffect(() => {
     if (screen !== 'game') return;
-    const iv = window.setInterval(() => {
-      setSave((prev) => {
-        const next = { ...prev, playTimeSeconds: prev.playTimeSeconds + 5 };
-        saveAmongData(next);
-        return next;
-      });
-    }, 5000);
-    return () => window.clearInterval(iv);
-  }, [screen]);
+    playTimeStartMsRef.current = document.hidden ? null : performance.now();
+
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        flushPlayTime(true);
+        playTimeStartMsRef.current = null;
+      } else {
+        playTimeStartMsRef.current = performance.now();
+      }
+    };
+    const onPageHide = () => {
+      flushPlayTime(false);
+      playTimeStartMsRef.current = null;
+    };
+
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('pagehide', onPageHide);
+      flushPlayTime(true);
+      playTimeStartMsRef.current = null;
+    };
+  }, [screen, flushPlayTime]);
 
   // === CENTRALIZED HYBRID MP3 MUSIC STATE & SMART CROSSFADE ===
   const viewPhase = view?.phase ?? null;
@@ -1087,14 +1477,53 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
     return () => amongAudio.setDuckChannel('task_modal', null, 350);
   }, [isTaskConsoleOpen]);
 
-  // Release ~18 MB offscreen ship canvas cache when leaving AMONG SUN -> portal
+  // Release ~18 MB offscreen ship canvas & sprite caches when leaving AMONG SUN -> portal
   useEffect(() => {
     return () => {
       resetStaticShipCache();
     };
   }, []);
 
-  // Main 60 FPS Simulation + Render + 30 Hz MP Broadcast + Failover Checkpoint + Live Footsteps & Music
+  // Track canvas CSS dimensions via ResizeObserver (eliminates per-frame getBoundingClientRect!)
+  const hasView = Boolean(view);
+  useEffect(() => {
+    if (screen !== 'game' || !hasView) return;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    const syncSize = () => {
+      const w = canvas.clientWidth || window.innerWidth;
+      const h = canvas.clientHeight || window.innerHeight;
+      if (w > 0 && h > 0) {
+        canvasSizeRef.current = { width: w, height: h };
+      }
+    };
+    syncSize();
+
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver((entries) => {
+        const entry = entries[0];
+        if (entry) {
+          const { width, height } = entry.contentRect;
+          if (width > 0 && height > 0) {
+            canvasSizeRef.current = { width, height };
+            return;
+          }
+        }
+        syncSize();
+      });
+      ro.observe(canvas);
+    }
+    window.addEventListener('resize', syncSize);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', syncSize);
+    };
+  }, [screen, hasView]);
+
+  // Main 60 FPS Simulation + Render + 20 Hz MP Broadcast + Failover Checkpoint + Live Footsteps & Music
+  // Strictly depends ONLY on [screen] so toggling modals NEVER tears down RAF or kills audio!
   useEffect(() => {
     if (screen !== 'game') return;
     let rafId = 0;
@@ -1113,18 +1542,21 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
       const dt = Math.min(0.5, Math.max(0.001, (now - lastTime) / 1000));
       lastTime = now;
 
+      const flags = modalFlagsRef.current;
       const activeSab = viewRef.current?.sabotage;
       const sabotageModalActive = Boolean(
-        openSabotagePanelId && activeSab && !activeSab.fixedPanels.includes(openSabotagePanelId),
+        flags.openSabotagePanelId &&
+          activeSab &&
+          !activeSab.fixedPanels.includes(flags.openSabotagePanelId),
       );
       const anyModal = Boolean(
-        openTask ||
+        flags.openTask ||
           sabotageModalActive ||
-          showCameras ||
-          showAdminMap ||
-          showVitals ||
-          showSabotageMenu ||
-          showShapeshift,
+          flags.showCameras ||
+          flags.showAdminMap ||
+          flags.showVitals ||
+          flags.showSabotageMenu ||
+          flags.showShapeshift,
       );
 
       let vx = 0;
@@ -1144,16 +1576,18 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
         const fresh = simRef.current.buildViewForPlayer(localIdRef.current, false);
         viewRef.current = fresh;
 
-        if (fresh.phase !== prevPhase || now - lastUiSync >= 50) {
+        if (shouldForceUiSync(lastUiViewRef.current, fresh) || now - lastUiSync >= 90) {
           lastUiSync = now;
+          lastUiViewRef.current = fresh;
           setView(fresh);
         }
 
+        // Balanced 20 Hz (50ms) Host MP broadcast (smooth with client SnapshotInterpolator)
         if (
           isMpMatchRef.current &&
           mpClientRef.current &&
           mpRoomRef.current &&
-          now - lastBroadcast >= 33
+          now - lastBroadcast >= 50
         ) {
           lastBroadcast = now;
           for (const p of mpRoomRef.current.players) {
@@ -1189,7 +1623,7 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
             mpClientRef.current.sendHostCheckpoint(simRef.current.exportCheckpoint());
           }
         }
-      } else if (isMpMatchRef.current && mpClientRef.current && !mpIsSpectator) {
+      } else if (isMpMatchRef.current && mpClientRef.current && !flags.mpIsSpectator) {
         const last = lastMoveSentRef.current;
         const dirChanged = last.vx !== vx || last.vy !== vy;
         if (dirChanged || ((vx !== 0 || vy !== 0) && now - last.at >= 120)) {
@@ -1253,7 +1687,10 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
             }
           }
         }
-        const myDoneNow = curView.myTasks.filter((t) => t.completed).length;
+        let myDoneNow = 0;
+        for (let i = 0; i < curView.myTasks.length; i++) {
+          if (curView.myTasks[i].completed) myDoneNow += 1;
+        }
         if (
           curView.phase === 'playing' &&
           !curView.isSpectator &&
@@ -1262,18 +1699,26 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
           curView.simTime > 1.5
         ) {
           setTaskDoneBanner('✓ GÖREV TAMAMLANDI!');
-          window.setTimeout(() => setTaskDoneBanner(null), 2050);
+          scheduleTimeout(() => setTaskDoneBanner(null), 2050);
         }
         prevDoneCountRef.current = myDoneNow;
       }
 
       // Pause redundant full-screen world drawing while the 4-cam CCTV modal covers the viewport!
       const canvas = canvasRef.current;
-      if (canvas && curView && !showCameras) {
-        const rect = canvas.getBoundingClientRect();
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
-        const cw = Math.max(1, Math.floor(rect.width * dpr));
-        const ch = Math.max(1, Math.floor(rect.height * dpr));
+      if (canvas && curView && !flags.showCameras) {
+        let cssW = canvasSizeRef.current.width;
+        let cssH = canvasSizeRef.current.height;
+        if (cssW <= 0 || cssH <= 0) {
+          cssW = canvas.clientWidth || window.innerWidth;
+          cssH = canvas.clientHeight || window.innerHeight;
+          if (cssW > 0 && cssH > 0) {
+            canvasSizeRef.current = { width: cssW, height: cssH };
+          }
+        }
+        const dpr = getRecommended2dDpr();
+        const cw = Math.max(1, Math.floor(cssW * dpr));
+        const ch = Math.max(1, Math.floor(cssH * dpr));
         if (canvas.width !== cw || canvas.height !== ch) {
           canvas.width = cw;
           canvas.height = ch;
@@ -1312,7 +1757,7 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
                   y: (Math.random() - 0.5) * shakeMagRef.current * 2,
                 }
               : undefined;
-          renderAmongWorld(ctx, rect.width, rect.height, viewToDraw, undefined, {
+          renderAmongWorld(ctx, cssW, cssH, viewToDraw, undefined, {
             smoothCam: smoothCamRef.current ?? undefined,
             shake,
             pets: trackedPets,
@@ -1327,17 +1772,7 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
       window.cancelAnimationFrame(rafId);
       amongAudio.stopAll();
     };
-  }, [
-    screen,
-    openTask,
-    openSabotagePanelId,
-    showCameras,
-    showAdminMap,
-    showVitals,
-    showSabotageMenu,
-    showShapeshift,
-    mpIsSpectator,
-  ]);
+  }, [screen]);
 
   // Compute nearest interactables for HUD buttons & keyboard shortcuts
   const interactables = useMemo(() => {
@@ -1466,20 +1901,52 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
     };
   }, [view]);
 
+  const interactablesRef = useRef(interactables);
+  interactablesRef.current = interactables;
+
   const handleUseAction = useCallback(() => {
-    if (interactables.nearSabPanel) {
-      setOpenSabotagePanelId(interactables.nearSabPanel.id);
-    } else if (interactables.nearTask) {
-      setOpenTask(interactables.nearTask);
-    } else if (interactables.nearSecurity) {
+    const inter = interactablesRef.current;
+    if (inter.nearSabPanel) {
+      setOpenSabotagePanelId(inter.nearSabPanel.id);
+    } else if (inter.nearTask) {
+      setOpenTask(inter.nearTask);
+    } else if (inter.nearSecurity) {
       setShowCameras(true);
       dispatchAction({ type: 'set_cameras', active: true });
-    } else if (interactables.nearAdmin) {
+    } else if (inter.nearAdmin) {
       setShowAdminMap(true);
-    } else if (interactables.nearEmergency) {
+    } else if (inter.nearEmergency) {
       dispatchAction({ type: 'call_emergency' });
     }
-  }, [dispatchAction, interactables]);
+  }, [dispatchAction]);
+
+  const handleGuardianProtect = useCallback(() => {
+    const target = interactablesRef.current.nearProtectTarget;
+    if (target) dispatchAction({ type: 'guardian_protect', targetId: target.id });
+  }, [dispatchAction]);
+
+  const handleSheriffShoot = useCallback(() => {
+    const target = interactablesRef.current.nearSheriffTarget;
+    if (target) dispatchAction({ type: 'sheriff_shoot', targetId: target.id });
+  }, [dispatchAction]);
+
+  const handleOpenVitals = useCallback(() => setShowVitals(true), []);
+  const handleOpenShapeshift = useCallback(() => setShowShapeshift(true), []);
+  const handleOpenSabotage = useCallback(() => setShowSabotageMenu(true), []);
+  const handleVentToggle = useCallback(
+    () => dispatchAction({ type: 'vent_toggle' }),
+    [dispatchAction],
+  );
+  const handleKillTarget = useCallback(() => {
+    const target = interactablesRef.current.nearKillTarget;
+    if (target) dispatchAction({ type: 'kill', targetId: target.id });
+  }, [dispatchAction]);
+  const handleToggleMinimap = useCallback(() => setShowMinimap((v) => !v), []);
+  const handleReportBody = useCallback(
+    () => dispatchAction({ type: 'report_body' }),
+    [dispatchAction],
+  );
+  const handleToggleTasksCollapsed = useCallback(() => setTasksCollapsed((c) => !c), []);
 
   // Keyboard listeners (WASD + action hotkeys)
   useEffect(() => {
@@ -1605,6 +2072,9 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
 
   const handleExitMatch = () => {
     closeAllPanels();
+    flushPlayTime(true);
+    viewRef.current = null;
+    lastUiViewRef.current = null;
     if (isMpMatch && mpRoomRef.current) {
       if (mpRoomRef.current.hostId === mpPlayerIdRef.current) {
         mpClientRef.current?.returnLobby();
@@ -1875,139 +2345,32 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
           </div>
 
           {/* Slim Segmented Total Task Progress Card */}
-          <div className="rounded-xl border border-slate-400/20 bg-[#0B1220]/94 px-3 py-2 shadow-[0_8px_24px_rgba(0,0,0,0.4)]">
-            <div className="mb-1.5 flex items-center justify-between font-mono text-[10px] font-black uppercase tracking-wider">
-              <span className={view.commsSabotaged ? 'text-rose-400' : 'text-slate-300'}>
-                {view.commsSabotaged ? 'İLETİŞİM KESİLDİ' : 'TOPLAM GÖREV'}
-              </span>
-              <span
-                className={`tabular-nums ${
-                  view.commsSabotaged ? 'text-rose-400 animate-pulse' : 'text-emerald-400'
-                }`}
-              >
-                {view.commsSabotaged ? 'SİNYAL YOK' : `%${taskPct}`}
-              </span>
-            </div>
-            <div className="relative h-2.5 w-full overflow-hidden rounded-full border border-slate-700/80 bg-[#060b14]">
-              {view.commsSabotaged ? (
-                <div className="h-full w-full bg-rose-600/65 animate-pulse" />
-              ) : (
-                <div
-                  className="h-full bg-gradient-to-r from-emerald-600 via-emerald-400 to-teal-300 transition-all duration-300"
-                  style={{ width: `${taskPct}%` }}
-                />
-              )}
-              <div className="pointer-events-none absolute inset-0 flex justify-evenly">
-                {[0, 1, 2, 3, 4, 5, 6].map((i) => (
-                  <span key={i} className="h-full w-px bg-[#0B1220]/65" />
-                ))}
-              </div>
-            </div>
-          </div>
+          <HudTaskProgressCard commsSabotaged={view.commsSabotaged} taskPct={taskPct} />
 
           {/* Collapsible Tasks Card */}
           {!view.isSpectator && view.myTasks.length > 0 && (
-            <div className="overflow-hidden rounded-xl border border-slate-400/20 bg-[#0B1220]/94 shadow-[0_8px_24px_rgba(0,0,0,0.4)]">
-              <button
-                type="button"
-                onClick={() => setTasksCollapsed((c) => !c)}
-                className="flex w-full items-center justify-between px-3 py-2 font-mono text-[10px] font-black uppercase tracking-wider text-slate-200 hover:bg-white/[0.04] cursor-pointer"
-              >
-                <span className="truncate tabular-nums">
-                  {view.commsSabotaged
-                    ? 'SİNYAL YOK'
-                    : view.myTeam === 'crew'
-                      ? `GÖREVLER (${myDoneTasks}/${view.myTasks.length})`
-                      : view.myTeam === 'neutral'
-                        ? 'SAHTE GÖREVLER (KENDİNİ ATTIR)'
-                        : 'SAHTE GÖREV LİSTESİ'}
-                </span>
-                {tasksCollapsed ? (
-                  <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-                ) : (
-                  <ChevronUp className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-                )}
-              </button>
-
-              {!tasksCollapsed && (
-                <div className="border-t border-slate-400/12">
-                  {sabotageTaskLine && (
-                    <div className="border-b border-rose-500/30 bg-rose-950/55 px-3 py-2 font-mono text-[10px] font-bold text-rose-200 animate-pulse">
-                      {sabotageTaskLine}
-                    </div>
-                  )}
-                  {view.commsSabotaged ? (
-                    <div className="px-3 py-2.5 font-mono text-[10px] font-semibold text-rose-300/90">
-                      Görev listesi için Yönetim odasındaki radyoyu hizala.
-                    </div>
-                  ) : (
-                    <ul className="space-y-1.5 px-3 py-2 text-[11px]">
-                      {view.myTasks.map((t) => {
-                        const roomLabel = ROOM_BY_ID[t.roomId]?.name ?? '';
-                        const showRoom =
-                          roomLabel &&
-                          !t.title.toLowerCase().includes(roomLabel.toLowerCase());
-                        return (
-                          <li
-                            key={t.id}
-                            className={`flex items-start gap-1.5 leading-snug ${
-                              t.completed ? 'text-emerald-400/80' : 'text-slate-100'
-                            }`}
-                          >
-                            <span
-                              className={`mt-0.5 shrink-0 font-mono text-[10px] font-black ${
-                                t.completed ? 'text-emerald-400' : 'text-slate-500'
-                              }`}
-                            >
-                              {t.completed ? '✓' : '•'}
-                            </span>
-                            <span className={`truncate ${t.completed ? 'line-through' : ''}`}>
-                              {t.title}
-                              {showRoom && (
-                                <span className="text-slate-400"> — {roomLabel}</span>
-                              )}
-                            </span>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  )}
-                </div>
-              )}
-            </div>
+            <HudTaskListPanel
+              commsSabotaged={view.commsSabotaged}
+              myTeam={view.myTeam}
+              myTasks={view.myTasks}
+              myDoneTasks={myDoneTasks}
+              tasksCollapsed={tasksCollapsed}
+              sabotageTaskLine={sabotageTaskLine}
+              onToggleCollapse={handleToggleTasksCollapsed}
+            />
           )}
         </div>
 
         {/* Top-Center: Slim Match Telemetry Pill (Switches to Red Sabotage Alarm on Crisis) */}
-        <div className="hidden md:flex flex-col items-center gap-1.5">
-          {sabotageHeadline ? (
-            <div className="rounded-xl border border-rose-500/65 bg-[#1b0910]/95 px-4 py-1.5 font-mono text-xs font-black tracking-wide text-rose-100 shadow-[0_0_20px_rgba(239,68,68,0.35)] animate-pulse tabular-nums">
-              {sabotageHeadline}
-            </div>
-          ) : (
-            <div className="flex items-center gap-2.5 rounded-xl border border-slate-400/20 bg-[#0B1220]/94 px-4 py-1.5 font-mono text-[11px] font-bold text-slate-200 shadow-[0_8px_24px_rgba(0,0,0,0.4)] tabular-nums">
-              <span className="font-black text-white">
-                {elapsedMins}:{elapsedSecs}
-              </span>
-              <span className="text-slate-600">•</span>
-              <span className="text-slate-300">{aliveCount} OYUNCU HAYATTA</span>
-              <span className="text-slate-600">•</span>
-              <span className="text-cyan-300">{currentRoomName}</span>
-            </div>
-          )}
-
-          {roleToast && (
-            <div className="rounded-xl border border-cyan-400/60 bg-[#071926]/95 px-4 py-1.5 text-center font-mono text-[11px] font-black tracking-wide text-cyan-200 shadow-[0_0_18px_rgba(34,211,238,0.3)]">
-              {roleToast}
-            </div>
-          )}
-
-          {taskDoneBanner && (
-            <div className="rounded-xl border border-emerald-400/60 bg-[#061c14]/95 px-4 py-1.5 text-center font-mono text-[11px] font-black tracking-wide text-emerald-300 shadow-[0_0_18px_rgba(16,185,129,0.3)]">
-              {taskDoneBanner}
-            </div>
-          )}
-        </div>
+        <HudTelemetryPill
+          sabotageHeadline={sabotageHeadline}
+          elapsedMins={elapsedMins}
+          elapsedSecs={elapsedSecs}
+          aliveCount={aliveCount}
+          currentRoomName={currentRoomName}
+          roleToast={roleToast}
+          taskDoneBanner={taskDoneBanner}
+        />
 
         {/* Top-Right: Single Compact Tool Row (Ping + Map + Audio + Exit) */}
         <div className="pointer-events-auto flex items-center gap-1.5">
@@ -2141,18 +2504,12 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
               size="lg"
               label="KALKAN"
               keyBadge="C"
-              icon={<Shield className="h-6 w-6" />}
+              icon={ICON_SHIELD}
               disabled={!interactables.nearProtectTarget || view.myProtectCooldown > 0}
-              cooldownLeft={view.myProtectCooldown}
+              cooldownLeft={view.myProtectCooldown > 0 ? Math.round(view.myProtectCooldown * 10) / 10 : 0}
               cooldownMax={32}
               tone="cyan"
-              onClick={() =>
-                interactables.nearProtectTarget &&
-                dispatchAction({
-                  type: 'guardian_protect',
-                  targetId: interactables.nearProtectTarget.id,
-                })
-              }
+              onClick={handleGuardianProtect}
             />
           )}
 
@@ -2161,18 +2518,12 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
               size="lg"
               label="VUR"
               keyBadge="F"
-              icon={<Crosshair className="h-6 w-6" />}
+              icon={ICON_CROSSHAIR}
               disabled={!interactables.nearSheriffTarget || view.mySheriffCooldown > 0}
-              cooldownLeft={view.mySheriffCooldown}
+              cooldownLeft={view.mySheriffCooldown > 0 ? Math.round(view.mySheriffCooldown * 10) / 10 : 0}
               cooldownMax={view.settings.sheriffCooldownSec ?? 24}
               tone="amber"
-              onClick={() =>
-                interactables.nearSheriffTarget &&
-                dispatchAction({
-                  type: 'sheriff_shoot',
-                  targetId: interactables.nearSheriffTarget.id,
-                })
-              }
+              onClick={handleSheriffShoot}
             />
           )}
 
@@ -2180,9 +2531,9 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
             <TacticalActionButton
               label="VİTALS"
               keyBadge="C"
-              icon={<Activity className="h-5 w-5" />}
+              icon={ICON_ACTIVITY}
               tone="cyan"
-              onClick={() => setShowVitals(true)}
+              onClick={handleOpenVitals}
             />
           )}
 
@@ -2195,12 +2546,18 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
                   ? `KILIK ${Math.ceil(view.myDisguiseEndsAt - view.simTime)}s`
                   : undefined
               }
-              icon={<Sparkles className="h-5 w-5" />}
+              icon={ICON_SPARKLES}
               disabled={view.myShapeshiftCooldown > 0 && !view.myDisguiseEndsAt}
-              cooldownLeft={view.myDisguiseEndsAt ? 0 : view.myShapeshiftCooldown}
+              cooldownLeft={
+                view.myDisguiseEndsAt
+                  ? 0
+                  : view.myShapeshiftCooldown > 0
+                    ? Math.round(view.myShapeshiftCooldown * 10) / 10
+                    : 0
+              }
               cooldownMax={25}
               tone="fuchsia"
-              onClick={() => setShowShapeshift(true)}
+              onClick={handleOpenShapeshift}
             />
           )}
 
@@ -2208,11 +2565,11 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
             <TacticalActionButton
               label="SABOTAJ"
               keyBadge="F"
-              icon={<ShieldAlert className="h-5 w-5" />}
-              cooldownLeft={view.sabotageCooldownLeft}
+              icon={ICON_SABOTAGE}
+              cooldownLeft={view.sabotageCooldownLeft > 0 ? Math.round(view.sabotageCooldownLeft * 10) / 10 : 0}
               cooldownMax={22}
               tone="amber"
-              onClick={() => setShowSabotageMenu(true)}
+              onClick={handleOpenSabotage}
             />
           )}
 
@@ -2220,16 +2577,20 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
             <TacticalActionButton
               label={me.inVentId ? 'ÇIK' : 'HAVALANDIR'}
               keyBadge="V"
-              icon={<Wind className="h-5 w-5" />}
+              icon={ICON_WIND}
               disabled={
                 !me.inVentId &&
                 (!interactables.nearVent ||
                   (view.myRole === 'engineer' && view.myVentCooldown > 0))
               }
-              cooldownLeft={view.myRole === 'engineer' ? view.myVentCooldown : 0}
+              cooldownLeft={
+                view.myRole === 'engineer' && view.myVentCooldown > 0
+                  ? Math.round(view.myVentCooldown * 10) / 10
+                  : 0
+              }
               cooldownMax={18}
               tone="cyan"
-              onClick={() => dispatchAction({ type: 'vent_toggle' })}
+              onClick={handleVentToggle}
             />
           )}
 
@@ -2238,24 +2599,21 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
               size="lg"
               label="ÖLDÜR"
               keyBadge="Q"
-              icon={<Skull className="h-6 w-6" />}
+              icon={ICON_SKULL}
               disabled={!interactables.nearKillTarget || view.myKillCooldown > 0}
-              cooldownLeft={view.myKillCooldown}
+              cooldownLeft={view.myKillCooldown > 0 ? Math.round(view.myKillCooldown * 10) / 10 : 0}
               cooldownMax={view.settings.killCooldownSec}
               tone="rose"
-              onClick={() =>
-                interactables.nearKillTarget &&
-                dispatchAction({ type: 'kill', targetId: interactables.nearKillTarget.id })
-              }
+              onClick={handleKillTarget}
             />
           )}
 
           <TacticalActionButton
             label="HARİTA"
             keyBadge="TAB"
-            icon={<MapIcon className="h-5 w-5" />}
+            icon={ICON_MAP}
             tone="amber"
-            onClick={() => setShowMinimap((v) => !v)}
+            onClick={handleToggleMinimap}
           />
 
           {me?.alive && (
@@ -2263,10 +2621,10 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
               size="lg"
               label="BİLDİR"
               keyBadge="R"
-              icon={<Megaphone className="h-6 w-6" />}
+              icon={ICON_MEGAPHONE}
               disabled={!interactables.nearBody}
               tone="rose"
-              onClick={() => dispatchAction({ type: 'report_body' })}
+              onClick={handleReportBody}
             />
           )}
 
@@ -2274,13 +2632,7 @@ export const AmongSunGame: React.FC<GameComponentProps> = ({ onExitToPortal }) =
             size="lg"
             label={useShortLabel}
             keyBadge="E"
-            icon={
-              interactables.nearSecurity ? (
-                <Camera className="h-6 w-6" />
-              ) : (
-                <Wrench className="h-6 w-6" />
-              )
-            }
+            icon={interactables.nearSecurity ? ICON_CAMERA : ICON_WRENCH}
             disabled={!canUseAnything}
             tone="emerald"
             onClick={handleUseAction}

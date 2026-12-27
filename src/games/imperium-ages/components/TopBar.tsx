@@ -92,7 +92,7 @@ interface TopBarProps {
   onForceNextTurn?: () => void;
 }
 
-export const TopBar: React.FC<TopBarProps> = ({
+export const TopBar: React.FC<TopBarProps> = React.memo(({
   state,
   stateVersion = 0,
   autoTurn,
@@ -130,25 +130,34 @@ export const TopBar: React.FC<TopBarProps> = ({
   };
 
   const player = state.nations[state.playerNationId];
-  const { fin, ownedCount, rebelHotspot } = useMemo(() => {
+  const { fin, ownedCount, rebelHotspot, activeWars, myOffers } = useMemo(() => {
     const owned = getNationProvinces(state, state.playerNationId);
     return {
       fin: calculateNationFinances(state, state.playerNationId),
       ownedCount: owned.length,
       rebelHotspot: owned.find((p) => p.unrest >= 65) ?? null,
+      activeWars: state.wars.filter(
+        (w) => w.attackerId === state.playerNationId || w.defenderId === state.playerNationId,
+      ),
+      myOffers: state.incomingOffers.filter(
+        (o) => !o.toNationId || o.toNationId === state.playerNationId,
+      ),
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state, state.playerNationId, stateVersion]);
 
+  const filteredNations = useMemo(() => {
+    if (openMenu !== 'nations') return [];
+    const q = nationQuery.trim().toLowerCase();
+    return Object.values(state.nations)
+      .filter((n) => !n.eliminated && (!q || n.name.toLowerCase().includes(q)))
+      .slice(0, 28);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state, stateVersion, openMenu, nationQuery]);
+
   if (!player) return null;
 
   const ideo = getNationIdeology(player);
-  const activeWars = state.wars.filter(
-    (w) => w.attackerId === state.playerNationId || w.defenderId === state.playerNationId,
-  );
-  const myOffers = state.incomingOffers.filter(
-    (o) => !o.toNationId || o.toNationId === state.playerNationId,
-  );
   const councilActive = Boolean(state.councilSession && !state.councilSession.resolved);
   const lowStability = player.stability < 48;
   const highInflation = player.inflation >= 12;
@@ -679,15 +688,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 className="mb-2 w-full rounded-lg border border-white/[0.09] bg-[#0F172A] px-2.5 py-1.5 text-xs text-white placeholder-slate-500 focus:border-[#D4A351]/60 focus:outline-none"
               />
               <div className="max-h-56 space-y-0.5 overflow-y-auto">
-                {Object.values(state.nations)
-                  .filter(
-                    (n) =>
-                      !n.eliminated &&
-                      (!nationQuery.trim() ||
-                        n.name.toLowerCase().includes(nationQuery.trim().toLowerCase())),
-                  )
-                  .slice(0, 28)
-                  .map((n) => (
+                {filteredNations.map((n) => (
                     <button
                       key={n.id}
                       type="button"
@@ -938,4 +939,4 @@ export const TopBar: React.FC<TopBarProps> = ({
       </div>
     </header>
   );
-};
+});

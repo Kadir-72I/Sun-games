@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 import { Flame, Pause, Shield, Wind, Zap } from 'lucide-react';
 import { formatTime } from '../../../engine/math';
 import { PASSIVES, SPELLS } from '../data';
@@ -9,7 +9,7 @@ interface GameHudProps {
   onPause: () => void;
 }
 
-export function GameHud({ hud, onPause }: GameHudProps) {
+export const GameHud = memo(function GameHud({ hud, onPause }: GameHudProps) {
   const hpPct = Math.max(0, Math.min(100, (hud.hp / Math.max(1, hud.maxHp)) * 100));
   const xpPct = Math.max(0, Math.min(100, (hud.xp / Math.max(1, hud.xpToNext)) * 100));
   const shieldPct = Math.max(0, Math.min(100, (hud.shield / Math.max(1, hud.maxHp * 0.5)) * 100));
@@ -285,4 +285,4 @@ export function GameHud({ hud, onPause }: GameHudProps) {
       </div>
     </div>
   );
-}
+});

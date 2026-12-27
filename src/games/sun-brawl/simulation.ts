@@ -233,6 +233,10 @@ export class SunBrawlSimulation {
     return this.brokenTileSet;
   }
 
+  public getBrokenTileCount(): number {
+    return this.brokenTileSet.size;
+  }
+
   public getTile(col: number, row: number): TileKind {
     if (col < 0 || row < 0 || col >= this.map.cols || row >= this.map.rows) return 'steel';
     return this.map.tiles[row * this.map.cols + col];

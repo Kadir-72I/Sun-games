@@ -22,17 +22,22 @@ import {
 } from 'lucide-react';
 import { MpChatBox, MpInviteCard, MpPingBadge } from '../../../components/MpRoomTools';
 import { coreAudio } from '../../../engine/audio';
+import { getRecommended2dDpr } from '../../../engine/gpuPerf';
 import { InputManager } from '../../../engine/input';
 import { damp } from '../../../engine/math';
 import { consumePendingInvite, type MpChatMessage } from '../../../engine/mpUtils';
 import { solarisAudio } from '../audio';
 import { BIOMES, getHeroById, HEROES } from '../data';
+import { clearFloorTextureCache } from '../floorTextures';
 import { renderMultiplayerWorld } from '../multiplayer/mpRenderer';
 import { MultiplayerSimulation } from '../multiplayer/mpSimulation';
 import {
   SolarisMpClient,
+  type MpEnemySnap,
   type MpMatchSummary,
   type MpMode,
+  type MpPlayerSnap,
+  type MpProjSnap,
   type MpRoomState,
   type MpWorldSnapshot,
   type SolarisRoomListing,
@@ -72,7 +77,9 @@ export function MultiplayerView({ save, onAwardEssence }: MultiplayerViewProps) 
   const simRef = useRef<MultiplayerSimulation | null>(null);
   const latestSnapRef = useRef<MpWorldSnapshot | null>(null);
   const lastSnapAtRef = useRef<number>(0);
+  const hasHudSnapRef = useRef<boolean>(false);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const resizeObserverRef = useRef<ResizeObserver | null>(null);
   const inputRef = useRef<InputManager | null>(null);
   const rafRef = useRef<number>(0);
   const pendingCardPickRef = useRef<number>(-1);
@@ -149,7 +156,11 @@ export function MultiplayerView({ save, onAwardEssence }: MultiplayerViewProps) 
       onHostState: (state) => {
         latestSnapRef.current = state;
         lastSnapAtRef.current = performance.now();
-        setSnap(state);
+        // Only push immediately for initial HUD mount; subsequent Guest HUD updates are throttled to ~10 Hz in RAF loop
+        if (!hasHudSnapRef.current) {
+          hasHudSnapRef.current = true;
+          setSnap(state);
+        }
       },
       onPing: (ms) => setPingMs(ms),
       onMatchEnd: (matchSummary) => {
@@ -197,6 +208,7 @@ export function MultiplayerView({ save, onAwardEssence }: MultiplayerViewProps) 
       stopMatchLoop();
       solarisAudio.setMusicMode('menu');
       client.disconnect();
+      clearFloorTextureCache();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -204,9 +216,12 @@ export function MultiplayerView({ save, onAwardEssence }: MultiplayerViewProps) 
   const stopMatchLoop = () => {
     if (rafRef.current) cancelAnimationFrame(rafRef.current);
     rafRef.current = 0;
+    resizeObserverRef.current?.disconnect();
+    resizeObserverRef.current = null;
     inputRef.current?.detach();
     inputRef.current = null;
     simRef.current = null;
+    hasHudSnapRef.current = false;
   };
 
   const startMatchLoop = (startedRoom: MpRoomState) => {
@@ -233,20 +248,97 @@ export function MultiplayerView({ save, onAwardEssence }: MultiplayerViewProps) 
         simRef.current = sim;
       }
 
+      // Track canvas dimensions via ResizeObserver (zero per-frame getBoundingClientRect!)
+      let viewW = canvas.clientWidth || window.innerWidth || 1280;
+      let viewH = canvas.clientHeight || window.innerHeight || 720;
+      let currentDpr = getRecommended2dDpr();
+
+      const syncCanvasSize = (w: number, h: number) => {
+        viewW = Math.max(320, w);
+        viewH = Math.max(240, h);
+        currentDpr = getRecommended2dDpr();
+        const tw = Math.max(320, Math.floor(viewW * currentDpr));
+        const th = Math.max(240, Math.floor(viewH * currentDpr));
+        if (canvas.width !== tw || canvas.height !== th) {
+          canvas.width = tw;
+          canvas.height = th;
+        }
+      };
+
+      const initRect = canvas.getBoundingClientRect();
+      syncCanvasSize(initRect.width || viewW, initRect.height || viewH);
+
+      resizeObserverRef.current?.disconnect();
+      if (typeof ResizeObserver !== 'undefined') {
+        const ro = new ResizeObserver((entries) => {
+          const entry = entries[0];
+          if (entry) syncCanvasSize(entry.contentRect.width, entry.contentRect.height);
+        });
+        ro.observe(canvas);
+        resizeObserverRef.current = ro;
+      }
+
+      const ctx = canvas.getContext('2d');
       let camX = 0;
       let camY = 0;
       let lastTime = performance.now();
-      let netTimer = 0;
-      let uiSyncTimer = 0;
+      let netTimer = 0.045; // trigger initial host snapshot immediately on frame 1
+      let uiSyncTimer = 0.1;
       let lastMpAttackSfxAt = 0;
       let lastKnownLevel = 1;
       let lastKnownKills = 0;
       let lastKnownHp = 9999;
       let bossSoundPlayed = false;
+      let hostLastBroadcastSnap: MpWorldSnapshot | null = null;
 
-      // Client-side prediction & 60 FPS entity interpolation caches
+      // Preallocated Host render snapshot (reused in-place at 60 FPS; createSnapshot() only runs at ~24 Hz broadcast!)
+      const hostRenderSnap: MpWorldSnapshot = {
+        mode: startedRoom.mode,
+        biomeId: startedRoom.biomeId,
+        arenaRadius: 880,
+        elapsed: 0,
+        wave: 1,
+        totalWaves: 10,
+        waveRemaining: 0,
+        pvpRound: 1,
+        pvpMaxRounds: 3,
+        banner: null,
+        bannerSub: null,
+        players: [],
+        enemies: [],
+        projectiles: [],
+        slashes: [],
+        runes: [],
+        shockwaves: [],
+      };
+
+      // Preallocated Guest interpolation & scratch render buffers (zero per-frame .map({...}) or new Set()!)
       const smoothPlayers = new Map<string, { x: number; y: number }>();
       const smoothEnemies = new Map<number, { x: number; y: number }>();
+      const activeEnemyIds = new Set<number>();
+      const interpPlayersBuf: MpPlayerSnap[] = [];
+      const interpEnemiesBuf: MpEnemySnap[] = [];
+      const interpProjBuf: MpProjSnap[] = [];
+      const guestRenderSnap: MpWorldSnapshot = {
+        mode: startedRoom.mode,
+        biomeId: startedRoom.biomeId,
+        arenaRadius: 880,
+        elapsed: 0,
+        wave: 1,
+        totalWaves: 10,
+        waveRemaining: 0,
+        pvpRound: 1,
+        pvpMaxRounds: 3,
+        banner: null,
+        bannerSub: null,
+        players: interpPlayersBuf,
+        enemies: interpEnemiesBuf,
+        projectiles: interpProjBuf,
+        slashes: [],
+        runes: [],
+        shockwaves: [],
+      };
+
       let predLocal: { x: number; y: number; initialized: boolean } = {
         x: 0,
         y: 0,
@@ -268,15 +360,6 @@ export function MultiplayerView({ save, onAwardEssence }: MultiplayerViewProps) 
         if (!curCanvas || !curInput) return;
 
         try {
-          const dpr = Math.min(window.devicePixelRatio || 1, 2);
-          const rect = curCanvas.getBoundingClientRect();
-          const tw = Math.max(320, Math.floor(rect.width * dpr));
-          const th = Math.max(240, Math.floor(rect.height * dpr));
-          if (curCanvas.width !== tw || curCanvas.height !== th) {
-            curCanvas.width = tw;
-            curCanvas.height = th;
-          }
-
           // Quick 1/2/3 card hotkeys in Co-op
           if (curInput.wasPressed('Digit1')) pendingCardPickRef.current = 0;
           if (curInput.wasPressed('Digit2')) pendingCardPickRef.current = 1;
@@ -288,8 +371,8 @@ export function MultiplayerView({ save, onAwardEssence }: MultiplayerViewProps) 
           const refX = !isHost && predLocal.initialized ? predLocal.x : (mySnap?.x ?? 0);
           const refY = !isHost && predLocal.initialized ? predLocal.y : (mySnap?.y ?? 0);
 
-          const worldMouseX = curInput.mouseX - rect.width * 0.5 + camX;
-          const worldMouseY = curInput.mouseY - rect.height * 0.5 + camY;
+          const worldMouseX = curInput.mouseX - viewW * 0.5 + camX;
+          const worldMouseY = curInput.mouseY - viewH * 0.5 + camY;
           const aimAngle = Math.atan2(worldMouseY - refY, worldMouseX - refX);
 
           const localInput = {
@@ -345,22 +428,31 @@ export function MultiplayerView({ save, onAwardEssence }: MultiplayerViewProps) 
           }
 
           netTimer += dt;
+          uiSyncTimer += dt;
+
+          let renderSnap: MpWorldSnapshot | null = null;
           if (isHost && simRef.current) {
             simRef.current.setPlayerInput(myId, localInput);
             simRef.current.update(dt);
-            const worldSnap = simRef.current.createSnapshot();
-            latestSnapRef.current = worldSnap;
+
+            // Zero-GC in-place render state for smooth 60 FPS Host canvas
+            renderSnap = simRef.current.populateRenderSnapshot(hostRenderSnap);
+            latestSnapRef.current = renderSnap;
             lastSnapAtRef.current = now;
 
-            // Broadcast at ~25 Hz with backpressure protection
-            if (netTimer >= 0.04) {
+            // Only build & send a fresh network snapshot when actually broadcasting (~24 Hz)
+            if (netTimer >= 0.042) {
               netTimer = 0;
-              clientRef.current?.send({ type: 'host_state', state: worldSnap }, true);
+              hostLastBroadcastSnap = simRef.current.createSnapshot();
+              clientRef.current?.send({ type: 'host_state', state: hostLastBroadcastSnap }, true);
             }
-            uiSyncTimer += dt;
-            if (uiSyncTimer >= 0.08) {
+            // Throttle React HUD updates to ~10 Hz using the broadcast snapshot
+            if (uiSyncTimer >= 0.1) {
               uiSyncTimer = 0;
-              setSnap(worldSnap);
+              const hudSnap = hostLastBroadcastSnap ?? simRef.current.createSnapshot();
+              hostLastBroadcastSnap = hudSnap;
+              hasHudSnapRef.current = true;
+              setSnap(hudSnap);
             }
           } else {
             // Client-Side Prediction for zero-lag local movement even on 250ms internet!
@@ -397,61 +489,172 @@ export function MultiplayerView({ save, onAwardEssence }: MultiplayerViewProps) 
               lastSentKey = key;
               clientRef.current?.send({ type: 'client_input', input: localInput }, !urgent);
             }
-          }
 
-          const rawSnap = latestSnapRef.current;
-          if (rawSnap) {
-            // Build 60 FPS interpolated render snapshot on clients (Host already runs at 60 FPS!)
-            let renderSnap = rawSnap;
-            if (!isHost) {
+            const rawSnap = latestSnapRef.current;
+            if (rawSnap) {
+              // Throttle Guest React HUD updates to ~10 Hz while canvas reads latestSnapRef at 60 FPS
+              if (uiSyncTimer >= 0.1) {
+                uiSyncTimer = 0;
+                hasHudSnapRef.current = true;
+                setSnap(rawSnap);
+              }
+
+              // Zero-allocation in-place 60 FPS entity interpolation into preallocated scratch buffers
               const dtSinceSnap = Math.min(0.12, Math.max(0, (now - lastSnapAtRef.current) / 1000));
-              const activeEnemyIds = new Set<number>();
-              const interpPlayers = rawSnap.players.map((pl) => {
-                if (pl.id === myId && predLocal.initialized) {
-                  return { ...pl, x: predLocal.x, y: predLocal.y, aimAngle };
+              activeEnemyIds.clear();
+
+              const rawPlayers = rawSnap.players;
+              for (let i = 0; i < rawPlayers.length; i++) {
+                const pl = rawPlayers[i];
+                let slot = interpPlayersBuf[i];
+                if (!slot) {
+                  slot = { ...pl };
+                  interpPlayersBuf[i] = slot;
+                } else {
+                  slot.id = pl.id;
+                  slot.name = pl.name;
+                  slot.heroId = pl.heroId;
+                  slot.color = pl.color;
+                  slot.hp = pl.hp;
+                  slot.maxHp = pl.maxHp;
+                  slot.shield = pl.shield;
+                  slot.downed = pl.downed;
+                  slot.reviveProgress = pl.reviveProgress;
+                  slot.dashRatio = pl.dashRatio;
+                  slot.activeRatio = pl.activeRatio;
+                  slot.activeCooldownSec = pl.activeCooldownSec;
+                  slot.berserk = pl.berserk;
+                  slot.furyTimer = pl.furyTimer;
+                  slot.kills = pl.kills;
+                  slot.damageDealt = pl.damageDealt;
+                  slot.roundWins = pl.roundWins;
+                  slot.level = pl.level;
+                  slot.xpRatio = pl.xpRatio;
+                  slot.pendingCards = pl.pendingCards;
+                  slot.orbitalsCount = pl.orbitalsCount;
+                  slot.orbitalAngle = pl.orbitalAngle;
+                  slot.auraRadius = pl.auraRadius;
                 }
-                const prev = smoothPlayers.get(pl.id) ?? { x: pl.x, y: pl.y };
-                const jump = Math.hypot(pl.x - prev.x, pl.y - prev.y);
-                const nx = jump > 220 ? pl.x : damp(prev.x, pl.x, 16, dt);
-                const ny = jump > 220 ? pl.y : damp(prev.y, pl.y, 16, dt);
-                smoothPlayers.set(pl.id, { x: nx, y: ny });
-                return { ...pl, x: nx, y: ny };
-              });
-              const interpEnemies = rawSnap.enemies.map((e) => {
+
+                if (pl.id === myId && predLocal.initialized) {
+                  slot.x = predLocal.x;
+                  slot.y = predLocal.y;
+                  slot.aimAngle = aimAngle;
+                } else {
+                  let prev = smoothPlayers.get(pl.id);
+                  if (!prev) {
+                    prev = { x: pl.x, y: pl.y };
+                    smoothPlayers.set(pl.id, prev);
+                  }
+                  const jump = Math.hypot(pl.x - prev.x, pl.y - prev.y);
+                  const nx = jump > 220 ? pl.x : damp(prev.x, pl.x, 16, dt);
+                  const ny = jump > 220 ? pl.y : damp(prev.y, pl.y, 16, dt);
+                  prev.x = nx;
+                  prev.y = ny;
+                  slot.x = nx;
+                  slot.y = ny;
+                  slot.aimAngle = pl.aimAngle;
+                }
+              }
+              interpPlayersBuf.length = rawPlayers.length;
+
+              const rawEnemies = rawSnap.enemies;
+              for (let i = 0; i < rawEnemies.length; i++) {
+                const e = rawEnemies[i];
                 activeEnemyIds.add(e.id);
-                const prev = smoothEnemies.get(e.id) ?? { x: e.x, y: e.y };
+                let prev = smoothEnemies.get(e.id);
+                if (!prev) {
+                  prev = { x: e.x, y: e.y };
+                  smoothEnemies.set(e.id, prev);
+                }
                 const nx = damp(prev.x, e.x, 15, dt);
                 const ny = damp(prev.y, e.y, 15, dt);
-                smoothEnemies.set(e.id, { x: nx, y: ny });
-                return { ...e, x: nx, y: ny };
-              });
+                prev.x = nx;
+                prev.y = ny;
+
+                let slot = interpEnemiesBuf[i];
+                if (!slot) {
+                  slot = { ...e, x: nx, y: ny };
+                  interpEnemiesBuf[i] = slot;
+                } else {
+                  slot.id = e.id;
+                  slot.kind = e.kind;
+                  slot.name = e.name;
+                  slot.title = e.title;
+                  slot.x = nx;
+                  slot.y = ny;
+                  slot.radius = e.radius;
+                  slot.hp = e.hp;
+                  slot.maxHp = e.maxHp;
+                  slot.color = e.color;
+                  slot.coreColor = e.coreColor;
+                  slot.hitFlash = e.hitFlash;
+                  slot.bossPhase = e.bossPhase;
+                }
+              }
+              interpEnemiesBuf.length = rawEnemies.length;
               for (const id of smoothEnemies.keys()) {
                 if (!activeEnemyIds.has(id)) smoothEnemies.delete(id);
               }
-              // Smooth dead-reckoning for projectiles between snapshots
-              const interpProjectiles = rawSnap.projectiles.map((pr) => ({
-                ...pr,
-                x: pr.x + pr.vx * dtSinceSnap,
-                y: pr.y + pr.vy * dtSinceSnap,
-              }));
-              renderSnap = {
-                ...rawSnap,
-                players: interpPlayers,
-                enemies: interpEnemies,
-                projectiles: interpProjectiles,
-              };
-            }
 
+              // Smooth dead-reckoning for projectiles between snapshots (in-place)
+              const rawProjs = rawSnap.projectiles;
+              for (let i = 0; i < rawProjs.length; i++) {
+                const pr = rawProjs[i];
+                let slot = interpProjBuf[i];
+                if (!slot) {
+                  slot = {
+                    x: pr.x + pr.vx * dtSinceSnap,
+                    y: pr.y + pr.vy * dtSinceSnap,
+                    vx: pr.vx,
+                    vy: pr.vy,
+                    r: pr.r,
+                    color: pr.color,
+                    core: pr.core,
+                    ownerId: pr.ownerId,
+                  };
+                  interpProjBuf[i] = slot;
+                } else {
+                  slot.x = pr.x + pr.vx * dtSinceSnap;
+                  slot.y = pr.y + pr.vy * dtSinceSnap;
+                  slot.vx = pr.vx;
+                  slot.vy = pr.vy;
+                  slot.r = pr.r;
+                  slot.color = pr.color;
+                  slot.core = pr.core;
+                  slot.ownerId = pr.ownerId;
+                }
+              }
+              interpProjBuf.length = rawProjs.length;
+
+              guestRenderSnap.mode = rawSnap.mode;
+              guestRenderSnap.biomeId = rawSnap.biomeId;
+              guestRenderSnap.arenaRadius = rawSnap.arenaRadius;
+              guestRenderSnap.elapsed = rawSnap.elapsed;
+              guestRenderSnap.wave = rawSnap.wave;
+              guestRenderSnap.totalWaves = rawSnap.totalWaves;
+              guestRenderSnap.waveRemaining = rawSnap.waveRemaining;
+              guestRenderSnap.pvpRound = rawSnap.pvpRound;
+              guestRenderSnap.pvpMaxRounds = rawSnap.pvpMaxRounds;
+              guestRenderSnap.banner = rawSnap.banner;
+              guestRenderSnap.bannerSub = rawSnap.bannerSub;
+              guestRenderSnap.slashes = rawSnap.slashes;
+              guestRenderSnap.runes = rawSnap.runes;
+              guestRenderSnap.shockwaves = rawSnap.shockwaves;
+              renderSnap = guestRenderSnap;
+            }
+          }
+
+          if (renderSnap) {
             const me = renderSnap.players.find((p) => p.id === myId) ?? renderSnap.players[0];
             if (me) {
               camX = damp(camX, me.x, 10, dt);
               camY = damp(camY, me.y, 10, dt);
             }
-            const ctx = curCanvas.getContext('2d');
             if (ctx) {
               ctx.save();
-              ctx.scale(dpr, dpr);
-              renderMultiplayerWorld(ctx, renderSnap, myId, camX, camY, rect.width, rect.height);
+              ctx.scale(currentDpr, currentDpr);
+              renderMultiplayerWorld(ctx, renderSnap, myId, camX, camY, viewW, viewH);
               ctx.restore();
             }
           }

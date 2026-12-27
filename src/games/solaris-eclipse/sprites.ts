@@ -1,4 +1,5 @@
 import { clamp, TAU } from '../../engine/math';
+import { getCachedSprite, getRadialGlowSprite } from './glowCache';
 import type { HeroId } from './types';
 
 export interface HeroSpriteOptions {
@@ -102,17 +103,22 @@ export function drawHeroSprite(ctx: CanvasRenderingContext2D, o: HeroSpriteOptio
 
   // 1. Ambient Hero Ground Light & Soft Ground Shadow
   if (!isGhost) {
-    ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
-    const light = ctx.createRadialGradient(0, 0, 8, 0, 0, 148);
-    light.addColorStop(0, `${color}30`);
-    light.addColorStop(0.55, `${secondaryColor}10`);
-    light.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = light;
-    ctx.beginPath();
-    ctx.arc(0, 0, 148, 0, TAU);
-    ctx.fill();
-    ctx.restore();
+    const lightSprite = getRadialGlowSprite(
+      `hero_light_${color}_${secondaryColor}`,
+      [
+        [0, `${color}30`],
+        [0.55, `${secondaryColor}10`],
+        [1, 'rgba(0,0,0,0)'],
+      ],
+      128,
+      0.05,
+    );
+    if (lightSprite) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.drawImage(lightSprite, -148, -148, 296, 296);
+      ctx.restore();
+    }
 
     // Soft directional drop shadow
     ctx.fillStyle = 'rgba(0, 0, 0, 0.54)';
@@ -655,13 +661,19 @@ export function drawEnemySprite(ctx: CanvasRenderingContext2D, o: EnemySpriteOpt
   if (kind === 'elite') {
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
-    const g = ctx.createRadialGradient(0, 0, radius * 0.3, 0, 0, radius * 2.1);
-    g.addColorStop(0, 'rgba(251, 191, 36, 0.32)');
-    g.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.arc(0, 0, radius * 2.1, 0, TAU);
-    ctx.fill();
+    const eliteAura = getRadialGlowSprite(
+      'elite_aura',
+      [
+        [0, 'rgba(251, 191, 36, 0.32)'],
+        [1, 'rgba(0,0,0,0)'],
+      ],
+      96,
+      0.14,
+    );
+    if (eliteAura) {
+      const ar = radius * 2.1;
+      ctx.drawImage(eliteAura, -ar, -ar, ar * 2, ar * 2);
+    }
 
     ctx.rotate(-elapsed * 1.6);
     ctx.strokeStyle = '#fbbf24';
@@ -1047,14 +1059,20 @@ export function drawBossSprite(ctx: CanvasRenderingContext2D, o: BossSpriteOptio
     const p = clamp(1 - introTimer / 2.2, 0, 1);
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
-    const g = ctx.createRadialGradient(0, 0, 10, 0, 0, radius * 2.8);
-    g.addColorStop(0, `${color}88`);
-    g.addColorStop(0.55, `${coreColor}33`);
-    g.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.arc(0, 0, radius * 2.8, 0, TAU);
-    ctx.fill();
+    const introSprite = getRadialGlowSprite(
+      `boss_intro_${color}_${coreColor}`,
+      [
+        [0, `${color}88`],
+        [0.55, `${coreColor}33`],
+        [1, 'rgba(0,0,0,0)'],
+      ],
+      128,
+      0.08,
+    );
+    if (introSprite) {
+      const ir = radius * 2.8;
+      ctx.drawImage(introSprite, -ir, -ir, ir * 2, ir * 2);
+    }
 
     ctx.strokeStyle = color;
     ctx.lineWidth = 4.5;
@@ -1085,13 +1103,19 @@ export function drawBossSprite(ctx: CanvasRenderingContext2D, o: BossSpriteOptio
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
   const auraR = radius * (2.2 + (phase - 1) * 0.35);
-  const aura = ctx.createRadialGradient(0, 0, radius * 0.3, 0, 0, auraR);
-  aura.addColorStop(0, `${phase >= 2 ? '#f43f5e' : color}55`);
-  aura.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = aura;
-  ctx.beginPath();
-  ctx.arc(0, 0, auraR, 0, TAU);
-  ctx.fill();
+  const auraColor = phase >= 2 ? '#f43f5e' : color;
+  const auraSprite = getRadialGlowSprite(
+    `boss_aura_${auraColor}`,
+    [
+      [0, `${auraColor}55`],
+      [1, 'rgba(0,0,0,0)'],
+    ],
+    128,
+    0.14,
+  );
+  if (auraSprite) {
+    ctx.drawImage(auraSprite, -auraR, -auraR, auraR * 2, auraR * 2);
+  }
   ctx.restore();
 
   if (bossType === 'malakor') {
@@ -1434,18 +1458,26 @@ export function drawSolarVase(
   ctx.ellipse(4, 8, radius * 0.88, radius * 0.52, 0, 0, TAU);
   ctx.fill();
 
-  // Ceramic body
-  const bodyGrad = ctx.createRadialGradient(-4, -5, 2, 0, 0, radius);
-  bodyGrad.addColorStop(0, kind === 'urn' ? '#d97706' : '#ea580c');
-  bodyGrad.addColorStop(0.65, kind === 'urn' ? '#78350f' : '#9a3412');
-  bodyGrad.addColorStop(1, '#3b1506');
-  ctx.fillStyle = bodyGrad;
-  ctx.strokeStyle = '#fbbf24';
-  ctx.lineWidth = 1.8;
-  ctx.beginPath();
-  ctx.arc(0, -2, radius * 0.82, 0, TAU);
-  ctx.fill();
-  ctx.stroke();
+  // Ceramic body (cached offscreen sprite so zero per-vase gradient allocations!)
+  const vaseSprite = getCachedSprite(`vase_body_${kind}`, 64, 64, (gCtx, w) => {
+    const c = w * 0.5;
+    const rad = c - 4;
+    const bodyGrad = gCtx.createRadialGradient(c - rad * 0.24, c - rad * 0.28, rad * 0.12, c, c, rad);
+    bodyGrad.addColorStop(0, kind === 'urn' ? '#d97706' : '#ea580c');
+    bodyGrad.addColorStop(0.65, kind === 'urn' ? '#78350f' : '#9a3412');
+    bodyGrad.addColorStop(1, '#3b1506');
+    gCtx.fillStyle = bodyGrad;
+    gCtx.strokeStyle = '#fbbf24';
+    gCtx.lineWidth = 3;
+    gCtx.beginPath();
+    gCtx.arc(c, c, rad * 0.88, 0, TAU);
+    gCtx.fill();
+    gCtx.stroke();
+  });
+  if (vaseSprite) {
+    const drawR = radius * 0.94;
+    ctx.drawImage(vaseSprite, -drawR, -2 - drawR, drawR * 2, drawR * 2);
+  }
 
   // Bronze-gold decorative shoulder band
   ctx.strokeStyle = '#fde047';

@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { MpReconnectBanner } from '../../components/MpReconnectBanner';
 import { MpChatBox, MpPingBadge } from '../../components/MpRoomTools';
+import { getRecommended2dDpr } from '../../engine/gpuPerf';
 import { InputManager } from '../../engine/input';
 import { damp } from '../../engine/math';
 import { loadMpProfile, readUnifiedPlayerName, reportMpMatchResult } from '../../engine/mpProfile';
@@ -25,6 +26,7 @@ import { BrawlLobby } from './components/BrawlLobby';
 import { PostMatchScreen } from './components/PostMatchScreen';
 import { StarrDropModal } from './components/StarrDropModal';
 import { BRAWLERS, MODE_META } from './data';
+import { clearMapArtCaches } from './mapArt';
 import { BrawlMpClient } from './multiplayer';
 import { computeBrawlCameraZoom, renderBrawlArena, type ActiveAimPreview } from './renderer';
 import { applyMatchProgression, hasStarPowerUnlocked, loadBrawlSave } from './save';
@@ -89,671 +91,235 @@ const PIN_BUTTONS: { key: string; code: string; kind: BrawlPinKind; emoji: strin
   { key: '4', code: 'Digit4', kind: 'fire', emoji: '🔥', label: 'Alev' },
 ];
 
-export const SunBrawlGame: React.FC<GameComponentProps> = () => {
-  const { notifyRoomReady } = useParty();
-  const [save, setSave] = useState<BrawlSaveData>(() => loadBrawlSave());
-  const [activeMatch, setActiveMatch] = useState<{
-    config: MatchStartConfig;
-    isHost: boolean;
-    isSpectator?: boolean;
-  } | null>(null);
-  const [hud, setHud] = useState<LiveHudState | null>(null);
-  const [result, setResult] = useState<MatchResultSummary | null>(null);
-  const [openRewardStarr, setOpenRewardStarr] = useState(false);
-  const [matchChatOpen, setMatchChatOpen] = useState(false);
-  const [muted, setMuted] = useState(brawlAudio.muted);
-  const [spectateIndex, setSpectateIndex] = useState(0);
-  const spectateIndexRef = useRef(0);
-  const [emoteToast, setEmoteToast] = useState<string | null>(null);
+function formatClock(sec: number): string {
+  return `${String(Math.floor(Math.max(0, sec) / 60)).padStart(2, '0')}:${String(Math.max(0, sec) % 60).padStart(2, '0')}`;
+}
 
-  useEffect(() => {
-    setMuted(brawlAudio.muted);
-    return brawlAudio.subscribeMute(setMuted);
-  }, []);
-
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const simRef = useRef<SunBrawlSimulation | null>(null);
-  const rewardedRef = useRef(false);
-  const queuedPinRef = useRef<BrawlPinKind | null>(null);
-  const queuedHyperRef = useRef(false);
-  const queuedAutoFireRef = useRef(false);
-  const queuedAutoGadgetRef = useRef(false);
-  const queuedAutoSuperRef = useRef(false);
-
-  // === LAN MULTIPLAYER ===
-  const mpClientRef = useRef<BrawlMpClient | null>(null);
-  if (!mpClientRef.current) mpClientRef.current = new BrawlMpClient();
-  const [mpConnected, setMpConnected] = useState(false);
-  const [mpPlayerId, setMpPlayerId] = useState('');
-  const mpPlayerIdRef = useRef('');
-  const [mpPingMs, setMpPingMs] = useState<number | null>(null);
-  const [mpRoom, setMpRoom] = useState<BrawlRoomState | null>(null);
-  const [mpIsSpectator, setMpIsSpectator] = useState(false);
-  const [mpChat, setMpChat] = useState<MpChatMessage[]>([]);
-  const [autoOpenMp, setAutoOpenMp] = useState(false);
-  const [mpPublicRooms, setMpPublicRooms] = useState<BrawlRoomListing[]>([]);
-  const [mpLocalHost, setMpLocalHost] = useState('');
-  const [mpError, setMpError] = useState<string | null>(null);
-  const [mpReconnectAttempt, setMpReconnectAttempt] = useState(0);
-  const [mpHostMigratedName, setMpHostMigratedName] = useState<string | null>(null);
-  const [mpBotTakeovers, setMpBotTakeovers] = useState<Record<string, string>>({});
-  const partyNotifiedCodeRef = useRef<string | null>(null);
-  const mpRoomRef = useRef<BrawlRoomState | null>(null);
-  mpRoomRef.current = mpRoom;
-
-  useEffect(() => {
-    preloadBrawlAssets();
-    return () => {
-      brawlAudio.stopMusic();
-      mpClientRef.current?.disconnect();
-    };
-  }, []);
-
-  // Dynamic Brawl Stars Style Music Mode Switcher (Lobby / Match / Final-Stretch Intense)
-  useEffect(() => {
-    if (!activeMatch) {
-      brawlAudio.setMusicMode('lobby');
-      return;
-    }
-    if (result) {
-      brawlAudio.setMusicMode('none');
-      return;
-    }
-    const isIntense = Boolean(
-      hud &&
-        (hud.overtimeActive ||
-          hud.countdownTeam !== null ||
-          (hud.mode === 'showdown' && hud.aliveCount <= 3) ||
-          ((hud.mode === 'brawl_ball' || hud.mode === 'heist') && hud.matchTimerSec <= 20) ||
-          (hud.mode === 'knockout' && hud.knockoutGasInSec <= 10)),
-    );
-    brawlAudio.setMusicMode(isIntense ? 'match_intense' : 'match');
-  }, [
-    activeMatch,
-    result,
-    hud?.overtimeActive,
-    hud?.countdownTeam,
-    hud?.mode,
-    hud?.aliveCount,
-    hud?.matchTimerSec,
-    hud?.knockoutGasInSec,
-  ]);
-
-  const applyMatchRewards = useCallback((res: MatchResultSummary) => {
-    if (rewardedRef.current) return;
-    rewardedRef.current = true;
-    setResult(res);
-    setSave((prev) => applyMatchProgression(prev, res));
-    if (mpRoomRef.current) {
-      const myProf = loadMpProfile();
-      const won = res.won;
-      reportMpMatchResult({
-        matchId: `brawl_${Date.now()}_${mpRoomRef.current.code}`,
-        game: 'brawl',
-        mode: res.mode,
-        won,
-        participants: [
-          {
-            id: myProf.id,
-            name: myProf.name,
-            avatarId: myProf.avatarId,
-            title: myProf.selectedTitle,
-            won,
-          },
-        ],
-      }).catch(() => {});
-    }
-  }, []);
-
-  const ensureMpConnected = useCallback(() => {
-    const client = mpClientRef.current!;
-    client.connect({
-      onOpen: () => {
-        setMpConnected(true);
-        setMpReconnectAttempt(0);
-        setMpError(null);
-      },
-      onClose: () => setMpConnected(false),
-      onReconnecting: (attempt) => setMpReconnectAttempt(attempt),
-      onHostMigrated: (_newHostId, newHostName, room) => {
-        setMpRoom(room);
-        setMpHostMigratedName(newHostName);
-        window.setTimeout(() => setMpHostMigratedName(null), 4000);
-      },
-      onBotTakeover: (pid, playerName, active) => {
-        simRef.current?.setPlayerBotTakeover(pid, active);
-        setMpBotTakeovers((prev) => {
-          const next = { ...prev };
-          if (active) next[pid] = playerName;
-          else delete next[pid];
-          return next;
-        });
-      },
-      onWelcome: (pid) => {
-        mpPlayerIdRef.current = pid;
-        setMpPlayerId(pid);
-      },
-      onRoomsList: (rooms, host) => {
-        setMpPublicRooms(rooms);
-        if (host) setMpLocalHost(host);
-      },
-      onRoomState: (r) => {
-        setMpRoom(r);
-        setMpError(null);
-        if (r && r.hostId === mpPlayerIdRef.current && !r.inGame && partyNotifiedCodeRef.current !== r.code) {
-          partyNotifiedCodeRef.current = r.code;
-          notifyRoomReady({ gameId: 'sun-brawl', code: r.code });
-        }
-        if (!r) {
-          partyNotifiedCodeRef.current = null;
-          setMpBotTakeovers({});
-        }
-      },
-      onSpectatorJoined: (r) => {
-        setMpIsSpectator(true);
-        setMpRoom(r);
-        setMpError(null);
-      },
-      onKicked: (msg) => {
-        setMpRoom(null);
-        setMpIsSpectator(false);
-        setActiveMatch(null);
-        setResult(null);
-        setMpError(msg);
-      },
-      onHostLeft: () => {
-        setActiveMatch(null);
-        setResult(null);
-        setMpError('Oda kurucusu ayrıldı — yeni kurucu atandı, lobiye dönüldü.');
-      },
-      onChat: (msg) => {
-        setMpChat((prev) => [...prev.slice(-39), msg]);
-      },
-      onEmote: (ev) => {
-        setEmoteToast(`${ev.fromName}: ${ev.emote}`);
-        window.setTimeout(() => setEmoteToast(null), 2600);
-      },
-      onMatchStart: (r, opts) => {
-        setMpRoom(r);
-        const myId = mpPlayerIdRef.current;
-        const me = r.players.find((p) => p.id === myId);
-        const isSpec = Boolean(opts?.spectator) || !me;
-        setMpIsSpectator(isSpec);
-        rewardedRef.current = false;
-        setResult(null);
-        setActiveMatch({
-          isHost: !isSpec && r.hostId === myId,
-          isSpectator: isSpec,
-          config: {
-            mode: r.mode,
-            playerId: isSpec ? (r.players[0]?.id ?? myId) : myId,
-            playerName: me?.name ?? 'Seyirci',
-            playerBrawler: me?.brawlerId ?? r.players[0]?.brawlerId ?? 'roxy',
-            playerLevel: 11,
-            playerHasStarPower: true,
-            botDifficulty: r.botDifficulty ?? 'normal',
-            isMultiplayer: true,
-            humanPlayers: r.players.map((p) => ({
-              id: p.id,
-              name: p.name,
-              brawlerId: p.brawlerId,
-              team: p.team,
-            })),
-          },
-        });
-      },
-      onClientInput: (fromId, input) => {
-        simRef.current?.setInput(fromId, input);
-      },
-      onHostState: (snap) => {
-        const sim = simRef.current;
-        if (!sim) return;
-        sim.applyNetworkSnapshot(snap);
-        if (snap.finished && snap.result) applyMatchRewards(snap.result);
-      },
-      onPing: (ms) => setMpPingMs(ms),
-      onError: (msg) => setMpError(msg),
-    });
-  }, [applyMatchRewards, notifyRoomReady]);
-
-  // Auto-handle invite links & Launcher Multiplayer Hub join requests!
-  useEffect(() => {
-    const inv = consumePendingInvite('sun-brawl');
-    if (!inv) return;
-    setAutoOpenMp(true);
-    ensureMpConnected();
-    const savedName = readUnifiedPlayerName('sun_brawl_name', 'YıldızTR');
-    mpClientRef.current?.joinRoomAtHost(
-      inv.host ?? '',
-      inv.code,
-      savedName,
-      save.selectedBrawler,
-      inv.password ?? '',
-      Boolean(inv.spectator),
-    );
-  }, [ensureMpConnected, save.selectedBrawler]);
-
-  // === LIVE 60 FPS MATCH LOOP WITH EXACT BRAWL STARS TAP-AUTO-AIM / HOLD-MANUAL-AIM + PINS ===
-  useEffect(() => {
-    if (!activeMatch) return;
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-
-    const sim = new SunBrawlSimulation(activeMatch.config, (res) => {
-      applyMatchRewards(res);
-    });
-    simRef.current = sim;
-
-    const input = new InputManager();
-    input.attach(canvas);
-
-    let holdKind: 'none' | 'primary' | 'super' | 'gadget' = 'none';
-    let holdStartMs = 0;
-    let prevPrimaryDown = false;
-    let prevSuperDown = false;
-    let prevGadgetDown = false;
-    let prevHyperDown = false;
-    const prevPinDown: Record<string, boolean> = {};
-
-    let camX = sim.getLocalFighter()?.x ?? sim.worldWidth * 0.5;
-    let camY = sim.getLocalFighter()?.y ?? sim.worldHeight * 0.5;
-    let lastTs = performance.now();
-    let hudTimer = 0;
-    let netTimer = 0;
-    let raf = 0;
-
-    const loop = (now: number) => {
-      raf = requestAnimationFrame(loop);
-      if (document.hidden) {
-        lastTs = now;
-        return;
-      }
-      const dt = Math.min((now - lastTs) / 1000, 0.05);
-      lastTs = now;
-
-      const rect = canvas.getBoundingClientRect();
-      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-      const cw = Math.max(320, Math.floor(rect.width * dpr));
-      const ch = Math.max(240, Math.floor(rect.height * dpr));
-      if (canvas.width !== cw || canvas.height !== ch) {
-        canvas.width = cw;
-        canvas.height = ch;
-      }
-
-      const local = sim.getLocalFighter();
-      const mv = input.getMoveVector();
-      const camZoom = computeBrawlCameraZoom(rect.width, rect.height);
-      const worldMouseX = (input.mouseX - rect.width * 0.5) / camZoom + camX;
-      const worldMouseY = (input.mouseY - rect.height * 0.5) / camZoom + camY;
-      const aimAngle = local ? Math.atan2(worldMouseY - local.y, worldMouseX - local.x) : 0;
-      const aimDist = local ? Math.hypot(worldMouseX - local.x, worldMouseY - local.y) : 200;
-
-      const primaryDown = input.isMouseDown(0) || input.isDown('Space');
-      const superDown = input.isMouseDown(2) || input.isDown('KeyE');
-      const gadgetDown = input.isDown('KeyQ') || input.isDown('KeyF');
-      const hyperDown = input.isDown('KeyC') || input.isDown('ShiftLeft') || input.isDown('ShiftRight');
-
-      let hyperFire = queuedHyperRef.current;
-      queuedHyperRef.current = false;
-      if (hyperDown && !prevHyperDown) {
-        hyperFire = true;
-      }
-      prevHyperDown = hyperDown;
-
-      // Check 1-4 Keyboard Pin Hotkeys or UI click queue!
-      let pin: BrawlPinKind | null = queuedPinRef.current;
-      queuedPinRef.current = null;
-      for (const pb of PIN_BUTTONS) {
-        const down = input.isDown(pb.code);
-        if (down && !prevPinDown[pb.code]) {
-          pin = pb.kind;
-        }
-        prevPinDown[pb.code] = down;
-      }
-
-      let fire = false;
-      let autoFire = queuedAutoFireRef.current;
-      let superFire = false;
-      let autoSuper = queuedAutoSuperRef.current;
-      let gadget = false;
-      let autoGadget = queuedAutoGadgetRef.current;
-      queuedAutoFireRef.current = false;
-      queuedAutoSuperRef.current = false;
-      queuedAutoGadgetRef.current = false;
-
-      if (primaryDown && !prevPrimaryDown) {
-        holdKind = 'primary';
-        holdStartMs = now;
-      }
-      if (superDown && !prevSuperDown && (local?.superCharge ?? 0) >= 100) {
-        holdKind = 'super';
-        holdStartMs = now;
-      }
-      if (gadgetDown && !prevGadgetDown && (local?.gadgetsLeft ?? 0) > 0 && (local?.gadgetCooldown ?? 0) <= 0) {
-        holdKind = 'gadget';
-        holdStartMs = now;
-      }
-
-      if (!primaryDown && prevPrimaryDown && holdKind === 'primary') {
-        const heldMs = now - holdStartMs;
-        if (heldMs < TAP_THRESHOLD_MS) autoFire = true;
-        else if (aimDist >= CANCEL_DIST_PX) fire = true;
-        holdKind = 'none';
-      }
-      if (!superDown && prevSuperDown && holdKind === 'super') {
-        const heldMs = now - holdStartMs;
-        if (heldMs < TAP_THRESHOLD_MS) autoSuper = true;
-        else if (aimDist >= CANCEL_DIST_PX) superFire = true;
-        holdKind = 'none';
-      }
-      if (!gadgetDown && prevGadgetDown && holdKind === 'gadget') {
-        const heldMs = now - holdStartMs;
-        if (heldMs < TAP_THRESHOLD_MS) autoGadget = true;
-        else if (aimDist >= CANCEL_DIST_PX) gadget = true;
-        holdKind = 'none';
-      }
-
-      if (!primaryDown && !superDown && !gadgetDown) holdKind = 'none';
-
-      prevPrimaryDown = primaryDown;
-      prevSuperDown = superDown;
-      prevGadgetDown = gadgetDown;
-
-      const showAimPreview = holdKind !== 'none' && now - holdStartMs >= 90;
-      const aimPreview: ActiveAimPreview = {
-        kind: showAimPreview ? holdKind : 'none',
-        angle: aimAngle,
-        dist: aimDist,
-        cancelled: showAimPreview && aimDist < CANCEL_DIST_PX,
-      };
-
-      const playerInput: BrawlPlayerInput = {
-        moveX: Number(mv.x.toFixed(2)),
-        moveY: Number(mv.y.toFixed(2)),
-        aimAngle: Number(aimAngle.toFixed(2)),
-        aimDist: Math.round(aimDist),
-        fire,
-        autoFire,
-        superFire,
-        autoSuper,
-        gadget,
-        autoGadget,
-        hyperFire,
-        pin,
-      };
-
-      if (!activeMatch.config.isMultiplayer || activeMatch.isHost) {
-        sim.setInput(activeMatch.config.playerId, playerInput);
-        sim.update(dt);
-        if (activeMatch.config.isMultiplayer) {
-          netTimer += dt;
-          if (netTimer >= 0.033) {
-            netTimer = 0;
-            mpClientRef.current?.send({ type: 'host_state', snap: sim.serializeSnapshot() }, true);
-          }
-        }
-      } else {
-        sim.interpolateClientState(dt);
-        if (!activeMatch.isSpectator) {
-          netTimer += dt;
-          const urgent = fire || autoFire || superFire || autoSuper || gadget || autoGadget || hyperFire || Boolean(pin);
-          if (urgent || netTimer >= 0.033) {
-            netTimer = 0;
-            mpClientRef.current?.send({ type: 'client_input', input: playerInput }, !urgent);
-          }
-        }
-      }
-
-      const camTarget = activeMatch.isSpectator
-        ? (sim.fighters.filter((f) => f.alive)[
-            spectateIndexRef.current % Math.max(1, sim.fighters.filter((f) => f.alive).length)
-          ] ?? local)
-        : local;
-      if (camTarget) {
-        camX = damp(camX, camTarget.x, 9, dt);
-        camY = damp(camY, camTarget.y, 9, dt);
-      }
-
-      const ctx = canvas.getContext('2d');
-      if (ctx) {
-        ctx.save();
-        ctx.scale(dpr, dpr);
-        renderBrawlArena(ctx, sim, rect.width, rect.height, camX, camY, aimPreview, now * 0.001);
-        ctx.restore();
-      }
-
-      hudTimer += dt;
-      if (hudTimer >= 0.06 && local) {
-        hudTimer = 0;
-        const bSafe = sim.safes.find((s) => s.team === 'blue');
-        const rSafe = sim.safes.find((s) => s.team === 'red');
-        setHud({
-          mode: sim.mode,
-          introTimer: sim.introTimer,
-          aliveCount: sim.aliveCount,
-          blueGems: sim.blueGems,
-          redGems: sim.redGems,
-          countdownTeam: sim.countdownTeam,
-          countdownSec: Math.ceil(sim.countdownSec),
-          blueGoals: sim.blueGoals,
-          redGoals: sim.redGoals,
-          overtimeActive: sim.overtimeActive,
-          knockoutRoundsBlue: sim.knockoutRoundsBlue,
-          knockoutRoundsRed: sim.knockoutRoundsRed,
-          knockoutRoundNum: sim.knockoutRoundNum,
-          knockoutBlueAlive: sim.fighters.filter((f) => f.alive && f.team === 'blue').length,
-          knockoutRedAlive: sim.fighters.filter((f) => f.alive && f.team === 'red').length,
-          knockoutGasInSec: Math.max(0, Math.ceil(35 - sim.knockoutRoundElapsed)),
-          blueSafePct: bSafe ? Math.ceil((bSafe.hp / Math.max(1, bSafe.maxHp)) * 100) : 0,
-          redSafePct: rSafe ? Math.ceil((rSafe.hp / Math.max(1, rSafe.maxHp)) * 100) : 0,
-          matchTimerSec: Math.ceil(sim.matchTimerSec),
-          hpRatio: local.hp / Math.max(1, local.maxHp),
-          ammo: local.ammo,
-          superCharge: Math.round(local.superCharge),
-          hyperCharge: Math.round(local.hyperCharge),
-          hyperTimer: Number(local.hyperTimer.toFixed(1)),
-          superReadyBannerTtl: sim.superReadyBannerTtl,
-          gadgetsLeft: local.gadgetsLeft,
-          gadgetCooldown: Math.ceil(local.gadgetCooldown),
-          brawlerId: local.brawlerId,
-          alive: local.alive,
-          respawnTimer: Math.ceil(local.respawnTimer),
-          powerCubes: local.powerCubes,
-          kills: local.kills,
-          banner: sim.banner ? { text: sim.banner.text, sub: sim.banner.sub, color: sim.banner.color } : null,
-          multiKillBanner: sim.multiKillBanner
-            ? { text: sim.multiKillBanner.text, color: sim.multiKillBanner.color }
-            : null,
-          killFeed: [...sim.killFeed],
-        });
-      }
-
-      input.endFrame();
-    };
-
-    raf = requestAnimationFrame(loop);
-
-    return () => {
-      cancelAnimationFrame(raf);
-      input.detach();
-      simRef.current = null;
-    };
-  }, [activeMatch, applyMatchRewards]);
-
-  if (!activeMatch) {
-    return (
-      <BrawlLobby
-        save={save}
-        onUpdateSave={setSave}
-        onStartSolo={(mode, brawlerId, playerName, difficulty) => {
-          rewardedRef.current = false;
-          setResult(null);
-          setActiveMatch({
-            isHost: true,
-            config: {
-              mode,
-              playerId: 'local_player',
-              playerName,
-              playerBrawler: brawlerId,
-              playerLevel: save.brawlerLevels[brawlerId] ?? 1,
-              playerHasStarPower: hasStarPowerUnlocked(save, brawlerId),
-              botDifficulty: difficulty,
-              isMultiplayer: false,
-            },
-          });
-        }}
-        mpClient={mpClientRef.current!}
-        mpConnected={mpConnected}
-        mpPlayerId={mpPlayerId}
-        mpPingMs={mpPingMs}
-        mpRoom={mpRoom}
-        mpIsSpectator={mpIsSpectator}
-        mpChat={mpChat}
-        autoOpenMp={autoOpenMp}
-        mpPublicRooms={mpPublicRooms}
-        mpLocalHost={mpLocalHost}
-        mpError={mpError}
-        onOpenMpTab={ensureMpConnected}
+function renderArcRing(pct: number, radius: number, stroke: string, strokeWidth = 3.5) {
+  const circ = 2 * Math.PI * radius;
+  const clamped = Math.max(0, Math.min(100, pct));
+  const offset = circ * (1 - clamped / 100);
+  const box = (radius + strokeWidth + 2) * 2;
+  const c = box / 2;
+  return (
+    <svg
+      width={box}
+      height={box}
+      viewBox={`0 0 ${box} ${box}`}
+      className="pointer-events-none absolute inset-0 h-full w-full -rotate-90"
+    >
+      <circle
+        cx={c}
+        cy={c}
+        r={radius}
+        fill="none"
+        stroke="rgba(255,255,255,0.12)"
+        strokeWidth={strokeWidth}
       />
-    );
+      <circle
+        cx={c}
+        cy={c}
+        r={radius}
+        fill="none"
+        stroke={stroke}
+        strokeWidth={strokeWidth}
+        strokeLinecap="round"
+        strokeDasharray={circ}
+        strokeDashoffset={offset}
+        className="transition-[stroke-dashoffset] duration-100"
+      />
+    </svg>
+  );
+}
+
+function isSameHudState(prev: LiveHudState | null, next: LiveHudState): boolean {
+  if (!prev) return false;
+  if (
+    prev.mode !== next.mode ||
+    (prev.introTimer > 0) !== (next.introTimer > 0) ||
+    (prev.introTimer > 0.55) !== (next.introTimer > 0.55) ||
+    prev.aliveCount !== next.aliveCount ||
+    prev.blueGems !== next.blueGems ||
+    prev.redGems !== next.redGems ||
+    prev.countdownTeam !== next.countdownTeam ||
+    prev.countdownSec !== next.countdownSec ||
+    prev.blueGoals !== next.blueGoals ||
+    prev.redGoals !== next.redGoals ||
+    prev.overtimeActive !== next.overtimeActive ||
+    prev.knockoutRoundsBlue !== next.knockoutRoundsBlue ||
+    prev.knockoutRoundsRed !== next.knockoutRoundsRed ||
+    prev.knockoutRoundNum !== next.knockoutRoundNum ||
+    prev.knockoutBlueAlive !== next.knockoutBlueAlive ||
+    prev.knockoutRedAlive !== next.knockoutRedAlive ||
+    prev.knockoutGasInSec !== next.knockoutGasInSec ||
+    prev.blueSafePct !== next.blueSafePct ||
+    prev.redSafePct !== next.redSafePct ||
+    prev.matchTimerSec !== next.matchTimerSec ||
+    (prev.hpRatio <= 0.25) !== (next.hpRatio <= 0.25) ||
+    prev.ammo !== next.ammo ||
+    prev.superCharge !== next.superCharge ||
+    prev.hyperCharge !== next.hyperCharge ||
+    prev.hyperTimer !== next.hyperTimer ||
+    (prev.superReadyBannerTtl > 0) !== (next.superReadyBannerTtl > 0) ||
+    prev.gadgetsLeft !== next.gadgetsLeft ||
+    prev.gadgetCooldown !== next.gadgetCooldown ||
+    prev.brawlerId !== next.brawlerId ||
+    prev.alive !== next.alive ||
+    prev.respawnTimer !== next.respawnTimer ||
+    prev.powerCubes !== next.powerCubes ||
+    prev.kills !== next.kills
+  ) {
+    return false;
   }
 
-  const spec = hud ? BRAWLERS[hud.brawlerId] : BRAWLERS.roxy;
-  const lowHp = Boolean(hud && hud.alive && hud.hpRatio <= 0.25 && !result);
-  const formatClock = (sec: number) =>
-    `${String(Math.floor(Math.max(0, sec) / 60)).padStart(2, '0')}:${String(Math.max(0, sec) % 60).padStart(2, '0')}`;
+  const pb = prev.banner;
+  const nb = next.banner;
+  if (Boolean(pb) !== Boolean(nb)) return false;
+  if (pb && nb && (pb.text !== nb.text || pb.sub !== nb.sub || pb.color !== nb.color)) return false;
 
-  // Identify brief center-only typographic calls (GOL / UZATMA) vs sleek top-pill alerts
-  const isCriticalGoalOrOvertime = Boolean(
-    hud?.banner &&
-      hud.introTimer <= 0 &&
-      (hud.banner.text.includes('GOL') || hud.banner.text.includes('UZATMA')),
-  );
+  const pm = prev.multiKillBanner;
+  const nm = next.multiKillBanner;
+  if (Boolean(pm) !== Boolean(nm)) return false;
+  if (pm && nm && (pm.text !== nm.text || pm.color !== nm.color)) return false;
 
-  // SVG Circular Arc Helper for Action Buttons (r = 28 -> circumference ≈ 175.93)
-  const renderArcRing = (pct: number, radius: number, stroke: string, strokeWidth = 3.5) => {
-    const circ = 2 * Math.PI * radius;
-    const clamped = Math.max(0, Math.min(100, pct));
-    const offset = circ * (1 - clamped / 100);
-    const box = (radius + strokeWidth + 2) * 2;
-    const c = box / 2;
-    return (
-      <svg
-        width={box}
-        height={box}
-        viewBox={`0 0 ${box} ${box}`}
-        className="pointer-events-none absolute inset-0 h-full w-full -rotate-90"
-      >
-        <circle
-          cx={c}
-          cy={c}
-          r={radius}
-          fill="none"
-          stroke="rgba(255,255,255,0.12)"
-          strokeWidth={strokeWidth}
-        />
-        <circle
-          cx={c}
-          cy={c}
-          r={radius}
-          fill="none"
-          stroke={stroke}
-          strokeWidth={strokeWidth}
-          strokeLinecap="round"
-          strokeDasharray={circ}
-          strokeDashoffset={offset}
-          className="transition-[stroke-dashoffset] duration-100"
-        />
-      </svg>
+  const pkf = prev.killFeed;
+  const nkf = next.killFeed;
+  if (pkf.length !== nkf.length) return false;
+  if (pkf.length > 0) {
+    if (pkf[0].id !== nkf[0].id || pkf[pkf.length - 1].id !== nkf[nkf.length - 1].id) {
+      return false;
+    }
+  }
+  return true;
+}
+
+interface MatchHudOverlayProps {
+  hud: LiveHudState;
+  isMultiplayer: boolean;
+  isSpectator: boolean;
+  muted: boolean;
+  mpPingMs: number | null;
+  mpConnected: boolean;
+  matchChatOpen: boolean;
+  mpChat: MpChatMessage[];
+  emoteToast: string | null;
+  onExit: () => void;
+  onToggleMute: () => void;
+  onToggleChat: () => void;
+  onNextSpectate: () => void;
+  onSendChat: (text: string) => void;
+  onSendEmote: (em: string) => void;
+  onQueuePin: (kind: BrawlPinKind) => void;
+  onQueueAutoFire: () => void;
+  onQueueAutoSuper: () => void;
+  onQueueAutoGadget: () => void;
+  onQueueHyper: () => void;
+}
+
+const MatchHudOverlay = React.memo<MatchHudOverlayProps>(
+  ({
+    hud,
+    isMultiplayer,
+    isSpectator,
+    muted,
+    mpPingMs,
+    mpConnected,
+    matchChatOpen,
+    mpChat,
+    emoteToast,
+    onExit,
+    onToggleMute,
+    onToggleChat,
+    onNextSpectate,
+    onSendChat,
+    onSendEmote,
+    onQueuePin,
+    onQueueAutoFire,
+    onQueueAutoSuper,
+    onQueueAutoGadget,
+    onQueueHyper,
+  }) => {
+    const spec = BRAWLERS[hud.brawlerId];
+    const lowHp = hud.alive && hud.hpRatio <= 0.25;
+    const isCriticalGoalOrOvertime = Boolean(
+      hud.banner &&
+        hud.introTimer <= 0 &&
+        (hud.banner.text.includes('GOL') || hud.banner.text.includes('UZATMA')),
     );
-  };
 
-  return (
-    <div className="relative h-full w-full overflow-hidden bg-[#0a1438] select-none">
-      <canvas ref={canvasRef} className="block h-full w-full cursor-crosshair" />
+    return (
+      <>
+        {/* === SUBTLE LOW-HP RED VIGNETTE === */}
+        {lowHp && (
+          <div
+            className="pointer-events-none absolute inset-0 animate-pulse"
+            style={{
+              boxShadow: 'inset 0 0 85px 22px rgba(225, 29, 72, 0.45)',
+            }}
+          />
+        )}
 
-      {/* === SUBTLE LOW-HP RED VIGNETTE === */}
-      {lowHp && (
-        <div
-          className="pointer-events-none absolute inset-0 animate-pulse"
-          style={{
-            boxShadow: 'inset 0 0 85px 22px rgba(225, 29, 72, 0.45)',
-          }}
-        />
-      )}
+        {/* === ACTIVE HYPERCHARGE PURPLE EDGE GLOW === */}
+        {hud.hyperTimer > 0 && (
+          <div
+            className="pointer-events-none absolute inset-0"
+            style={{
+              boxShadow: 'inset 0 0 70px 14px rgba(217, 70, 239, 0.42)',
+            }}
+          />
+        )}
 
-      {/* === ACTIVE HYPERCHARGE PURPLE EDGE GLOW === */}
-      {hud && hud.hyperTimer > 0 && !result && (
-        <div
-          className="pointer-events-none absolute inset-0"
-          style={{
-            boxShadow: 'inset 0 0 70px 14px rgba(217, 70, 239, 0.42)',
-          }}
-        />
-      )}
-
-      {/* === BRIEF TRANSPARENT MATCH START ("KAVGA!") & GOAL/OVERTIME TYPOGRAPHIC SPLASH === */}
-      {hud && !result && hud.introTimer > 0 && (
-        <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center">
-          {hud.introTimer > 0.55 ? (
-            <div className="sb-hud-pill-in rounded-2xl border border-white/15 bg-[#0b1228]/92 px-8 py-3.5 text-center shadow-2xl">
-              <div className="text-[11px] font-bold uppercase tracking-[0.28em] text-amber-300">
-                {MODE_META[hud.mode].mapName}
+        {/* === BRIEF TRANSPARENT MATCH START ("KAVGA!") & GOAL/OVERTIME TYPOGRAPHIC SPLASH === */}
+        {hud.introTimer > 0 && (
+          <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center">
+            {hud.introTimer > 0.55 ? (
+              <div className="sb-hud-pill-in rounded-2xl border border-white/15 bg-[#0b1228]/92 px-8 py-3.5 text-center shadow-2xl">
+                <div className="text-[11px] font-bold uppercase tracking-[0.28em] text-amber-300">
+                  {MODE_META[hud.mode].mapName}
+                </div>
+                <div className="mt-0.5 font-display text-3xl font-black tracking-wider text-white">
+                  {MODE_META[hud.mode].name}
+                </div>
+                <div className="mt-0.5 text-xs font-medium text-sky-200">
+                  {hud.mode === 'showdown'
+                    ? '10 Savaşçı • Son Kalan Kazanır'
+                    : 'Mavi Takım vs Kırmızı Takım'}
+                </div>
               </div>
-              <div className="mt-0.5 font-display text-3xl font-black tracking-wider text-white">
-                {MODE_META[hud.mode].name}
+            ) : (
+              <div
+                className="font-display text-6xl font-black italic tracking-[0.14em] text-amber-300 sm:text-7xl"
+                style={{
+                  textShadow:
+                    '0 6px 28px rgba(250, 204, 21, 0.65), 0 3px 0 rgba(15, 23, 42, 0.95)',
+                }}
+              >
+                KAVGA!
               </div>
-              <div className="mt-0.5 text-xs font-medium text-sky-200">
-                {hud.mode === 'showdown'
-                  ? '10 Savaşçı • Son Kalan Kazanır'
-                  : 'Mavi Takım vs Kırmızı Takım'}
-              </div>
-            </div>
-          ) : (
+            )}
+          </div>
+        )}
+
+        {isCriticalGoalOrOvertime && hud.banner && (
+          <div className="pointer-events-none absolute inset-0 z-30 flex flex-col items-center justify-center">
             <div
-              className="font-display text-6xl font-black italic tracking-[0.14em] text-amber-300 sm:text-7xl"
+              className="sb-hud-pill-in font-display text-5xl font-black italic tracking-widest sm:text-6xl"
               style={{
-                textShadow:
-                  '0 6px 28px rgba(250, 204, 21, 0.65), 0 3px 0 rgba(15, 23, 42, 0.95)',
+                color: hud.banner.color,
+                textShadow: '0 6px 26px rgba(0,0,0,0.65), 0 3px 0 rgba(15,23,42,0.95)',
               }}
             >
-              KAVGA!
+              {hud.banner.text}
             </div>
-          )}
-        </div>
-      )}
-
-      {hud && !result && isCriticalGoalOrOvertime && hud.banner && (
-        <div className="pointer-events-none absolute inset-0 z-30 flex flex-col items-center justify-center">
-          <div
-            className="sb-hud-pill-in font-display text-5xl font-black italic tracking-widest sm:text-6xl"
-            style={{
-              color: hud.banner.color,
-              textShadow: '0 6px 26px rgba(0,0,0,0.65), 0 3px 0 rgba(15,23,42,0.95)',
-            }}
-          >
-            {hud.banner.text}
+            {hud.banner.sub && (
+              <div className="mt-1 rounded-full border border-white/12 bg-[#0b1228]/90 px-4 py-1 text-xs font-bold text-white">
+                {hud.banner.sub}
+              </div>
+            )}
           </div>
-          {hud.banner.sub && (
-            <div className="mt-1 rounded-full bg-[#0b1228]/90 px-4 py-1 text-xs font-bold text-white border border-white/12">
-              {hud.banner.sub}
-            </div>
-          )}
-        </div>
-      )}
+        )}
 
-      {/* === CLEAN ERGONOMIC MATCH HUD (REF #2) === */}
-      {mpRoom && (
-        <MpReconnectBanner
-          reconnecting={!mpConnected && mpReconnectAttempt > 0}
-          attempt={mpReconnectAttempt}
-          onRetryNow={() => mpClientRef.current?.retryNow()}
-          hostMigratedName={mpHostMigratedName}
-          botTakeoverNames={Object.values(mpBotTakeovers)}
-        />
-      )}
-
-      {hud && !result && (
+        {/* === CLEAN ERGONOMIC MATCH HUD (REF #2) === */}
         <div className="pointer-events-none absolute inset-0 flex flex-col justify-between p-3.5">
           {/* === TOP ROW: LEFT COMPACT PILL | CENTER SCORE & TIMER | RIGHT KILL FEED === */}
           <div className="relative flex items-start justify-between gap-2">
@@ -761,11 +327,7 @@ export const SunBrawlGame: React.FC<GameComponentProps> = () => {
             <div className="pointer-events-auto flex items-center gap-1.5 rounded-xl border border-white/14 bg-[#0B1228]/94 px-2 py-1.5 text-slate-200 shadow-lg">
               <button
                 type="button"
-                onClick={() => {
-                  if (mpRoom && activeMatch.isHost) mpClientRef.current?.send({ type: 'return_lobby' });
-                  setActiveMatch(null);
-                  setResult(null);
-                }}
+                onClick={onExit}
                 title="Maçtan Çık"
                 aria-label="Maçtan Çık"
                 className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-300 transition hover:bg-rose-500/25 hover:text-rose-300"
@@ -774,7 +336,7 @@ export const SunBrawlGame: React.FC<GameComponentProps> = () => {
               </button>
               <button
                 type="button"
-                onClick={() => setMuted(brawlAudio.toggleMute())}
+                onClick={onToggleMute}
                 title={muted ? 'Sesi Aç' : 'Sesi Kapat'}
                 aria-label={muted ? 'Sesi Aç' : 'Sesi Kapat'}
                 className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-300 transition hover:bg-white/10 hover:text-white"
@@ -785,13 +347,13 @@ export const SunBrawlGame: React.FC<GameComponentProps> = () => {
                   <Volume2 className="h-4 w-4 text-sky-300" />
                 )}
               </button>
-              {activeMatch.config.isMultiplayer && (
+              {isMultiplayer && (
                 <>
                   <div className="h-4 w-px bg-white/12" />
                   <MpPingBadge pingMs={mpPingMs} connected={mpConnected} />
                   <button
                     type="button"
-                    onClick={() => setMatchChatOpen((v) => !v)}
+                    onClick={onToggleChat}
                     title="Maç Sohbeti"
                     className="flex h-7 items-center gap-1 rounded-lg bg-white/6 px-2 text-[11px] font-bold text-amber-200 hover:bg-white/14"
                   >
@@ -799,14 +361,10 @@ export const SunBrawlGame: React.FC<GameComponentProps> = () => {
                   </button>
                 </>
               )}
-              {activeMatch.isSpectator && (
+              {isSpectator && (
                 <button
                   type="button"
-                  onClick={() => {
-                    const next = spectateIndex + 1;
-                    spectateIndexRef.current = next;
-                    setSpectateIndex(next);
-                  }}
+                  onClick={onNextSpectate}
                   className="flex h-7 items-center gap-1 rounded-lg bg-sky-500/25 px-2 text-[11px] font-bold text-sky-200 hover:bg-sky-500/35"
                 >
                   <Eye className="h-3.5 w-3.5" /> Kamera
@@ -971,7 +529,7 @@ export const SunBrawlGame: React.FC<GameComponentProps> = () => {
                 </div>
               )}
 
-              {/* Non-Blocking Sleek Top Alert Pills (Replaces Center Screen Black Banners!) */}
+              {/* Non-Blocking Sleek Top Alert Pills */}
               <div className="mt-1.5 flex flex-col items-center gap-1">
                 {hud.multiKillBanner && (
                   <div
@@ -1022,12 +580,12 @@ export const SunBrawlGame: React.FC<GameComponentProps> = () => {
                 </div>
               )}
 
-              {matchChatOpen && activeMatch.config.isMultiplayer && (
+              {matchChatOpen && isMultiplayer && (
                 <div className="pointer-events-auto w-72">
                   <MpChatBox
                     messages={mpChat}
-                    onSend={(text) => mpClientRef.current?.sendChat(text)}
-                    onEmote={(em) => mpClientRef.current?.sendEmote(em)}
+                    onSend={onSendChat}
+                    onEmote={onSendEmote}
                     quickEmotes={['GG! 🔥', 'Yardım! 🆘', 'Süperim hazır ⚡', 'Helal! 👏']}
                     compact
                     title="Maç Sohbeti"
@@ -1052,9 +610,8 @@ export const SunBrawlGame: React.FC<GameComponentProps> = () => {
             </div>
           </div>
 
-          {/* === BOTTOM ROW: UNOBTRUSIVE EMOTE BAR + ERGONOMIC CURVED ARCADE ACTION BUTTONS (REF #2) === */}
+          {/* === BOTTOM ROW: UNOBTRUSIVE EMOTE BAR + ERGONOMIC CURVED ARCADE ACTION BUTTONS === */}
           <div className="flex items-end justify-end gap-4 pl-[168px]">
-            {/* Discrete 1-4 Pin (Emote) Pill — well clear of bottom-left minimap */}
             <div className="pointer-events-auto hidden items-center gap-1 rounded-full border border-white/12 bg-[#0B1228]/92 px-2 py-1 md:flex">
               {PIN_BUTTONS.map((pb) => (
                 <button
@@ -1062,7 +619,7 @@ export const SunBrawlGame: React.FC<GameComponentProps> = () => {
                   type="button"
                   onPointerDown={(e) => {
                     e.stopPropagation();
-                    queuedPinRef.current = pb.kind;
+                    onQueuePin(pb.kind);
                   }}
                   title={`${pb.label} Rozeti (${pb.key})`}
                   className="flex h-7 w-7 items-center justify-center rounded-full text-sm transition hover:scale-110 hover:bg-white/12"
@@ -1072,15 +629,14 @@ export const SunBrawlGame: React.FC<GameComponentProps> = () => {
               ))}
             </div>
 
-            {/* Curved Ergonomic 4-Button Cluster matching Reference #2 */}
             <div className="relative h-44 w-48 shrink-0">
-              {/* 1. CYAN SALDIRI [Sol Tık] (Middle-Left of arc) */}
+              {/* 1. CYAN SALDIRI [Sol Tık] */}
               <div className="absolute left-3 top-6 flex flex-col items-center">
                 <button
                   type="button"
                   onPointerDown={(e) => {
                     e.stopPropagation();
-                    queuedAutoFireRef.current = true;
+                    onQueueAutoFire();
                   }}
                   title="Saldırı — Tıkla: Oto-Nişan (Sol Tık / Space)"
                   className="pointer-events-auto relative flex h-16 w-16 items-center justify-center rounded-full border border-sky-300/60 bg-gradient-to-b from-sky-400/90 to-blue-600/95 text-white shadow-[0_0_22px_rgba(56,189,248,0.45)] transition hover:scale-105 active:scale-95"
@@ -1096,15 +652,13 @@ export const SunBrawlGame: React.FC<GameComponentProps> = () => {
                 </span>
               </div>
 
-              {/* 2. LARGE GOLDEN SÜPER [Sağ Tık / E] (Top-Right of arc) */}
+              {/* 2. LARGE GOLDEN SÜPER [Sağ Tık / E] */}
               <div className="absolute right-0 top-0 flex flex-col items-center">
                 <button
                   type="button"
                   onPointerDown={(e) => {
                     e.stopPropagation();
-                    if (hud.superCharge >= 100) {
-                      queuedAutoSuperRef.current = true;
-                    }
+                    if (hud.superCharge >= 100) onQueueAutoSuper();
                   }}
                   title={`Süper [Sağ Tık / E]: ${spec.superName} — ${spec.superDesc}`}
                   className={`pointer-events-auto relative flex h-20 w-20 items-center justify-center rounded-full border transition active:scale-95 ${
@@ -1132,15 +686,13 @@ export const SunBrawlGame: React.FC<GameComponentProps> = () => {
                 </span>
               </div>
 
-              {/* 3. EMERALD AKSESUAR [Q] (Bottom-Left of arc) */}
+              {/* 3. EMERALD AKSESUAR [Q] */}
               <div className="absolute bottom-0 left-0 flex flex-col items-center">
                 <button
                   type="button"
                   onPointerDown={(e) => {
                     e.stopPropagation();
-                    if (hud.gadgetsLeft > 0 && hud.gadgetCooldown <= 0) {
-                      queuedAutoGadgetRef.current = true;
-                    }
+                    if (hud.gadgetsLeft > 0 && hud.gadgetCooldown <= 0) onQueueAutoGadget();
                   }}
                   title={`Aksesuar [Q]: ${spec.gadgetName} — ${spec.gadgetDesc}`}
                   className={`pointer-events-auto relative flex h-14 w-14 items-center justify-center rounded-full border transition active:scale-95 ${
@@ -1165,15 +717,13 @@ export const SunBrawlGame: React.FC<GameComponentProps> = () => {
                 </span>
               </div>
 
-              {/* 4. PURPLE HİPERŞARJ [C] (Bottom-Right of arc) */}
+              {/* 4. PURPLE HİPERŞARJ [C] */}
               <div className="absolute bottom-0 right-1 flex flex-col items-center">
                 <button
                   type="button"
                   onPointerDown={(e) => {
                     e.stopPropagation();
-                    if (hud.hyperCharge >= 100 && hud.hyperTimer <= 0) {
-                      queuedHyperRef.current = true;
-                    }
+                    if (hud.hyperCharge >= 100 && hud.hyperTimer <= 0) onQueueHyper();
                   }}
                   title={`Hiperşarj [C]: ${spec.hyperName} — ${spec.hyperDesc}`}
                   className={`pointer-events-auto relative flex h-16 w-16 items-center justify-center rounded-full border transition active:scale-95 ${
@@ -1208,6 +758,702 @@ export const SunBrawlGame: React.FC<GameComponentProps> = () => {
             </div>
           </div>
         </div>
+      </>
+    );
+  },
+);
+MatchHudOverlay.displayName = 'MatchHudOverlay';
+
+export const SunBrawlGame: React.FC<GameComponentProps> = () => {
+  const { notifyRoomReady } = useParty();
+  const [save, setSave] = useState<BrawlSaveData>(() => loadBrawlSave());
+  const [activeMatch, setActiveMatch] = useState<{
+    config: MatchStartConfig;
+    isHost: boolean;
+    isSpectator?: boolean;
+  } | null>(null);
+  const [hud, setHud] = useState<LiveHudState | null>(null);
+  const [result, setResult] = useState<MatchResultSummary | null>(null);
+  const [openRewardStarr, setOpenRewardStarr] = useState(false);
+  const [matchChatOpen, setMatchChatOpen] = useState(false);
+  const [muted, setMuted] = useState(brawlAudio.muted);
+  const spectateIndexRef = useRef(0);
+  const [emoteToast, setEmoteToast] = useState<string | null>(null);
+
+  useEffect(() => {
+    setMuted(brawlAudio.muted);
+    return brawlAudio.subscribeMute(setMuted);
+  }, []);
+
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const viewSizeRef = useRef({ width: 1280, height: 720 });
+  const prevHudRef = useRef<LiveHudState | null>(null);
+  const simRef = useRef<SunBrawlSimulation | null>(null);
+  const rewardedRef = useRef(false);
+  const queuedPinRef = useRef<BrawlPinKind | null>(null);
+  const queuedHyperRef = useRef(false);
+  const queuedAutoFireRef = useRef(false);
+  const queuedAutoGadgetRef = useRef(false);
+  const queuedAutoSuperRef = useRef(false);
+  const hostMigratedTimerRef = useRef<number | null>(null);
+  const emoteToastTimerRef = useRef<number | null>(null);
+  const replayTimerRef = useRef<number | null>(null);
+
+  // === LAN MULTIPLAYER ===
+  const mpClientRef = useRef<BrawlMpClient | null>(null);
+  if (!mpClientRef.current) mpClientRef.current = new BrawlMpClient();
+  const [mpConnected, setMpConnected] = useState(false);
+  const [mpPlayerId, setMpPlayerId] = useState('');
+  const mpPlayerIdRef = useRef('');
+  const [mpPingMs, setMpPingMs] = useState<number | null>(null);
+  const [mpRoom, setMpRoom] = useState<BrawlRoomState | null>(null);
+  const [mpIsSpectator, setMpIsSpectator] = useState(false);
+  const [mpChat, setMpChat] = useState<MpChatMessage[]>([]);
+  const [autoOpenMp, setAutoOpenMp] = useState(false);
+  const [mpPublicRooms, setMpPublicRooms] = useState<BrawlRoomListing[]>([]);
+  const [mpLocalHost, setMpLocalHost] = useState('');
+  const [mpError, setMpError] = useState<string | null>(null);
+  const [mpReconnectAttempt, setMpReconnectAttempt] = useState(0);
+  const [mpHostMigratedName, setMpHostMigratedName] = useState<string | null>(null);
+  const [mpBotTakeovers, setMpBotTakeovers] = useState<Record<string, string>>({});
+  const partyNotifiedCodeRef = useRef<string | null>(null);
+  const mpRoomRef = useRef<BrawlRoomState | null>(null);
+  mpRoomRef.current = mpRoom;
+
+  useEffect(() => {
+    preloadBrawlAssets();
+    return () => {
+      if (hostMigratedTimerRef.current !== null) window.clearTimeout(hostMigratedTimerRef.current);
+      if (emoteToastTimerRef.current !== null) window.clearTimeout(emoteToastTimerRef.current);
+      if (replayTimerRef.current !== null) window.clearTimeout(replayTimerRef.current);
+      clearMapArtCaches();
+      brawlAudio.stopMusic();
+      mpClientRef.current?.disconnect();
+    };
+  }, []);
+
+  // Dynamic Brawl Stars Style Music Mode Switcher (Lobby / Match / Final-Stretch Intense)
+  useEffect(() => {
+    if (!activeMatch) {
+      brawlAudio.setMusicMode('lobby');
+      return;
+    }
+    if (result) {
+      brawlAudio.setMusicMode('none');
+      return;
+    }
+    const isIntense = Boolean(
+      hud &&
+        (hud.overtimeActive ||
+          hud.countdownTeam !== null ||
+          (hud.mode === 'showdown' && hud.aliveCount <= 3) ||
+          ((hud.mode === 'brawl_ball' || hud.mode === 'heist') && hud.matchTimerSec <= 20) ||
+          (hud.mode === 'knockout' && hud.knockoutGasInSec <= 10)),
+    );
+    brawlAudio.setMusicMode(isIntense ? 'match_intense' : 'match');
+  }, [
+    activeMatch,
+    result,
+    hud?.overtimeActive,
+    hud?.countdownTeam,
+    hud?.mode,
+    hud?.aliveCount,
+    hud?.matchTimerSec,
+    hud?.knockoutGasInSec,
+  ]);
+
+  const applyMatchRewards = useCallback((res: MatchResultSummary) => {
+    if (rewardedRef.current) return;
+    rewardedRef.current = true;
+    setResult(res);
+    setSave((prev) => applyMatchProgression(prev, res));
+    if (mpRoomRef.current) {
+      const myProf = loadMpProfile();
+      const won = res.won;
+      reportMpMatchResult({
+        matchId: `brawl_${Date.now()}_${mpRoomRef.current.code}`,
+        game: 'brawl',
+        mode: res.mode,
+        won,
+        participants: [
+          {
+            id: myProf.id,
+            name: myProf.name,
+            avatarId: myProf.avatarId,
+            title: myProf.selectedTitle,
+            won,
+          },
+        ],
+      }).catch(() => {});
+    }
+  }, []);
+
+  const ensureMpConnected = useCallback(() => {
+    const client = mpClientRef.current!;
+    client.connect({
+      onOpen: () => {
+        setMpConnected(true);
+        setMpReconnectAttempt(0);
+        setMpError(null);
+      },
+      onClose: () => setMpConnected(false),
+      onReconnecting: (attempt) => setMpReconnectAttempt(attempt),
+      onHostMigrated: (_newHostId, newHostName, room) => {
+        setMpRoom(room);
+        setMpHostMigratedName(newHostName);
+        if (hostMigratedTimerRef.current !== null) window.clearTimeout(hostMigratedTimerRef.current);
+        hostMigratedTimerRef.current = window.setTimeout(() => {
+          hostMigratedTimerRef.current = null;
+          setMpHostMigratedName(null);
+        }, 4000);
+      },
+      onBotTakeover: (pid, playerName, active) => {
+        simRef.current?.setPlayerBotTakeover(pid, active);
+        setMpBotTakeovers((prev) => {
+          const next = { ...prev };
+          if (active) next[pid] = playerName;
+          else delete next[pid];
+          return next;
+        });
+      },
+      onWelcome: (pid) => {
+        mpPlayerIdRef.current = pid;
+        setMpPlayerId(pid);
+      },
+      onRoomsList: (rooms, host) => {
+        setMpPublicRooms(rooms);
+        if (host) setMpLocalHost(host);
+      },
+      onRoomState: (r) => {
+        setMpRoom(r);
+        setMpError(null);
+        if (r && r.hostId === mpPlayerIdRef.current && !r.inGame && partyNotifiedCodeRef.current !== r.code) {
+          partyNotifiedCodeRef.current = r.code;
+          notifyRoomReady({ gameId: 'sun-brawl', code: r.code });
+        }
+        if (!r) {
+          partyNotifiedCodeRef.current = null;
+          setMpBotTakeovers({});
+        }
+      },
+      onSpectatorJoined: (r) => {
+        setMpIsSpectator(true);
+        setMpRoom(r);
+        setMpError(null);
+      },
+      onKicked: (msg) => {
+        setMpRoom(null);
+        setMpIsSpectator(false);
+        setActiveMatch(null);
+        setResult(null);
+        setMpError(msg);
+      },
+      onHostLeft: () => {
+        setActiveMatch(null);
+        setResult(null);
+        setMpError('Oda kurucusu ayrıldı — yeni kurucu atandı, lobiye dönüldü.');
+      },
+      onChat: (msg) => {
+        setMpChat((prev) => [...prev.slice(-39), msg]);
+      },
+      onEmote: (ev) => {
+        setEmoteToast(`${ev.fromName}: ${ev.emote}`);
+        if (emoteToastTimerRef.current !== null) window.clearTimeout(emoteToastTimerRef.current);
+        emoteToastTimerRef.current = window.setTimeout(() => {
+          emoteToastTimerRef.current = null;
+          setEmoteToast(null);
+        }, 2600);
+      },
+      onMatchStart: (r, opts) => {
+        setMpRoom(r);
+        const myId = mpPlayerIdRef.current;
+        const me = r.players.find((p) => p.id === myId);
+        const isSpec = Boolean(opts?.spectator) || !me;
+        setMpIsSpectator(isSpec);
+        rewardedRef.current = false;
+        setResult(null);
+        setActiveMatch({
+          isHost: !isSpec && r.hostId === myId,
+          isSpectator: isSpec,
+          config: {
+            mode: r.mode,
+            playerId: isSpec ? (r.players[0]?.id ?? myId) : myId,
+            playerName: me?.name ?? 'Seyirci',
+            playerBrawler: me?.brawlerId ?? r.players[0]?.brawlerId ?? 'roxy',
+            playerLevel: 11,
+            playerHasStarPower: true,
+            botDifficulty: r.botDifficulty ?? 'normal',
+            isMultiplayer: true,
+            humanPlayers: r.players.map((p) => ({
+              id: p.id,
+              name: p.name,
+              brawlerId: p.brawlerId,
+              team: p.team,
+            })),
+          },
+        });
+      },
+      onClientInput: (fromId, input) => {
+        simRef.current?.setInput(fromId, input);
+      },
+      onHostState: (snap) => {
+        const sim = simRef.current;
+        if (!sim) return;
+        sim.applyNetworkSnapshot(snap);
+        if (snap.finished && snap.result) applyMatchRewards(snap.result);
+      },
+      onPing: (ms) => setMpPingMs(ms),
+      onError: (msg) => setMpError(msg),
+    });
+  }, [applyMatchRewards, notifyRoomReady]);
+
+  // Auto-handle invite links & Launcher Multiplayer Hub join requests!
+  useEffect(() => {
+    const inv = consumePendingInvite('sun-brawl');
+    if (!inv) return;
+    setAutoOpenMp(true);
+    ensureMpConnected();
+    const savedName = readUnifiedPlayerName('sun_brawl_name', 'YıldızTR');
+    mpClientRef.current?.joinRoomAtHost(
+      inv.host ?? '',
+      inv.code,
+      savedName,
+      save.selectedBrawler,
+      inv.password ?? '',
+      Boolean(inv.spectator),
+    );
+  }, [ensureMpConnected, save.selectedBrawler]);
+
+  // === LIVE 60 FPS MATCH LOOP WITH EXACT BRAWL STARS TAP-AUTO-AIM / HOLD-MANUAL-AIM + PINS ===
+  useEffect(() => {
+    if (!activeMatch) return;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    const sim = new SunBrawlSimulation(activeMatch.config, (res) => {
+      applyMatchRewards(res);
+    });
+    simRef.current = sim;
+    prevHudRef.current = null;
+
+    const input = new InputManager();
+    input.attach(canvas);
+
+    let dpr = getRecommended2dDpr();
+    const syncCanvasMetrics = (width: number, height: number) => {
+      const vw = Math.max(320, width);
+      const vh = Math.max(240, height);
+      viewSizeRef.current.width = vw;
+      viewSizeRef.current.height = vh;
+      dpr = getRecommended2dDpr();
+      const cw = Math.max(320, Math.floor(vw * dpr));
+      const ch = Math.max(240, Math.floor(vh * dpr));
+      if (canvas.width !== cw || canvas.height !== ch) {
+        canvas.width = cw;
+        canvas.height = ch;
+      }
+    };
+
+    const initRect = canvas.getBoundingClientRect();
+    syncCanvasMetrics(initRect.width || window.innerWidth, initRect.height || window.innerHeight);
+
+    let ro: ResizeObserver | null = null;
+    const onWinResize = () => {
+      const r = canvas.getBoundingClientRect();
+      syncCanvasMetrics(r.width || window.innerWidth, r.height || window.innerHeight);
+    };
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver((entries) => {
+        const cr = entries[0]?.contentRect;
+        if (cr) syncCanvasMetrics(cr.width, cr.height);
+      });
+      ro.observe(canvas);
+    } else {
+      window.addEventListener('resize', onWinResize);
+    }
+
+    let holdKind: 'none' | 'primary' | 'super' | 'gadget' = 'none';
+    let holdStartMs = 0;
+    let prevPrimaryDown = false;
+    let prevSuperDown = false;
+    let prevGadgetDown = false;
+    let prevHyperDown = false;
+    const prevPinDown: Record<string, boolean> = {};
+
+    let camX = sim.getLocalFighter()?.x ?? sim.worldWidth * 0.5;
+    let camY = sim.getLocalFighter()?.y ?? sim.worldHeight * 0.5;
+    let lastTs = performance.now();
+    let hudTimer = 0.1;
+    let netTimer = 0;
+    let raf = 0;
+
+    const loop = (now: number) => {
+      raf = requestAnimationFrame(loop);
+      if (document.hidden) {
+        lastTs = now;
+        return;
+      }
+      const dt = Math.min((now - lastTs) / 1000, 0.05);
+      lastTs = now;
+
+      const viewW = viewSizeRef.current.width;
+      const viewH = viewSizeRef.current.height;
+
+      const local = sim.getLocalFighter();
+      const mv = input.getMoveVector();
+      const camZoom = computeBrawlCameraZoom(viewW, viewH);
+      const worldMouseX = (input.mouseX - viewW * 0.5) / camZoom + camX;
+      const worldMouseY = (input.mouseY - viewH * 0.5) / camZoom + camY;
+      const aimAngle = local ? Math.atan2(worldMouseY - local.y, worldMouseX - local.x) : 0;
+      const aimDist = local ? Math.hypot(worldMouseX - local.x, worldMouseY - local.y) : 200;
+
+      const primaryDown = input.isMouseDown(0) || input.isDown('Space');
+      const superDown = input.isMouseDown(2) || input.isDown('KeyE');
+      const gadgetDown = input.isDown('KeyQ') || input.isDown('KeyF');
+      const hyperDown = input.isDown('KeyC') || input.isDown('ShiftLeft') || input.isDown('ShiftRight');
+
+      let hyperFire = queuedHyperRef.current;
+      queuedHyperRef.current = false;
+      if (hyperDown && !prevHyperDown) {
+        hyperFire = true;
+      }
+      prevHyperDown = hyperDown;
+
+      // Check 1-4 Keyboard Pin Hotkeys or UI click queue!
+      let pin: BrawlPinKind | null = queuedPinRef.current;
+      queuedPinRef.current = null;
+      for (const pb of PIN_BUTTONS) {
+        const down = input.isDown(pb.code);
+        if (down && !prevPinDown[pb.code]) {
+          pin = pb.kind;
+        }
+        prevPinDown[pb.code] = down;
+      }
+
+      let fire = false;
+      let autoFire = queuedAutoFireRef.current;
+      let superFire = false;
+      let autoSuper = queuedAutoSuperRef.current;
+      let gadget = false;
+      let autoGadget = queuedAutoGadgetRef.current;
+      queuedAutoFireRef.current = false;
+      queuedAutoSuperRef.current = false;
+      queuedAutoGadgetRef.current = false;
+
+      if (primaryDown && !prevPrimaryDown) {
+        holdKind = 'primary';
+        holdStartMs = now;
+      }
+      if (superDown && !prevSuperDown && (local?.superCharge ?? 0) >= 100) {
+        holdKind = 'super';
+        holdStartMs = now;
+      }
+      if (gadgetDown && !prevGadgetDown && (local?.gadgetsLeft ?? 0) > 0 && (local?.gadgetCooldown ?? 0) <= 0) {
+        holdKind = 'gadget';
+        holdStartMs = now;
+      }
+
+      if (!primaryDown && prevPrimaryDown && holdKind === 'primary') {
+        const heldMs = now - holdStartMs;
+        if (heldMs < TAP_THRESHOLD_MS) autoFire = true;
+        else if (aimDist >= CANCEL_DIST_PX) fire = true;
+        holdKind = 'none';
+      }
+      if (!superDown && prevSuperDown && holdKind === 'super') {
+        const heldMs = now - holdStartMs;
+        if (heldMs < TAP_THRESHOLD_MS) autoSuper = true;
+        else if (aimDist >= CANCEL_DIST_PX) superFire = true;
+        holdKind = 'none';
+      }
+      if (!gadgetDown && prevGadgetDown && holdKind === 'gadget') {
+        const heldMs = now - holdStartMs;
+        if (heldMs < TAP_THRESHOLD_MS) autoGadget = true;
+        else if (aimDist >= CANCEL_DIST_PX) gadget = true;
+        holdKind = 'none';
+      }
+
+      if (!primaryDown && !superDown && !gadgetDown) holdKind = 'none';
+
+      prevPrimaryDown = primaryDown;
+      prevSuperDown = superDown;
+      prevGadgetDown = gadgetDown;
+
+      const showAimPreview = holdKind !== 'none' && now - holdStartMs >= 90;
+      const aimPreview: ActiveAimPreview = {
+        kind: showAimPreview ? holdKind : 'none',
+        angle: aimAngle,
+        dist: aimDist,
+        cancelled: showAimPreview && aimDist < CANCEL_DIST_PX,
+      };
+
+      const playerInput: BrawlPlayerInput = {
+        moveX: Number(mv.x.toFixed(2)),
+        moveY: Number(mv.y.toFixed(2)),
+        aimAngle: Number(aimAngle.toFixed(2)),
+        aimDist: Math.round(aimDist),
+        fire,
+        autoFire,
+        superFire,
+        autoSuper,
+        gadget,
+        autoGadget,
+        hyperFire,
+        pin,
+      };
+
+      if (!activeMatch.config.isMultiplayer || activeMatch.isHost) {
+        sim.setInput(activeMatch.config.playerId, playerInput);
+        sim.update(dt);
+        if (activeMatch.config.isMultiplayer) {
+          netTimer += dt;
+          if (netTimer >= 0.033) {
+            netTimer = 0;
+            mpClientRef.current?.send({ type: 'host_state', snap: sim.serializeSnapshot() }, true);
+          }
+        }
+      } else {
+        sim.interpolateClientState(dt);
+        if (!activeMatch.isSpectator) {
+          netTimer += dt;
+          const urgent = fire || autoFire || superFire || autoSuper || gadget || autoGadget || hyperFire || Boolean(pin);
+          if (urgent || netTimer >= 0.033) {
+            netTimer = 0;
+            mpClientRef.current?.send({ type: 'client_input', input: playerInput }, !urgent);
+          }
+        }
+      }
+
+      let camTarget = local;
+      if (activeMatch.isSpectator) {
+        let aliveTotal = 0;
+        for (let i = 0; i < sim.fighters.length; i++) {
+          if (sim.fighters[i].alive) aliveTotal += 1;
+        }
+        if (aliveTotal > 0) {
+          let targetSlot = spectateIndexRef.current % aliveTotal;
+          for (let i = 0; i < sim.fighters.length; i++) {
+            const ff = sim.fighters[i];
+            if (!ff.alive) continue;
+            if (targetSlot === 0) {
+              camTarget = ff;
+              break;
+            }
+            targetSlot -= 1;
+          }
+        }
+      }
+      if (camTarget) {
+        camX = damp(camX, camTarget.x, 9, dt);
+        camY = damp(camY, camTarget.y, 9, dt);
+      }
+
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.save();
+        ctx.scale(dpr, dpr);
+        renderBrawlArena(ctx, sim, viewW, viewH, camX, camY, aimPreview, now * 0.001);
+        ctx.restore();
+      }
+
+      hudTimer += dt;
+      if (hudTimer >= 0.1 && local) {
+        hudTimer = 0;
+        const bSafe = sim.safes.find((s) => s.team === 'blue');
+        const rSafe = sim.safes.find((s) => s.team === 'red');
+        let knockoutBlueAlive = 0;
+        let knockoutRedAlive = 0;
+        if (sim.mode === 'knockout') {
+          for (let i = 0; i < sim.fighters.length; i++) {
+            const ff = sim.fighters[i];
+            if (!ff.alive) continue;
+            if (ff.team === 'blue') knockoutBlueAlive += 1;
+            else if (ff.team === 'red') knockoutRedAlive += 1;
+          }
+        }
+        const nextHud: LiveHudState = {
+          mode: sim.mode,
+          introTimer: sim.introTimer,
+          aliveCount: sim.aliveCount,
+          blueGems: sim.blueGems,
+          redGems: sim.redGems,
+          countdownTeam: sim.countdownTeam,
+          countdownSec: Math.ceil(sim.countdownSec),
+          blueGoals: sim.blueGoals,
+          redGoals: sim.redGoals,
+          overtimeActive: sim.overtimeActive,
+          knockoutRoundsBlue: sim.knockoutRoundsBlue,
+          knockoutRoundsRed: sim.knockoutRoundsRed,
+          knockoutRoundNum: sim.knockoutRoundNum,
+          knockoutBlueAlive,
+          knockoutRedAlive,
+          knockoutGasInSec: sim.mode === 'knockout' ? Math.max(0, Math.ceil(35 - sim.knockoutRoundElapsed)) : 0,
+          blueSafePct: bSafe ? Math.ceil((bSafe.hp / Math.max(1, bSafe.maxHp)) * 100) : 0,
+          redSafePct: rSafe ? Math.ceil((rSafe.hp / Math.max(1, rSafe.maxHp)) * 100) : 0,
+          matchTimerSec: Math.ceil(sim.matchTimerSec),
+          hpRatio: local.hp / Math.max(1, local.maxHp),
+          ammo: Math.round(local.ammo * 20) / 20,
+          superCharge: Math.round(local.superCharge),
+          hyperCharge: Math.round(local.hyperCharge),
+          hyperTimer: Number(local.hyperTimer.toFixed(1)),
+          superReadyBannerTtl: sim.superReadyBannerTtl,
+          gadgetsLeft: local.gadgetsLeft,
+          gadgetCooldown: Math.ceil(local.gadgetCooldown),
+          brawlerId: local.brawlerId,
+          alive: local.alive,
+          respawnTimer: Math.ceil(local.respawnTimer),
+          powerCubes: local.powerCubes,
+          kills: local.kills,
+          banner: sim.banner ? { text: sim.banner.text, sub: sim.banner.sub, color: sim.banner.color } : null,
+          multiKillBanner: sim.multiKillBanner
+            ? { text: sim.multiKillBanner.text, color: sim.multiKillBanner.color }
+            : null,
+          killFeed: [...sim.killFeed],
+        };
+        if (!isSameHudState(prevHudRef.current, nextHud)) {
+          prevHudRef.current = nextHud;
+          setHud(nextHud);
+        }
+      }
+
+      input.endFrame();
+    };
+
+    raf = requestAnimationFrame(loop);
+
+    return () => {
+      cancelAnimationFrame(raf);
+      if (ro) ro.disconnect();
+      else window.removeEventListener('resize', onWinResize);
+      input.detach();
+      simRef.current = null;
+      prevHudRef.current = null;
+      clearMapArtCaches();
+    };
+  }, [activeMatch, applyMatchRewards]);
+
+  const handleExitMatch = useCallback(() => {
+    if (mpRoomRef.current && activeMatch?.isHost) {
+      mpClientRef.current?.send({ type: 'return_lobby' });
+    }
+    setActiveMatch(null);
+    setResult(null);
+  }, [activeMatch?.isHost]);
+
+  const handleToggleMute = useCallback(() => {
+    setMuted(brawlAudio.toggleMute());
+  }, []);
+
+  const handleToggleChat = useCallback(() => {
+    setMatchChatOpen((v) => !v);
+  }, []);
+
+  const handleNextSpectate = useCallback(() => {
+    spectateIndexRef.current += 1;
+  }, []);
+
+  const handleSendChat = useCallback((text: string) => {
+    mpClientRef.current?.sendChat(text);
+  }, []);
+
+  const handleSendEmote = useCallback((em: string) => {
+    mpClientRef.current?.sendEmote(em);
+  }, []);
+
+  const handleQueuePin = useCallback((kind: BrawlPinKind) => {
+    queuedPinRef.current = kind;
+  }, []);
+
+  const handleQueueAutoFire = useCallback(() => {
+    queuedAutoFireRef.current = true;
+  }, []);
+
+  const handleQueueAutoSuper = useCallback(() => {
+    queuedAutoSuperRef.current = true;
+  }, []);
+
+  const handleQueueAutoGadget = useCallback(() => {
+    queuedAutoGadgetRef.current = true;
+  }, []);
+
+  const handleQueueHyper = useCallback(() => {
+    queuedHyperRef.current = true;
+  }, []);
+
+  if (!activeMatch) {
+    return (
+      <BrawlLobby
+        save={save}
+        onUpdateSave={setSave}
+        onStartSolo={(mode, brawlerId, playerName, difficulty) => {
+          rewardedRef.current = false;
+          setResult(null);
+          setActiveMatch({
+            isHost: true,
+            config: {
+              mode,
+              playerId: 'local_player',
+              playerName,
+              playerBrawler: brawlerId,
+              playerLevel: save.brawlerLevels[brawlerId] ?? 1,
+              playerHasStarPower: hasStarPowerUnlocked(save, brawlerId),
+              botDifficulty: difficulty,
+              isMultiplayer: false,
+            },
+          });
+        }}
+        mpClient={mpClientRef.current!}
+        mpConnected={mpConnected}
+        mpPlayerId={mpPlayerId}
+        mpPingMs={mpPingMs}
+        mpRoom={mpRoom}
+        mpIsSpectator={mpIsSpectator}
+        mpChat={mpChat}
+        autoOpenMp={autoOpenMp}
+        mpPublicRooms={mpPublicRooms}
+        mpLocalHost={mpLocalHost}
+        mpError={mpError}
+        onOpenMpTab={ensureMpConnected}
+      />
+    );
+  }
+
+  return (
+    <div className="relative h-full w-full overflow-hidden bg-[#0a1438] select-none">
+      <canvas ref={canvasRef} className="block h-full w-full cursor-crosshair" />
+
+      {mpRoom && (
+        <MpReconnectBanner
+          reconnecting={!mpConnected && mpReconnectAttempt > 0}
+          attempt={mpReconnectAttempt}
+          onRetryNow={() => mpClientRef.current?.retryNow()}
+          hostMigratedName={mpHostMigratedName}
+          botTakeoverNames={Object.values(mpBotTakeovers)}
+        />
+      )}
+
+      {hud && !result && (
+        <MatchHudOverlay
+          hud={hud}
+          isMultiplayer={activeMatch.config.isMultiplayer}
+          isSpectator={Boolean(activeMatch.isSpectator)}
+          muted={muted}
+          mpPingMs={mpPingMs}
+          mpConnected={mpConnected}
+          matchChatOpen={matchChatOpen}
+          mpChat={mpChat}
+          emoteToast={emoteToast}
+          onExit={handleExitMatch}
+          onToggleMute={handleToggleMute}
+          onToggleChat={handleToggleChat}
+          onNextSpectate={handleNextSpectate}
+          onSendChat={handleSendChat}
+          onSendEmote={handleSendEmote}
+          onQueuePin={handleQueuePin}
+          onQueueAutoFire={handleQueueAutoFire}
+          onQueueAutoSuper={handleQueueAutoSuper}
+          onQueueAutoGadget={handleQueueAutoGadget}
+          onQueueHyper={handleQueueHyper}
+        />
       )}
 
       {/* === 2-STAGE BRAWL STARS POST-MATCH MVP & REWARDS SCREEN === */}
@@ -1230,13 +1476,13 @@ export const SunBrawlGame: React.FC<GameComponentProps> = () => {
             rewardedRef.current = false;
             setResult(null);
             setActiveMatch(null);
-            setTimeout(() => setActiveMatch({ isHost: true, config: prevCfg }), 20);
+            if (replayTimerRef.current !== null) window.clearTimeout(replayTimerRef.current);
+            replayTimerRef.current = window.setTimeout(() => {
+              replayTimerRef.current = null;
+              setActiveMatch({ isHost: true, config: prevCfg });
+            }, 20);
           }}
-          onExit={() => {
-            if (mpRoom && activeMatch.isHost) mpClientRef.current?.send({ type: 'return_lobby' });
-            setActiveMatch(null);
-            setResult(null);
-          }}
+          onExit={handleExitMatch}
         />
       )}
 

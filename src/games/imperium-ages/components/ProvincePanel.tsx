@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Anchor,
   Building2,
@@ -33,6 +33,7 @@ import { NationFlag } from './NationFlag';
 
 interface ProvincePanelProps {
   state: ImperiumGameState;
+  stateVersion?: number;
   provinceId: string;
   offsetRight?: boolean;
   moveFromProvId: string | null;
@@ -70,8 +71,9 @@ function fmtTroops(n: number): string {
   return `${Math.round(n)}`;
 }
 
-export const ProvincePanel: React.FC<ProvincePanelProps> = ({
+export const ProvincePanel: React.FC<ProvincePanelProps> = React.memo(({
   state,
+  stateVersion = 0,
   provinceId,
   offsetRight = false,
   moveFromProvId,
@@ -99,15 +101,43 @@ export const ProvincePanel: React.FC<ProvincePanelProps> = ({
   const geo = byId[provinceId];
   const prov = state.provinces[provinceId];
   const player = state.nations[state.playerNationId];
-  if (!geo || !prov || !player) return null;
-
-  const owner = state.nations[prov.ownerId];
-  const controller = state.nations[prov.controllerId];
-  const isPlayerControlled = prov.controllerId === state.playerNationId;
-  const isPlayerOwned = prov.ownerId === state.playerNationId && isPlayerControlled;
-  const isOccupied = prov.controllerId !== prov.ownerId;
+  const owner = prov ? state.nations[prov.ownerId] : undefined;
+  const controller = prov ? state.nations[prov.controllerId] : undefined;
+  const isPlayerControlled = prov?.controllerId === state.playerNationId;
+  const isPlayerOwned = prov?.ownerId === state.playerNationId && isPlayerControlled;
+  const isOccupied = Boolean(prov && prov.controllerId !== prov.ownerId);
   const isMoveSource = moveFromProvId === provinceId;
-  const armyVisible = isPlayerControlled || canSeeProvinceArmy(state, state.playerNationId, provinceId);
+
+  const { armyVisible, warWithOwner, atWarWithOwner, relWithOwner, ownerTotalArmy } = useMemo(() => {
+    if (!geo || !prov || !player) {
+      return {
+        armyVisible: false,
+        warWithOwner: undefined,
+        atWarWithOwner: false,
+        relWithOwner: null,
+        ownerTotalArmy: 0,
+      };
+    }
+    const vis = isPlayerControlled || canSeeProvinceArmy(state, state.playerNationId, provinceId);
+    const isForeign = prov.ownerId !== state.playerNationId;
+    const war = isForeign ? findWarBetween(state, state.playerNationId, prov.ownerId) : undefined;
+    const atWar = areAtWar(state, state.playerNationId, prov.ownerId);
+    const rel = isForeign ? getRelation(state, state.playerNationId, prov.ownerId) : null;
+    const totalArmy =
+      isForeign && !geo.isSea && !atWar && !rel?.allied
+        ? getNationTotalArmy(state, prov.ownerId)
+        : 0;
+    return {
+      armyVisible: vis,
+      warWithOwner: war,
+      atWarWithOwner: atWar,
+      relWithOwner: rel,
+      ownerTotalArmy: totalArmy,
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state, stateVersion, provinceId, isPlayerControlled, prov?.ownerId, prov?.controllerId]);
+
+  if (!geo || !prov || !player) return null;
 
   const infMult = getInflationMultiplier(player);
   const maxRecruitable = Math.max(
@@ -122,16 +152,6 @@ export const ProvincePanel: React.FC<ProvincePanelProps> = ({
   const resource = RESOURCE_META[geo.resource];
   const investCost = Math.round(500 * infMult);
   const assimCost = Math.round(400 * infMult);
-
-  const warWithOwner =
-    prov.ownerId !== state.playerNationId
-      ? findWarBetween(state, state.playerNationId, prov.ownerId)
-      : undefined;
-  const atWarWithOwner = areAtWar(state, state.playerNationId, prov.ownerId);
-  const relWithOwner =
-    prov.ownerId !== state.playerNationId
-      ? getRelation(state, state.playerNationId, prov.ownerId)
-      : null;
 
   return (
     <div
@@ -517,7 +537,7 @@ export const ProvincePanel: React.FC<ProvincePanelProps> = ({
                     ? 'Savaşta'
                     : relWithOwner.allied
                       ? 'Müttefik'
-                      : `Top. Ordu ~${fmtTroops(getNationTotalArmy(state, prov.ownerId))}`}
+                      : `Top. Ordu ~${fmtTroops(ownerTotalArmy)}`}
                 </span>
               </div>
             )}
@@ -570,4 +590,4 @@ export const ProvincePanel: React.FC<ProvincePanelProps> = ({
       </div>
     </div>
   );
-};
+});

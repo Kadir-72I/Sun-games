@@ -10,6 +10,7 @@ import {
 } from '../../engine/math';
 import { VFXSystem } from '../../engine/particles';
 import { solarisAudio } from './audio';
+import { SpatialGrid2D } from './spatialGrid';
 import {
   ACHIEVEMENTS,
   BIOMES,
@@ -132,6 +133,32 @@ export interface EnemyEntity {
   spiralShotsLeft: number;
   spiralAngle: number;
   primedExplode: boolean;
+  dead?: boolean;
+}
+
+export interface TrailRing {
+  xs: Float32Array;
+  ys: Float32Array;
+  head: number;
+  count: number;
+  capacity: number;
+}
+
+export function createTrailRing(capacity: number): TrailRing {
+  return {
+    xs: new Float32Array(capacity),
+    ys: new Float32Array(capacity),
+    head: 0,
+    count: 0,
+    capacity,
+  };
+}
+
+export function pushTrailPoint(ring: TrailRing, x: number, y: number): void {
+  ring.xs[ring.head] = x;
+  ring.ys[ring.head] = y;
+  ring.head = (ring.head + 1) % ring.capacity;
+  if (ring.count < ring.capacity) ring.count++;
 }
 
 export interface ProjectileEntity {
@@ -157,7 +184,8 @@ export interface ProjectileEntity {
   fromArcherPrimary?: boolean;
   spawnX?: number;
   spawnY?: number;
-  trail: { x: number; y: number }[];
+  trail?: TrailRing;
+  dead?: boolean;
   kind:
     | 'spear'
     | 'dagger'
@@ -231,6 +259,7 @@ export interface BreakableProp {
   radius: number;
   kind: 'vase' | 'urn';
   variant: number;
+  broken?: boolean;
 }
 
 export interface SolarDecoyEntity {
@@ -337,7 +366,7 @@ export interface PhoenixEntity {
   vx: number;
   vy: number;
   angle: number;
-  trail: { x: number; y: number }[];
+  trail: TrailRing;
   hitCooldowns: Map<number, number>;
   evolved: boolean;
 }
@@ -494,10 +523,17 @@ export class SolarisSimulation {
   private shrineTimer = 26;
   private nextId = 1;
   private hudSyncTimer = 0;
+  private lastHudSignature = '';
   private bannerText: string | null = null;
   private bannerSubtext: string | null = null;
   private bannerTimer = 0;
   private callbacks: SolarisCallbacks;
+
+  readonly enemyGrid = new SpatialGrid2D<EnemyEntity>(112);
+  readonly breakableGrid = new SpatialGrid2D<BreakableProp>(112);
+  private inEnemyLoop = false;
+  private inProjectileLoop = false;
+  private shadowDomainBuf: EnemyEntity[] = [];
 
   viewW = 1280;
   viewH = 720;
@@ -606,7 +642,53 @@ export class SolarisSimulation {
     this.camera.reset(0, 0, 1);
     solarisAudio.setMusicMode(this.biome.id);
     this.startWave(1);
-    this.emitHud();
+    this.rebuildSpatialGrids();
+    this.emitHud(true);
+  }
+
+  private rebuildEnemyGrid(): void {
+    this.enemyGrid.clear();
+    const list = this.enemies;
+    for (let i = 0; i < list.length; i++) {
+      const e = list[i];
+      if (!e.dead && e.hp > 0) this.enemyGrid.insert(e);
+    }
+  }
+
+  private rebuildSpatialGrids(): void {
+    this.rebuildEnemyGrid();
+    this.breakableGrid.clear();
+    const props = this.breakables;
+    for (let i = 0; i < props.length; i++) {
+      const br = props[i];
+      if (!br.broken) this.breakableGrid.insert(br);
+    }
+  }
+
+  private compactEnemies(): void {
+    const arr = this.enemies;
+    let write = 0;
+    for (let i = 0; i < arr.length; i++) {
+      const e = arr[i];
+      if (!e.dead && e.hp > 0) {
+        if (write !== i) arr[write] = e;
+        write++;
+      }
+    }
+    arr.length = write;
+  }
+
+  private compactProjectiles(): void {
+    const arr = this.projectiles;
+    let write = 0;
+    for (let i = 0; i < arr.length; i++) {
+      const pr = arr[i];
+      if (!pr.dead) {
+        if (write !== i) arr[write] = pr;
+        write++;
+      }
+    }
+    arr.length = write;
   }
 
   private seededRandom(seed: number): () => number {
@@ -706,22 +788,28 @@ export class SolarisSimulation {
       if (dist(x, y, this.player.x, this.player.y) < 180) continue;
       if (this.arenaObstacles.some((ob) => dist(ob.x, ob.y, x, y) < ob.radius + 54)) continue;
       if (this.breakables.some((br) => dist(br.x, br.y, x, y) < 95)) continue;
-      this.breakables.push({
+      const br: BreakableProp = {
         id: this.nextId++,
         x,
         y,
         radius: 17,
         kind: Math.random() < 0.55 ? 'vase' : 'urn',
         variant: Math.floor(Math.random() * 3),
-      });
+      };
+      this.breakables.push(br);
+      this.breakableGrid.insert(br);
       count--;
     }
   }
 
   private breakProp(br: BreakableProp): void {
+    if (br.broken) return;
+    br.broken = true;
     const idx = this.breakables.indexOf(br);
     if (idx === -1) return;
-    this.breakables.splice(idx, 1);
+    const last = this.breakables.length - 1;
+    if (idx !== last) this.breakables[idx] = this.breakables[last];
+    this.breakables.pop();
     solarisAudio.playVaseBreak();
     this.vfx.burst(br.x, br.y, 16, {
       color: ['#d97706', '#fbbf24', '#fef3c7', '#92400e'],
@@ -859,7 +947,7 @@ export class SolarisSimulation {
         const bossType = this.pickBossForWave(waveNum);
         this.spawnBoss(bossType, scale, 0);
       }
-      this.emitHud();
+      this.emitHud(true);
     } else {
       // Target ~4-5 min for Map 1 (5 waves): rich continuous enemy stream & tactical pressure
       const total = Math.round(
@@ -889,7 +977,7 @@ export class SolarisSimulation {
           ? `${this.biome.name} (${this.difficulty.name}) • ${this.biome.bossEveryWaves}. Dalgada Boss`
           : `${this.waveEnemiesTotal} düşman yaklaşıyor`;
       this.showBanner(waveLabel, sub, 2.4);
-      this.emitHud();
+      this.emitHud(true);
     }
   }
 
@@ -1053,7 +1141,7 @@ export class SolarisSimulation {
         5.5,
       );
       this.hudSyncTimer += realDt;
-      if (this.hudSyncTimer >= 0.075) {
+      if (this.hudSyncTimer >= 0.11) {
         this.hudSyncTimer = 0;
         this.emitHud();
       }
@@ -1115,6 +1203,7 @@ export class SolarisSimulation {
       if (this.heroAfterimages[i].life <= 0) this.heroAfterimages.splice(i, 1);
     }
 
+    this.rebuildSpatialGrids();
     this.updatePlayer(dt);
     this.updateWaveSpawning(dt);
     this.updateSpells(dt);
@@ -1126,8 +1215,12 @@ export class SolarisSimulation {
     this.updateBlackHoles(dt);
     this.updateTurrets(dt);
     this.updatePhoenixes(dt);
+    this.rebuildEnemyGrid();
     this.updateProjectiles(dt);
     this.updateEnemies(dt);
+    if (this.hazards.length > 0 || (this.shrine && this.shrine.active)) {
+      this.rebuildEnemyGrid();
+    }
     this.updateHazards(dt);
     this.updateSlashes(dt);
     this.updatePickups(dt);
@@ -1158,7 +1251,7 @@ export class SolarisSimulation {
     this.camera.update(camTargetX, camTargetY, realDt, 8.5);
 
     this.hudSyncTimer += realDt;
-    if (this.hudSyncTimer >= 0.075) {
+    if (this.hudSyncTimer >= 0.11) {
       this.hudSyncTimer = 0;
       this.emitHud();
     }
@@ -1262,13 +1355,11 @@ export class SolarisSimulation {
         const dmg = 55 * dashBlast * this.getDamageMultiplier();
         this.vfx.shockwave(p.x, p.y, rad, '#f97316', 0.35, 5);
         solarisAudio.playExplosion(false);
-        for (const e of [...this.enemies]) {
-          if (e.hp <= 0) continue;
-          if (dist(p.x, p.y, e.x, e.y) <= rad + e.radius) {
-            const a = Math.atan2(e.y - p.y, e.x - p.x);
-            this.damageEnemy(e, dmg, Math.cos(a) * 300, Math.sin(a) * 300, false, 0, p.x, p.y);
-          }
-        }
+        this.enemyGrid.forEachInRadius(p.x, p.y, rad, (e) => {
+          if (e.hp <= 0 || e.dead) return;
+          const a = Math.atan2(e.y - p.y, e.x - p.x);
+          this.damageEnemy(e, dmg, Math.cos(a) * 300, Math.sin(a) * 300, false, 0, p.x, p.y);
+        });
       }
 
       // Tactical Epic Boon: Güneş Kopyası (delayed exploding decoy left behind on Dash!)
@@ -1306,24 +1397,21 @@ export class SolarisSimulation {
 
       // Kael Passive — Gölge Adımı: phasing through an enemy refunds 45% Dash CD & guarantees next crit!
       if (this.hero.id === 'reaper' && !p.dashPhasedEnemy) {
-        for (const e of this.enemies) {
-          if (e.hp > 0 && e.introTimer <= 0 && dist(p.x, p.y, e.x, e.y) <= p.radius + e.radius + 14) {
-            p.dashPhasedEnemy = true;
-            p.dashCooldown = Math.max(0.08, p.dashCooldown - p.dashMaxCooldown * 0.45);
-            p.guaranteedCrit = true;
-            this.vfx.shockwave(p.x, p.y, 85, '#c084fc', 0.26, 3.5);
-            this.vfx.floatingText(p.x, p.y - 30, 'GÖLGE ADIMI!', '#e879f9', true, 14);
-            break;
-          }
-        }
+        this.enemyGrid.forEachInRadius(p.x, p.y, p.radius + 14, (e) => {
+          if (e.hp <= 0 || e.dead || e.introTimer > 0) return;
+          p.dashPhasedEnemy = true;
+          p.dashCooldown = Math.max(0.08, p.dashCooldown - p.dashMaxCooldown * 0.45);
+          p.guaranteedCrit = true;
+          this.vfx.shockwave(p.x, p.y, 85, '#c084fc', 0.26, 3.5);
+          this.vfx.floatingText(p.x, p.y - 30, 'GÖLGE ADIMI!', '#e879f9', true, 14);
+          return false;
+        });
       }
 
       // Dashing breaks vases cleanly
-      for (const br of [...this.breakables]) {
-        if (dist(p.x, p.y, br.x, br.y) <= p.radius + br.radius + 8) {
-          this.breakProp(br);
-        }
-      }
+      this.breakableGrid.forEachInRadius(p.x, p.y, p.radius + 8, (br) => {
+        if (!br.broken) this.breakProp(br);
+      });
     } else {
       const speed = this.getMoveSpeed();
       const targetVx = move.x * speed;
@@ -1419,37 +1507,34 @@ export class SolarisSimulation {
       );
 
       // Breakable vases hit by melee arc
-      for (const br of [...this.breakables]) {
+      this.breakableGrid.forEachInRadius(p.x, p.y, slashRadius, (br) => {
+        if (br.broken) return;
         const d = dist(p.x, p.y, br.x, br.y);
-        if (d <= slashRadius + br.radius) {
-          const ang = Math.atan2(br.y - p.y, br.x - p.x);
-          if (Math.abs(angleDiff(p.aimAngle, ang)) <= slashArc * 0.58 || d < 54) {
-            this.breakProp(br);
-          }
+        const ang = Math.atan2(br.y - p.y, br.x - p.x);
+        if (Math.abs(angleDiff(p.aimAngle, ang)) <= slashArc * 0.58 || d < 54) {
+          this.breakProp(br);
         }
-      }
+      });
 
       let hits = 0;
-      for (const e of [...this.enemies]) {
-        if (e.hp <= 0) continue;
+      this.enemyGrid.forEachInRadius(p.x, p.y, slashRadius, (e) => {
+        if (e.hp <= 0 || e.dead) return;
         const d = dist(p.x, p.y, e.x, e.y);
-        if (d <= slashRadius + e.radius) {
-          const ang = Math.atan2(e.y - p.y, e.x - p.x);
-          if (Math.abs(angleDiff(p.aimAngle, ang)) <= slashArc * 0.56 || d < 54) {
-            this.damageEnemy(
-              e,
-              baseDmg,
-              Math.cos(ang) * (isBersek ? 340 : 250),
-              Math.sin(ang) * (isBersek ? 340 : 250),
-              false,
-              guaranteedCritBonus,
-              p.x,
-              p.y,
-            );
-            hits++;
-          }
+        const ang = Math.atan2(e.y - p.y, e.x - p.x);
+        if (Math.abs(angleDiff(p.aimAngle, ang)) <= slashArc * 0.56 || d < 54) {
+          this.damageEnemy(
+            e,
+            baseDmg,
+            Math.cos(ang) * (isBersek ? 340 : 250),
+            Math.sin(ang) * (isBersek ? 340 : 250),
+            false,
+            guaranteedCritBonus,
+            p.x,
+            p.y,
+          );
+          hits++;
         }
-      }
+      });
       if (hits > 0) {
         this.camera.addTrauma(isBersek ? 0.16 : 0.1);
         if (p.berserkTimer > 0) {
@@ -1474,7 +1559,7 @@ export class SolarisSimulation {
           pierce: 3,
           bonusCrit: guaranteedCritBonus,
           hitIds: new Set(),
-          trail: [],
+          trail: createTrailRing(7),
           kind: 'blade',
         });
       } else if (p.berserkTimer > 0) {
@@ -1496,7 +1581,7 @@ export class SolarisSimulation {
           splashRadius: 56,
           bonusCrit: guaranteedCritBonus,
           hitIds: new Set(),
-          trail: [],
+          trail: createTrailRing(7),
           kind: 'magmaWave',
         });
       }
@@ -1519,7 +1604,7 @@ export class SolarisSimulation {
         appliesSeal: true,
         bonusCrit: guaranteedCritBonus,
         hitIds: new Set(),
-        trail: [],
+        trail: createTrailRing(7),
         kind: 'spear',
       });
     } else if (this.hero.id === 'archer') {
@@ -1546,7 +1631,7 @@ export class SolarisSimulation {
           bonusCrit: 1.0,
           ignoreShield: true,
           hitIds: new Set(),
-          trail: [],
+          trail: createTrailRing(7),
           kind: 'starBeam',
         });
       } else {
@@ -1569,7 +1654,7 @@ export class SolarisSimulation {
           spawnX: p.x,
           spawnY: p.y,
           hitIds: new Set(),
-          trail: [],
+          trail: createTrailRing(7),
           kind: 'spear',
         });
       }
@@ -1591,7 +1676,7 @@ export class SolarisSimulation {
         splashRadius: 74,
         bonusCrit: guaranteedCritBonus,
         hitIds: new Set(),
-        trail: [],
+        trail: createTrailRing(7),
         kind: 'plasma',
       });
     } else {
@@ -1614,7 +1699,7 @@ export class SolarisSimulation {
           pierce: 1,
           bonusCrit: guaranteedCritBonus,
           hitIds: new Set(),
-          trail: [],
+          trail: createTrailRing(7),
           kind: 'dagger',
         });
       });
@@ -1715,16 +1800,14 @@ export class SolarisSimulation {
       });
       this.camera.addTrauma(0.55);
       this.camera.triggerFlash('#f43f5e', 0.22);
-      for (const e of [...this.enemies]) {
-        if (e.hp <= 0) continue;
-        if (dist(p.x, p.y, e.x, e.y) <= rad + e.radius) {
-          const a = Math.atan2(e.y - p.y, e.x - p.x);
-          this.damageEnemy(e, dmg * 2.8, Math.cos(a) * 520, Math.sin(a) * 520, false, 0, p.x, p.y);
-        }
-      }
-      for (const br of [...this.breakables]) {
-        if (dist(p.x, p.y, br.x, br.y) <= rad) this.breakProp(br);
-      }
+      this.enemyGrid.forEachInRadius(p.x, p.y, rad, (e) => {
+        if (e.hp <= 0 || e.dead) return;
+        const a = Math.atan2(e.y - p.y, e.x - p.x);
+        this.damageEnemy(e, dmg * 2.8, Math.cos(a) * 520, Math.sin(a) * 520, false, 0, p.x, p.y);
+      });
+      this.breakableGrid.forEachInRadius(p.x, p.y, rad, (br) => {
+        if (!br.broken && dist(p.x, p.y, br.x, br.y) <= rad) this.breakProp(br);
+      });
       this.vfx.floatingText(p.x, p.y - 36, 'VOLKANİK GAZAP!', '#fb7185', true, 18);
     } else if (this.hero.id === 'archer') {
       // Lyra Ulti — Takımyıldız Yağmuru: piercing star volley + delayed homing starlight sparks!
@@ -1748,7 +1831,7 @@ export class SolarisSimulation {
           bonusCrit: 0.35,
           ignoreShield: true,
           hitIds: new Set(),
-          trail: [],
+          trail: createTrailRing(7),
           kind: 'spear',
         });
       }
@@ -1814,15 +1897,15 @@ export class SolarisSimulation {
       const dec = this.decoys[i];
       dec.timer -= dt;
       // Softly draw nearby regular enemies toward decoy
-      for (const e of this.enemies) {
-        if (e.hp <= 0 || e.kind === 'boss' || e.introTimer > 0) continue;
+      this.enemyGrid.forEachInRadius(dec.x, dec.y, 250, (e) => {
+        if (e.hp <= 0 || e.dead || e.kind === 'boss' || e.introTimer > 0) return;
         const d = dist(e.x, e.y, dec.x, dec.y);
         if (d < 250 && d > 18) {
           const a = Math.atan2(dec.y - e.y, dec.x - e.x);
           e.x += Math.cos(a) * 105 * dt;
           e.y += Math.sin(a) * 105 * dt;
         }
-      }
+      });
       if (dec.timer <= 0) {
         solarisAudio.playExplosion(false);
         this.vfx.shockwave(dec.x, dec.y, dec.radius, '#fbbf24', 0.36, 5);
@@ -1831,13 +1914,11 @@ export class SolarisSimulation {
           speedMin: 80,
           speedMax: 290,
         });
-        for (const e of [...this.enemies]) {
-          if (e.hp <= 0) continue;
-          if (dist(dec.x, dec.y, e.x, e.y) <= dec.radius + e.radius) {
-            const a = Math.atan2(e.y - dec.y, e.x - dec.x);
-            this.damageEnemy(e, dec.damage, Math.cos(a) * 320, Math.sin(a) * 320, false, 0.25, dec.x, dec.y);
-          }
-        }
+        this.enemyGrid.forEachInRadius(dec.x, dec.y, dec.radius, (e) => {
+          if (e.hp <= 0 || e.dead) return;
+          const a = Math.atan2(e.y - dec.y, e.x - dec.x);
+          this.damageEnemy(e, dec.damage, Math.cos(a) * 320, Math.sin(a) * 320, false, 0.25, dec.x, dec.y);
+        });
         this.decoys.splice(i, 1);
       }
     }
@@ -1850,20 +1931,24 @@ export class SolarisSimulation {
     dom.slashTimer -= dt;
 
     // 65% slow on all enemies inside the Shadow Domain
-    for (const e of this.enemies) {
-      if (e.hp > 0 && e.introTimer <= 0 && dist(dom.x, dom.y, e.x, e.y) <= dom.radius + e.radius) {
+    this.enemyGrid.forEachInRadius(dom.x, dom.y, dom.radius, (e) => {
+      if (e.hp > 0 && !e.dead && e.introTimer <= 0) {
         e.slowTimer = Math.max(e.slowTimer, 0.45);
       }
-    }
+    });
 
     if (dom.slashesLeft > 0 && dom.slashTimer <= 0) {
       dom.slashesLeft--;
       dom.slashTimer = 0.16;
-      const inRange = this.enemies.filter(
-        (e) => e.hp > 0 && e.introTimer <= 0 && e.phaseInvulnTimer <= 0 && dist(dom.x, dom.y, e.x, e.y) <= dom.radius + e.radius,
-      );
-      if (inRange.length > 0) {
-        const target = inRange[dom.slashesLeft % inRange.length];
+      const buf = this.shadowDomainBuf;
+      buf.length = 0;
+      this.enemyGrid.forEachInRadius(dom.x, dom.y, dom.radius, (e) => {
+        if (e.hp > 0 && !e.dead && e.introTimer <= 0 && e.phaseInvulnTimer <= 0) {
+          buf.push(e);
+        }
+      });
+      if (buf.length > 0) {
+        const target = buf[dom.slashesLeft % buf.length];
         const a = Math.random() * TAU;
         const len = 82;
         this.vfx.lightning(
@@ -1875,11 +1960,10 @@ export class SolarisSimulation {
           4.2,
         );
         solarisAudio.playHeroPrimary('reaper');
-        for (const e of [...inRange]) {
-          if (dist(target.x, target.y, e.x, e.y) <= 105 + e.radius) {
-            this.damageEnemy(e, dom.damage, 0, 0, false, 0.55, target.x, target.y, true);
-          }
-        }
+        this.enemyGrid.forEachInRadius(target.x, target.y, 105, (e) => {
+          if (e.hp <= 0 || e.dead || e.introTimer > 0 || e.phaseInvulnTimer > 0) return;
+          this.damageEnemy(e, dom.damage, 0, 0, false, 0.55, target.x, target.y, true);
+        });
       }
     }
 
@@ -1919,12 +2003,16 @@ export class SolarisSimulation {
       this.prismNetworkTick = 0.18;
       const tickDmg = this.hero.stats.damage * this.getDamageMultiplier() * 0.95;
       for (const link of this.prismLinks) {
-        for (const e of [...this.enemies]) {
-          if (e.hp <= 0) continue;
+        const minX = Math.min(link.x1, link.x2) - 16;
+        const maxX = Math.max(link.x1, link.x2) + 16;
+        const minY = Math.min(link.y1, link.y2) - 16;
+        const maxY = Math.max(link.y1, link.y2) + 16;
+        this.enemyGrid.forEachInRect(minX, minY, maxX, maxY, (e) => {
+          if (e.hp <= 0 || e.dead) return;
           if (pointToSegmentDist(e.x, e.y, link.x1, link.y1, link.x2, link.y2) <= e.radius + 16) {
             this.damageEnemy(e, tickDmg, 0, 0, true, 0.15, (link.x1 + link.x2) * 0.5, (link.y1 + link.y2) * 0.5, true);
           }
-        }
+        });
       }
     }
   }
@@ -1955,7 +2043,7 @@ export class SolarisSimulation {
           homing: true,
           bonusCrit: 0.25,
           hitIds: new Set(),
-          trail: [],
+          trail: createTrailRing(7),
           kind: 'homing',
         });
       }
@@ -2087,11 +2175,21 @@ export class SolarisSimulation {
   }
 
   private clearEnemyProjectilesInRadius(cx: number, cy: number, radius: number): void {
+    const rSq = radius * radius;
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const pr = this.projectiles[i];
-      if (!pr.fromPlayer && dist(cx, cy, pr.x, pr.y) <= radius) {
-        this.vfx.burst(pr.x, pr.y, 4, { color: ['#fde047', '#ffffff'], speedMin: 30, speedMax: 90, sizeMin: 1.5, sizeMax: 3 });
-        this.projectiles.splice(i, 1);
+      if (!pr.fromPlayer && !pr.dead) {
+        const dx = pr.x - cx;
+        const dy = pr.y - cy;
+        if (dx * dx + dy * dy <= rSq) {
+          this.vfx.burst(pr.x, pr.y, 4, { color: ['#fde047', '#ffffff'], speedMin: 30, speedMax: 90, sizeMin: 1.5, sizeMax: 3 });
+          pr.dead = true;
+          if (!this.inProjectileLoop) {
+            const last = this.projectiles.length - 1;
+            if (i !== last) this.projectiles[i] = this.projectiles[last];
+            this.projectiles.pop();
+          }
+        }
       }
     }
   }
@@ -2161,23 +2259,24 @@ export class SolarisSimulation {
         if (this.orbitalClearCd <= 0) {
           for (let k = this.projectiles.length - 1; k >= 0; k--) {
             const pr = this.projectiles[k];
-            if (!pr.fromPlayer && pr.kind !== 'sniperBeam' && dist(ox, oy, pr.x, pr.y) <= orbSize + pr.radius + 4) {
+            if (!pr.fromPlayer && !pr.dead && pr.kind !== 'sniperBeam' && dist(ox, oy, pr.x, pr.y) <= orbSize + pr.radius + 4) {
               this.vfx.burst(pr.x, pr.y, 5, { color: ['#fde047', '#ffffff'], speedMin: 40, speedMax: 120, sizeMin: 1.5, sizeMax: 3.5 });
-              this.projectiles.splice(k, 1);
+              pr.dead = true;
+              const last = this.projectiles.length - 1;
+              if (k !== last) this.projectiles[k] = this.projectiles[last];
+              this.projectiles.pop();
               this.orbitalClearCd = orb.evolved ? 0.24 : 0.45;
               break;
             }
           }
         }
-        for (const e of [...this.enemies]) {
-          if (e.hp <= 0 || e.orbitHitCooldown > 0 || e.introTimer > 0 || e.phaseInvulnTimer > 0) continue;
-          if (dist(ox, oy, e.x, e.y) <= orbSize + e.radius) {
-            e.orbitHitCooldown = orb.evolved ? 0.2 : 0.34;
-            const pushAng = Math.atan2(e.y - p.y, e.x - p.x);
-            this.damageEnemy(e, orbDmg, Math.cos(pushAng) * 210, Math.sin(pushAng) * 210, false, 0, ox, oy);
-            if (orb.evolved) this.vfx.shockwave(ox, oy, 68, '#fbbf24', 0.22, 3);
-          }
-        }
+        this.enemyGrid.forEachInRadius(ox, oy, orbSize, (e) => {
+          if (e.hp <= 0 || e.dead || e.orbitHitCooldown > 0 || e.introTimer > 0 || e.phaseInvulnTimer > 0) return;
+          e.orbitHitCooldown = orb.evolved ? 0.2 : 0.34;
+          const pushAng = Math.atan2(e.y - p.y, e.x - p.x);
+          this.damageEnemy(e, orbDmg, Math.cos(pushAng) * 210, Math.sin(pushAng) * 210, false, 0, ox, oy);
+          if (orb.evolved) this.vfx.shockwave(ox, oy, 68, '#fbbf24', 0.22, 3);
+        });
       }
     }
 
@@ -2247,7 +2346,14 @@ export class SolarisSimulation {
       this.novaTimer -= dt * haste;
       if (this.novaTimer <= 0) {
         const radius = nova.evolved ? 300 : 172 + nova.level * 22;
-        if (this.enemies.some((e) => e.introTimer <= 0 && e.phaseInvulnTimer <= 0 && dist(p.x, p.y, e.x, e.y) <= radius + e.radius)) {
+        let hasNovaTarget = false;
+        this.enemyGrid.forEachInRadius(p.x, p.y, radius, (e) => {
+          if (e.hp > 0 && !e.dead && e.introTimer <= 0 && e.phaseInvulnTimer <= 0) {
+            hasNovaTarget = true;
+            return false;
+          }
+        });
+        if (hasNovaTarget) {
           this.novaTimer = nova.evolved ? 2.6 : Math.max(2.4, 4.3 - nova.level * 0.34);
           const novaDmg = (nova.evolved ? 88 : 32 + nova.level * 11) * dmgMult;
           solarisAudio.playExplosion(nova.evolved);
@@ -2271,13 +2377,11 @@ export class SolarisSimulation {
               color: '#f97316',
             });
           }
-          for (const e of [...this.enemies]) {
-            if (e.hp <= 0) continue;
-            if (dist(p.x, p.y, e.x, e.y) <= radius + e.radius) {
-              const ang = Math.atan2(e.y - p.y, e.x - p.x);
-              this.damageEnemy(e, novaDmg, Math.cos(ang) * 340, Math.sin(ang) * 340, false, 0, p.x, p.y);
-            }
-          }
+          this.enemyGrid.forEachInRadius(p.x, p.y, radius, (e) => {
+            if (e.hp <= 0 || e.dead) return;
+            const ang = Math.atan2(e.y - p.y, e.x - p.x);
+            this.damageEnemy(e, novaDmg, Math.cos(ang) * 340, Math.sin(ang) * 340, false, 0, p.x, p.y);
+          });
         }
       }
     }
@@ -2310,7 +2414,7 @@ export class SolarisSimulation {
             hitIds: new Set(),
             homing: true,
             bonusCrit: homing.evolved ? 0.3 : 0.15,
-            trail: [],
+            trail: createTrailRing(7),
             kind: 'homing',
           });
         }
@@ -2324,14 +2428,12 @@ export class SolarisSimulation {
         this.auraTickTimer = aura.evolved ? 0.24 : 0.35;
         const radius = aura.evolved ? 196 : 110 + aura.level * 17;
         const aDmg = (aura.evolved ? 26 : 10 + aura.level * 4) * dmgMult;
-        for (const e of [...this.enemies]) {
-          if (e.hp <= 0 || e.introTimer > 0 || e.phaseInvulnTimer > 0) continue;
-          if (dist(p.x, p.y, e.x, e.y) <= radius + e.radius) {
-            e.slowTimer = Math.max(e.slowTimer, 0.65);
-            const killed = this.damageEnemy(e, aDmg, 0, 0, true, 0, p.x, p.y, true);
-            if (killed && aura.evolved) p.hp = Math.min(p.maxHp, p.hp + 2);
-          }
-        }
+        this.enemyGrid.forEachInRadius(p.x, p.y, radius, (e) => {
+          if (e.hp <= 0 || e.dead || e.introTimer > 0 || e.phaseInvulnTimer > 0) return;
+          e.slowTimer = Math.max(e.slowTimer, 0.65);
+          const killed = this.damageEnemy(e, aDmg, 0, 0, true, 0, p.x, p.y, true);
+          if (killed && aura.evolved) p.hp = Math.min(p.maxHp, p.hp + 2);
+        });
       }
     }
 
@@ -2406,12 +2508,17 @@ export class SolarisSimulation {
           for (const a of beams) {
             const bx = p.x + Math.cos(a) * beamLen;
             const by = p.y + Math.sin(a) * beamLen;
-            for (const e of [...this.enemies]) {
-              if (e.hp <= 0) continue;
-              if (pointToSegmentDist(e.x, e.y, p.x, p.y, bx, by) <= e.radius + (laser.evolved ? 20 : 14)) {
+            const pad = laser.evolved ? 20 : 14;
+            const minX = Math.min(p.x, bx) - pad;
+            const maxX = Math.max(p.x, bx) + pad;
+            const minY = Math.min(p.y, by) - pad;
+            const maxY = Math.max(p.y, by) + pad;
+            this.enemyGrid.forEachInRect(minX, minY, maxX, maxY, (e) => {
+              if (e.hp <= 0 || e.dead) return;
+              if (pointToSegmentDist(e.x, e.y, p.x, p.y, bx, by) <= e.radius + pad) {
                 this.damageEnemy(e, beamDmg, 0, 0, true);
               }
-            }
+            });
           }
         }
       } else {
@@ -2436,7 +2543,7 @@ export class SolarisSimulation {
           vx: 260,
           vy: 0,
           angle: 0,
-          trail: [],
+          trail: createTrailRing(12),
           hitCooldowns: new Map(),
           evolved: phx.evolved,
         });
@@ -2484,7 +2591,8 @@ export class SolarisSimulation {
       }
 
       // Gravitational pull on enemies
-      for (const e of this.enemies) {
+      this.enemyGrid.forEachInRadius(bh.x, bh.y, bh.radius, (e) => {
+        if (e.hp <= 0 || e.dead) return;
         const d = dist(bh.x, bh.y, e.x, e.y);
         if (d < bh.radius && d > 8) {
           const pullStr = (e.kind === 'boss' ? 80 : 340) * (1 - d / bh.radius + 0.35);
@@ -2492,17 +2600,15 @@ export class SolarisSimulation {
           e.x += Math.cos(ang) * pullStr * dt;
           e.y += Math.sin(ang) * pullStr * dt;
         }
-      }
+      });
 
       bh.tickTimer -= dt;
       if (bh.tickTimer <= 0) {
         bh.tickTimer = 0.28;
-        for (const e of [...this.enemies]) {
-          if (e.hp <= 0) continue;
-          if (dist(bh.x, bh.y, e.x, e.y) <= bh.radius * 0.85 + e.radius) {
-            this.damageEnemy(e, bh.damage, 0, 0, true);
-          }
-        }
+        this.enemyGrid.forEachInRadius(bh.x, bh.y, bh.radius * 0.85, (e) => {
+          if (e.hp <= 0 || e.dead) return;
+          this.damageEnemy(e, bh.damage, 0, 0, true);
+        });
       }
 
       if (bh.life <= 0) {
@@ -2510,12 +2616,10 @@ export class SolarisSimulation {
         solarisAudio.playExplosion(bh.evolved);
         this.vfx.shockwave(bh.x, bh.y, bh.radius, '#c084fc', 0.4, 6);
         this.vfx.burst(bh.x, bh.y, 24, { color: ['#a855f7', '#fde047', '#ffffff'], speedMin: 90, speedMax: 300 });
-        for (const e of [...this.enemies]) {
-          if (e.hp <= 0) continue;
-          if (dist(bh.x, bh.y, e.x, e.y) <= bh.radius + e.radius) {
-            this.damageEnemy(e, bh.damage * (bh.evolved ? 4.5 : 2.6), 0, 0);
-          }
-        }
+        this.enemyGrid.forEachInRadius(bh.x, bh.y, bh.radius, (e) => {
+          if (e.hp <= 0 || e.dead) return;
+          this.damageEnemy(e, bh.damage * (bh.evolved ? 4.5 : 2.6), 0, 0);
+        });
         this.blackHoles.splice(i, 1);
       }
     }
@@ -2562,7 +2666,7 @@ export class SolarisSimulation {
             maxLife: 0.85,
             pierce: t.pierce,
             hitIds: new Set(),
-            trail: [],
+            trail: createTrailRing(7),
             kind: 'spear',
           });
         }
@@ -2607,8 +2711,7 @@ export class SolarisSimulation {
       bird.x += bird.vx * dt;
       bird.y += bird.vy * dt;
 
-      bird.trail.push({ x: bird.x, y: bird.y });
-      if (bird.trail.length > 12) bird.trail.shift();
+      pushTrailPoint(bird.trail, bird.x, bird.y);
 
       if (Math.random() < 0.45) {
         this.vfx.emit({
@@ -2623,19 +2726,17 @@ export class SolarisSimulation {
         });
       }
 
-      for (const e of [...this.enemies]) {
-        if (e.hp <= 0 || bird.hitCooldowns.has(e.id)) continue;
-        if (dist(bird.x, bird.y, e.x, e.y) <= (bird.evolved ? 34 : 24) + e.radius) {
-          bird.hitCooldowns.set(e.id, 0.55);
-          this.damageEnemy(e, dmg, bird.vx * 0.35, bird.vy * 0.35);
-          if (phxSpell.level >= 3 || bird.evolved) {
-            this.vfx.shockwave(bird.x, bird.y, bird.evolved ? 95 : 65, '#fb923c', 0.25, 3);
-          }
-          if (bird.evolved) {
-            this.player.hp = Math.min(this.player.maxHp, this.player.hp + 2);
-          }
+      this.enemyGrid.forEachInRadius(bird.x, bird.y, bird.evolved ? 34 : 24, (e) => {
+        if (e.hp <= 0 || e.dead || bird.hitCooldowns.has(e.id)) return;
+        bird.hitCooldowns.set(e.id, 0.55);
+        this.damageEnemy(e, dmg, bird.vx * 0.35, bird.vy * 0.35);
+        if (phxSpell.level >= 3 || bird.evolved) {
+          this.vfx.shockwave(bird.x, bird.y, bird.evolved ? 95 : 65, '#fb923c', 0.25, 3);
         }
-      }
+        if (bird.evolved) {
+          this.player.hp = Math.min(this.player.maxHp, this.player.hp + 2);
+        }
+      });
     }
   }
 
@@ -2799,7 +2900,7 @@ export class SolarisSimulation {
     const dmg = Math.max(11, Math.round(spec.dmg * 1.32 * (0.88 + scale * 0.24) * this.difficulty.enemyDmgMult));
     const angToPlayer = Math.atan2(this.player.y - pos.y, this.player.x - pos.x);
 
-    this.enemies.push({
+    const spawned: EnemyEntity = {
       id: this.nextId++,
       kind,
       x: pos.x,
@@ -2834,7 +2935,9 @@ export class SolarisSimulation {
       spiralShotsLeft: 0,
       spiralAngle: 0,
       primedExplode: false,
-    });
+    };
+    this.enemies.push(spawned);
+    this.enemyGrid.insert(spawned);
   }
 
   private spawnElite(): void {
@@ -2842,7 +2945,7 @@ export class SolarisSimulation {
     const scale = this.getWaveStatScale();
     const hp = Math.round(520 * scale * this.difficulty.enemyHpMult);
     const angToPlayer = Math.atan2(this.player.y - pos.y, this.player.x - pos.x);
-    this.enemies.push({
+    const elite: EnemyEntity = {
       id: this.nextId++,
       kind: 'elite',
       x: pos.x,
@@ -2877,7 +2980,9 @@ export class SolarisSimulation {
       spiralShotsLeft: 0,
       spiralAngle: 0,
       primedExplode: false,
-    });
+    };
+    this.enemies.push(elite);
+    this.enemyGrid.insert(elite);
     this.vfx.shockwave(pos.x, pos.y, 130, '#c084fc', 0.5, 4);
   }
 
@@ -2896,7 +3001,7 @@ export class SolarisSimulation {
     const pos = this.resolveObstacleCollision(rawX, rawY, 54);
     const maxHp = Math.round(meta.hp * scale);
 
-    this.enemies.push({
+    const boss: EnemyEntity = {
       id: this.nextId++,
       kind: 'boss',
       bossType,
@@ -2934,7 +3039,9 @@ export class SolarisSimulation {
       spiralShotsLeft: 0,
       spiralAngle: 0,
       primedExplode: false,
-    });
+    };
+    this.enemies.push(boss);
+    this.enemyGrid.insert(boss);
 
     this.bossIntroFocusTimer = 1.95;
     solarisAudio.setMusicMode('boss');
@@ -2949,28 +3056,30 @@ export class SolarisSimulation {
 
   private updateEnemies(dt: number): void {
     const p = this.player;
-    this.acolyteLinks = [];
+    this.acolyteLinks.length = 0;
 
-    // Rebuild Acolyte energy tethers before movement
-    for (const ac of this.enemies) {
-      if (ac.hp <= 0 || ac.kind !== 'acolyte') continue;
+    // Rebuild Acolyte energy tethers before movement using spatial grid
+    const list = this.enemies;
+    for (let i = 0; i < list.length; i++) {
+      const ac = list[i];
+      if (ac.hp <= 0 || ac.dead || ac.kind !== 'acolyte') continue;
       let linked = 0;
-      for (const ally of this.enemies) {
-        if (ally.hp <= 0 || ally.id === ac.id || ally.kind === 'acolyte' || ally.kind === 'boss') continue;
+      this.enemyGrid.forEachInRadius(ac.x, ac.y, 270, (ally) => {
+        if (ally.hp <= 0 || ally.dead || ally.id === ac.id || ally.kind === 'acolyte' || ally.kind === 'boss') return;
         if (dist(ac.x, ac.y, ally.x, ally.y) <= 270) {
           ally.buffTimer = Math.max(ally.buffTimer, 0.35);
           ally.buffSourceId = ac.id;
           this.acolyteLinks.push({ x1: ac.x, y1: ac.y, x2: ally.x, y2: ally.y });
           linked++;
-          if (linked >= 3) break;
+          if (linked >= 3) return false;
         }
-      }
+      });
     }
 
-    const snapshot = [...this.enemies];
-    for (let i = snapshot.length - 1; i >= 0; i--) {
-      const e = snapshot[i];
-      if (!e || e.hp <= 0) continue;
+    this.inEnemyLoop = true;
+    for (let i = list.length - 1; i >= 0; i--) {
+      const e = list[i];
+      if (!e || e.dead || e.hp <= 0) continue;
       e.animPhase += dt * 5.2;
       if (e.hitFlash > 0) e.hitFlash = Math.max(0, e.hitFlash - dt);
       if (e.slowTimer > 0) e.slowTimer = Math.max(0, e.slowTimer - dt);
@@ -3084,7 +3193,6 @@ export class SolarisSimulation {
               maxLife: 0.8,
               pierce: 0,
               hitIds: new Set(),
-              trail: [],
               kind: 'sniperBeam',
             });
           }
@@ -3104,8 +3212,8 @@ export class SolarisSimulation {
           e.primedExplode = true;
           this.triggerVolatileHazard(e);
           // Volatile orb sacrifices itself into its primed blast!
-          const idx = this.enemies.indexOf(e);
-          if (idx !== -1) this.enemies.splice(idx, 1);
+          e.hp = 0;
+          e.dead = true;
           continue;
         }
       } else if (e.kind === 'acolyte') {
@@ -3132,7 +3240,6 @@ export class SolarisSimulation {
             maxLife: 2.6,
             pierce: 0,
             hitIds: new Set(),
-            trail: [],
             kind: 'enemyOrb',
           });
         }
@@ -3223,7 +3330,6 @@ export class SolarisSimulation {
               maxLife: 2.8,
               pierce: 0,
               hitIds: new Set(),
-              trail: [],
               kind: 'enemyOrb',
             });
           }
@@ -3234,9 +3340,8 @@ export class SolarisSimulation {
         e.vy += (Math.sin(angToPlayer) * e.speed * slowFactor * buffSpeedMult - e.vy) * Math.min(1, 6 * dt);
       }
 
-      for (let j = i - 1; j >= Math.max(0, i - 14); j--) {
-        const o = snapshot[j];
-        if (!o || o.hp <= 0) continue;
+      this.enemyGrid.forEachInRadius(e.x, e.y, e.radius + 4, (o) => {
+        if (o.id >= e.id || o.dead || o.hp <= 0) return;
         const sdx = e.x - o.x;
         const sdy = e.y - o.y;
         const minDist = e.radius + o.radius;
@@ -3249,7 +3354,7 @@ export class SolarisSimulation {
           o.x -= (sdx / sd) * push;
           o.y -= (sdy / sd) * push;
         }
-      }
+      });
 
       // Sandstorm push on non-boss enemies
       if (this.sandstorm.active && e.kind !== 'boss') {
@@ -3275,6 +3380,8 @@ export class SolarisSimulation {
         this.damagePlayer(e.damage, e.x, e.y);
       }
     }
+    this.inEnemyLoop = false;
+    this.compactEnemies();
   }
 
   private triggerVolatileHazard(e: EnemyEntity): void {
@@ -3319,7 +3426,6 @@ export class SolarisSimulation {
             maxLife: 3.4,
             pierce: 0,
             hitIds: new Set(),
-            trail: [],
             kind: 'bossOrb',
           });
         }
@@ -3436,7 +3542,6 @@ export class SolarisSimulation {
             maxLife: 3.4,
             pierce: 0,
             hitIds: new Set(),
-            trail: [],
             kind: 'bossOrb',
           });
         }
@@ -3605,35 +3710,36 @@ export class SolarisSimulation {
     if (this.projectiles.length > 320) {
       this.projectiles.splice(0, this.projectiles.length - 320);
     }
-    const projSnapshot = [...this.projectiles];
-    for (let i = projSnapshot.length - 1; i >= 0; i--) {
-      const pr = projSnapshot[i];
-      if (!pr) continue;
-      const liveIdx = this.projectiles.indexOf(pr);
-      if (liveIdx === -1) continue;
+
+    this.inProjectileLoop = true;
+    const projs = this.projectiles;
+    for (let i = projs.length - 1; i >= 0; i--) {
+      const pr = projs[i];
+      if (!pr || pr.dead) continue;
 
       pr.life -= dt;
       if (pr.life <= 0) {
-        this.projectiles.splice(liveIdx, 1);
+        pr.dead = true;
         continue;
       }
 
       if (pr.fromPlayer && pr.homing && this.enemies.length > 0) {
         let best: EnemyEntity | null = null;
         let bestScore = -Infinity;
-        for (const e of this.enemies) {
-          if (pr.hitIds.has(e.id) || e.hp <= 0 || e.introTimer > 0 || e.phaseInvulnTimer > 0) continue;
+        this.enemyGrid.forEachInRadius(pr.x, pr.y, 680, (e) => {
+          if (e.dead || e.hp <= 0 || pr.hitIds.has(e.id) || e.introTimer > 0 || e.phaseInvulnTimer > 0) return;
           const d = dist(pr.x, pr.y, e.x, e.y);
-          if (d > 680) continue;
+          if (d > 680) return;
           const prio = e.kind === 'boss' ? 280 : e.kind === 'elite' ? 180 : e.kind === 'acolyte' || e.kind === 'sniper' ? 140 : 0;
           if (prio - d > bestScore) {
             bestScore = prio - d;
             best = e;
           }
-        }
+        });
         if (best) {
+          const b = best as EnemyEntity;
           const speed = Math.hypot(pr.vx, pr.vy) || 520;
-          const desired = Math.atan2(best.y - pr.y, best.x - pr.x);
+          const desired = Math.atan2(b.y - pr.y, b.x - pr.x);
           const cur = Math.atan2(pr.vy, pr.vx);
           const nextA = cur + angleDiff(cur, desired) * Math.min(1, 10.5 * dt);
           pr.vx = Math.cos(nextA) * speed;
@@ -3641,103 +3747,97 @@ export class SolarisSimulation {
         }
       }
 
-      pr.trail.push({ x: pr.x, y: pr.y });
-      if (pr.trail.length > 7) pr.trail.shift();
+      if (pr.trail) {
+        pushTrailPoint(pr.trail, pr.x, pr.y);
+      }
 
       pr.x += pr.vx * dt;
       pr.y += pr.vy * dt;
 
       if (pr.fromPlayer) {
         // Player projectiles shatter breakable vases cleanly
-        for (const br of [...this.breakables]) {
-          if (dist(pr.x, pr.y, br.x, br.y) <= pr.radius + br.radius) {
-            this.breakProp(br);
-          }
-        }
+        this.breakableGrid.forEachInRadius(pr.x, pr.y, pr.radius, (br) => {
+          if (!br.broken) this.breakProp(br);
+        });
 
-        let removed = false;
-        for (const e of [...this.enemies]) {
-          if (!e || e.hp <= 0 || pr.hitIds.has(e.id) || e.introTimer > 0 || e.phaseInvulnTimer > 0) continue;
-          if (dist(pr.x, pr.y, e.x, e.y) <= pr.radius + e.radius) {
-            pr.hitIds.add(e.id);
-            const sp = Math.hypot(pr.vx, pr.vy) || 1;
-            const srcX = pr.x - (pr.vx / sp) * 40;
-            const srcY = pr.y - (pr.vy / sp) * 40;
-            this.damageEnemy(
-              e,
-              pr.damage,
-              (pr.vx / sp) * 145,
-              (pr.vy / sp) * 145,
-              false,
-              pr.bonusCrit ?? 0,
-              srcX,
-              srcY,
-              Boolean(pr.ignoreShield),
-            );
+        this.enemyGrid.forEachInRadius(pr.x, pr.y, pr.radius, (e) => {
+          if (pr.dead) return false;
+          if (e.dead || e.hp <= 0 || pr.hitIds.has(e.id) || e.introTimer > 0 || e.phaseInvulnTimer > 0) return;
+          pr.hitIds.add(e.id);
+          const sp = Math.hypot(pr.vx, pr.vy) || 1;
+          const srcX = pr.x - (pr.vx / sp) * 40;
+          const srcY = pr.y - (pr.vy / sp) * 40;
+          this.damageEnemy(
+            e,
+            pr.damage,
+            (pr.vx / sp) * 145,
+            (pr.vy / sp) * 145,
+            false,
+            pr.bonusCrit ?? 0,
+            srcX,
+            srcY,
+            Boolean(pr.ignoreShield),
+          );
 
-            // Lyra Passive — Yıldız Odağı: long-range hits (>= 220 px) charge Focus stacks!
-            if (pr.fromArcherPrimary && pr.spawnX !== undefined && pr.spawnY !== undefined) {
-              if (dist(pr.spawnX, pr.spawnY, e.x, e.y) >= 220 && p.focusStacks < 5) {
-                p.focusStacks++;
-                if (p.focusStacks === 5) {
-                  this.vfx.shockwave(p.x, p.y, 70, '#38bdf8', 0.25, 3);
-                  this.vfx.floatingText(p.x, p.y - 30, 'ODAK HAZIR!', '#7dd3fc', true, 14);
-                }
+          // Lyra Passive — Yıldız Odağı: long-range hits (>= 220 px) charge Focus stacks!
+          if (pr.fromArcherPrimary && pr.spawnX !== undefined && pr.spawnY !== undefined) {
+            if (dist(pr.spawnX, pr.spawnY, e.x, e.y) >= 220 && p.focusStacks < 5) {
+              p.focusStacks++;
+              if (p.focusStacks === 5) {
+                this.vfx.shockwave(p.x, p.y, 70, '#38bdf8', 0.25, 3);
+                this.vfx.floatingText(p.x, p.y - 30, 'ODAK HAZIR!', '#7dd3fc', true, 14);
               }
-            }
-
-            // Selene Passive — Ay Mührü: 3 seals trigger Starlight AoE Detonation!
-            if (pr.appliesSeal && e.hp > 0) {
-              e.sealStacks = (e.sealStacks ?? 0) + 1;
-              if (e.sealStacks >= 3) {
-                e.sealStacks = 0;
-                const sealDmg = this.hero.stats.damage * this.getDamageMultiplier() * 2.1;
-                solarisAudio.playExplosion(false);
-                this.vfx.shockwave(e.x, e.y, 125, '#fde047', 0.35, 5);
-                this.vfx.burst(e.x, e.y, 20, {
-                  color: ['#fde047', '#fb923c', '#ffffff'],
-                  speedMin: 70,
-                  speedMax: 240,
-                });
-                this.vfx.floatingText(e.x, e.y - e.radius - 18, 'AY MÜHRÜ!', '#fde047', true, 15);
-                for (const other of [...this.enemies]) {
-                  if (other.hp > 0 && dist(e.x, e.y, other.x, other.y) <= 125 + other.radius) {
-                    this.damageEnemy(other, sealDmg, 0, 0, true, 0.25, e.x, e.y, true);
-                  }
-                }
-              }
-            }
-
-            if (pr.splashRadius) {
-              this.vfx.shockwave(pr.x, pr.y, pr.splashRadius, pr.color, 0.22, 3);
-              for (const other of [...this.enemies]) {
-                if (
-                  other &&
-                  other.hp > 0 &&
-                  other.id !== e.id &&
-                  dist(pr.x, pr.y, other.x, other.y) <= pr.splashRadius + other.radius
-                ) {
-                  this.damageEnemy(other, pr.damage * 0.65, 0, 0, true, 0, pr.x, pr.y, true);
-                }
-              }
-            }
-
-            if (pr.pierce > 0) {
-              pr.pierce--;
-            } else {
-              const curIdx = this.projectiles.indexOf(pr);
-              if (curIdx !== -1) this.projectiles.splice(curIdx, 1);
-              removed = true;
-              break;
             }
           }
-        }
-        if (removed) continue;
+
+          // Selene Passive — Ay Mührü: 3 seals trigger Starlight AoE Detonation!
+          if (pr.appliesSeal && e.hp > 0 && !e.dead) {
+            e.sealStacks = (e.sealStacks ?? 0) + 1;
+            if (e.sealStacks >= 3) {
+              e.sealStacks = 0;
+              const sealDmg = this.hero.stats.damage * this.getDamageMultiplier() * 2.1;
+              solarisAudio.playExplosion(false);
+              this.vfx.shockwave(e.x, e.y, 125, '#fde047', 0.35, 5);
+              this.vfx.burst(e.x, e.y, 20, {
+                color: ['#fde047', '#fb923c', '#ffffff'],
+                speedMin: 70,
+                speedMax: 240,
+              });
+              this.vfx.floatingText(e.x, e.y - e.radius - 18, 'AY MÜHRÜ!', '#fde047', true, 15);
+              this.enemyGrid.forEachInRadius(e.x, e.y, 125, (other) => {
+                if (other.hp > 0 && !other.dead) {
+                  this.damageEnemy(other, sealDmg, 0, 0, true, 0.25, e.x, e.y, true);
+                }
+              });
+            }
+          }
+
+          if (pr.splashRadius) {
+            this.vfx.shockwave(pr.x, pr.y, pr.splashRadius, pr.color, 0.22, 3);
+            this.enemyGrid.forEachInRadius(pr.x, pr.y, pr.splashRadius, (other) => {
+              if (other.hp > 0 && !other.dead && other.id !== e.id) {
+                this.damageEnemy(other, pr.damage * 0.65, 0, 0, true, 0, pr.x, pr.y, true);
+              }
+            });
+          }
+
+          if (pr.pierce > 0) {
+            pr.pierce--;
+          } else {
+            pr.dead = true;
+            return false;
+          }
+        });
       } else {
         // Enemy projectiles & sniper beams are BLOCKED by physical stone pillars (real cover!)
         let blockedByPillar = false;
-        for (const ob of this.arenaObstacles) {
-          if (dist(pr.x, pr.y, ob.x, ob.y) <= pr.radius + ob.radius) {
+        const obs = this.arenaObstacles;
+        for (let k = 0; k < obs.length; k++) {
+          const ob = obs[k];
+          const dx = pr.x - ob.x;
+          const dy = pr.y - ob.y;
+          const sumR = pr.radius + ob.radius;
+          if (dx * dx + dy * dy <= sumR * sumR) {
             ob.hitFlash = 1;
             solarisAudio.playPillarBlock();
             this.vfx.burst(pr.x, pr.y, 7, {
@@ -3747,21 +3847,24 @@ export class SolarisSimulation {
               sizeMin: 1.8,
               sizeMax: 3.6,
             });
-            const curIdx = this.projectiles.indexOf(pr);
-            if (curIdx !== -1) this.projectiles.splice(curIdx, 1);
+            pr.dead = true;
             blockedByPillar = true;
             break;
           }
         }
         if (blockedByPillar) continue;
 
-        if (dist(pr.x, pr.y, p.x, p.y) <= pr.radius + p.radius - 4) {
-          const curIdx = this.projectiles.indexOf(pr);
-          if (curIdx !== -1) this.projectiles.splice(curIdx, 1);
+        const pdx = pr.x - p.x;
+        const pdy = pr.y - p.y;
+        const hitR = pr.radius + p.radius - 4;
+        if (pdx * pdx + pdy * pdy <= hitR * hitR) {
+          pr.dead = true;
           this.damagePlayer(pr.damage, pr.x, pr.y);
         }
       }
     }
+    this.inProjectileLoop = false;
+    this.compactProjectiles();
   }
 
   private updateHazards(dt: number): void {
@@ -3777,16 +3880,14 @@ export class SolarisSimulation {
           this.camera.addTrauma(0.32);
           this.vfx.shockwave(h.x, h.y, h.radius * 1.15, '#fb923c', 0.42, 6);
           this.vfx.burst(h.x, h.y, 26, { color: ['#fde047', '#f97316', '#f43f5e'], speedMin: 80, speedMax: 320, sizeMin: 3, sizeMax: 7 });
-          for (const e of [...this.enemies]) {
-            if (e.hp <= 0) continue;
-            if (dist(h.x, h.y, e.x, e.y) <= h.radius + e.radius) {
-              const ang = Math.atan2(e.y - h.y, e.x - h.x);
-              this.damageEnemy(e, h.damage, Math.cos(ang) * 280, Math.sin(ang) * 280, false, 0, h.x, h.y, true);
-            }
-          }
-          for (const br of [...this.breakables]) {
-            if (dist(h.x, h.y, br.x, br.y) <= h.radius) this.breakProp(br);
-          }
+          this.enemyGrid.forEachInRadius(h.x, h.y, h.radius, (e) => {
+            if (e.hp <= 0 || e.dead) return;
+            const ang = Math.atan2(e.y - h.y, e.x - h.x);
+            this.damageEnemy(e, h.damage, Math.cos(ang) * 280, Math.sin(ang) * 280, false, 0, h.x, h.y, true);
+          });
+          this.breakableGrid.forEachInRadius(h.x, h.y, h.radius, (br) => {
+            if (!br.broken && dist(h.x, h.y, br.x, br.y) <= h.radius) this.breakProp(br);
+          });
           this.addGroundDecal('crater', h.x, h.y, h.radius * 0.82, '#f97316', Math.random() * TAU, 9.5);
           this.hazards.push({
             id: this.nextId++,
@@ -3812,16 +3913,14 @@ export class SolarisSimulation {
           this.clearEnemyProjectilesInRadius(h.x, h.y, h.radius);
           this.vfx.shockwave(h.x, h.y, h.radius * 1.2, '#fde047', 0.5, 8);
           this.vfx.burst(h.x, h.y, 38, { color: ['#fde047', '#fbbf24', '#ffffff'], speedMin: 90, speedMax: 360, sizeMin: 3, sizeMax: 7.5 });
-          for (const e of [...this.enemies]) {
-            if (e.hp <= 0) continue;
-            if (dist(h.x, h.y, e.x, e.y) <= h.radius + e.radius) {
-              const ang = Math.atan2(e.y - h.y, e.x - h.x);
-              this.damageEnemy(e, h.damage, Math.cos(ang) * 420, Math.sin(ang) * 420, false, 0.2, h.x, h.y, true);
-            }
-          }
-          for (const br of [...this.breakables]) {
-            if (dist(h.x, h.y, br.x, br.y) <= h.radius) this.breakProp(br);
-          }
+          this.enemyGrid.forEachInRadius(h.x, h.y, h.radius, (e) => {
+            if (e.hp <= 0 || e.dead) return;
+            const ang = Math.atan2(e.y - h.y, e.x - h.x);
+            this.damageEnemy(e, h.damage, Math.cos(ang) * 420, Math.sin(ang) * 420, false, 0.2, h.x, h.y, true);
+          });
+          this.breakableGrid.forEachInRadius(h.x, h.y, h.radius, (br) => {
+            if (!br.broken && dist(h.x, h.y, br.x, br.y) <= h.radius) this.breakProp(br);
+          });
           this.addGroundDecal('crater', h.x, h.y, h.radius * 0.9, '#fbbf24', Math.random() * TAU, 9.5);
           this.hazards.push({
             id: this.nextId++,
@@ -3842,13 +3941,11 @@ export class SolarisSimulation {
         h.tickTimer -= dt;
         if (h.tickTimer <= 0) {
           h.tickTimer = 0.32;
-          for (const e of [...this.enemies]) {
-            if (e.hp <= 0) continue;
-            if (dist(h.x, h.y, e.x, e.y) <= h.radius + e.radius) {
-              if (h.kind === 'sacredSigil') e.slowTimer = Math.max(e.slowTimer, 0.45);
-              this.damageEnemy(e, h.damage, 0, 0, true, 0, h.x, h.y, true);
-            }
-          }
+          this.enemyGrid.forEachInRadius(h.x, h.y, h.radius, (e) => {
+            if (e.hp <= 0 || e.dead) return;
+            if (h.kind === 'sacredSigil') e.slowTimer = Math.max(e.slowTimer, 0.45);
+            this.damageEnemy(e, h.damage, 0, 0, true, 0, h.x, h.y, true);
+          });
         }
         if (h.timer <= 0) this.hazards.splice(i, 1);
       } else if (h.kind === 'enemyBurn') {
@@ -3870,11 +3967,11 @@ export class SolarisSimulation {
             this.damagePlayer(h.damage, h.x, h.y);
           }
           // Volatile blast also damages nearby enemies (chain reactions!)
-          for (const e of [...this.enemies]) {
-            if (e.hp > 0 && e.kind !== 'boss' && dist(h.x, h.y, e.x, e.y) <= h.radius + e.radius) {
+          this.enemyGrid.forEachInRadius(h.x, h.y, h.radius, (e) => {
+            if (e.hp > 0 && !e.dead && e.kind !== 'boss') {
               this.damageEnemy(e, 55, 0, 0, true, 0, h.x, h.y, true);
             }
-          }
+          });
           this.addGroundDecal('scorch', h.x, h.y, h.radius * 0.72, '#f97316', Math.random() * TAU, 8.0);
           this.hazards.push({
             id: this.nextId++,
@@ -3915,11 +4012,11 @@ export class SolarisSimulation {
             this.damagePlayer(h.damage, h.x, h.y);
           }
           if (h.kind === 'magmaGeyser' || h.kind === 'templeBeam') {
-            for (const e of [...this.enemies]) {
-              if (e.hp > 0 && e.kind !== 'boss' && dist(e.x, e.y, h.x, h.y) <= h.radius + e.radius) {
+            this.enemyGrid.forEachInRadius(h.x, h.y, h.radius, (e) => {
+              if (e.hp > 0 && !e.dead && e.kind !== 'boss') {
                 this.damageEnemy(e, h.kind === 'templeBeam' ? 52 : 48, 0, 0, true, 0, h.x, h.y, true);
               }
-            }
+            });
           }
           if (h.kind === 'magmaGeyser') {
             this.hazards.push({
@@ -3947,15 +4044,15 @@ export class SolarisSimulation {
           p.x += Math.cos(ang) * pull * dt;
           p.y += Math.sin(ang) * pull * dt;
         }
-        for (const e of this.enemies) {
-          if (e.hp <= 0 || e.kind === 'boss') continue;
+        this.enemyGrid.forEachInRadius(h.x, h.y, h.radius, (e) => {
+          if (e.hp <= 0 || e.dead || e.kind === 'boss') return;
           const de = dist(h.x, h.y, e.x, e.y);
           if (de < h.radius && de > 12) {
             const ang = Math.atan2(h.y - e.y, h.x - e.x);
             e.x += Math.cos(ang) * 210 * dt;
             e.y += Math.sin(ang) * 210 * dt;
           }
-        }
+        });
         if (h.timer <= 0) {
           solarisAudio.playExplosion(false);
           this.vfx.shockwave(h.x, h.y, h.radius * 0.72, '#38bdf8', 0.36, 5);
@@ -4121,12 +4218,12 @@ export class SolarisSimulation {
         this.camera.addTrauma(0.45);
         this.camera.triggerFlash('#fbbf24', 0.24);
         this.vfx.shockwave(sx, sy, 360, '#fde047', 0.55, 7);
-        for (const e of [...this.enemies]) {
-          if (e.hp > 0 && dist(sx, sy, e.x, e.y) < 360) {
+        this.enemyGrid.forEachInRadius(sx, sy, 360, (e) => {
+          if (e.hp > 0 && !e.dead && dist(sx, sy, e.x, e.y) < 360) {
             const a = Math.atan2(e.y - sy, e.x - sx);
             this.damageEnemy(e, 150 * this.getDamageMultiplier(), Math.cos(a) * 420, Math.sin(a) * 420);
           }
-        }
+        });
         const bonusEssence = Math.max(4, Math.round(7 * this.getEssenceMultiplier()));
         this.essenceEarned += bonusEssence;
         this.player.hp = Math.min(this.player.maxHp, this.player.hp + Math.round(this.player.maxHp * 0.38));
@@ -4245,7 +4342,7 @@ export class SolarisSimulation {
           this.camera.triggerFlash(e.color, 0.28);
           this.vfx.shockwave(e.x, e.y, 350, e.coreColor, 0.6, 8);
           this.showBanner(`${e.name} — FAZ ${e.bossPhase}!`, 'Yeni tutulma saldırıları açıldı!', 2.6);
-          this.emitHud();
+          this.emitHud(true);
           return false;
         }
       }
@@ -4263,12 +4360,17 @@ export class SolarisSimulation {
     // Epic Boon: Kritik Kıvılcımı
     const critSpark = this.boons.get('crit_spark') ?? 0;
     if (isCrit && critSpark > 0 && !silent) {
-      const other = this.enemies.find(
-        (o) => o.id !== e.id && o.hp > 0 && o.introTimer <= 0 && dist(e.x, e.y, o.x, o.y) < 220,
-      );
-      if (other) {
-        this.vfx.lightning(e.x, e.y, other.x, other.y, '#fde047', 2.2);
-        this.damageEnemy(other, finalDmg * (0.45 * critSpark), 0, 0, true, 0, e.x, e.y, true);
+      let sparkTarget: EnemyEntity | null = null;
+      this.enemyGrid.forEachInRadius(e.x, e.y, 220, (o) => {
+        if (o.id !== e.id && !o.dead && o.hp > 0 && o.introTimer <= 0 && dist(e.x, e.y, o.x, o.y) < 220) {
+          sparkTarget = o;
+          return false;
+        }
+      });
+      if (sparkTarget) {
+        const st = sparkTarget as EnemyEntity;
+        this.vfx.lightning(e.x, e.y, st.x, st.y, '#fde047', 2.2);
+        this.damageEnemy(st, finalDmg * (0.45 * critSpark), 0, 0, true, 0, e.x, e.y, true);
       }
     }
 
@@ -4278,15 +4380,15 @@ export class SolarisSimulation {
       this.critVortexCd = 0.35;
       const pullRad = 165 + critVortex * 35;
       this.vfx.shockwave(e.x, e.y, pullRad, '#a855f7', 0.25, 3);
-      for (const other of this.enemies) {
-        if (other.id === e.id || other.hp <= 0 || other.kind === 'boss') continue;
+      this.enemyGrid.forEachInRadius(e.x, e.y, pullRad, (other) => {
+        if (other.id === e.id || other.dead || other.hp <= 0 || other.kind === 'boss') return;
         const d2 = dist(e.x, e.y, other.x, other.y);
         if (d2 < pullRad && d2 > 14) {
           const a = Math.atan2(e.y - other.y, e.x - other.x);
           other.vx += Math.cos(a) * (240 + critVortex * 80);
           other.vy += Math.sin(a) * (240 + critVortex * 80);
         }
-      }
+      });
     }
 
     if (!silent) {
@@ -4332,8 +4434,17 @@ export class SolarisSimulation {
   }
 
   private killEnemy(e: EnemyEntity): void {
-    const idx = this.enemies.indexOf(e);
-    if (idx !== -1) this.enemies.splice(idx, 1);
+    if (e.dead) return;
+    e.dead = true;
+    e.hp = 0;
+    if (!this.inEnemyLoop) {
+      const idx = this.enemies.indexOf(e);
+      if (idx !== -1) {
+        const last = this.enemies.length - 1;
+        if (idx !== last) this.enemies[idx] = this.enemies[last];
+        this.enemies.pop();
+      }
+    }
 
     this.kills++;
     this.comboCount++;
@@ -4367,13 +4478,11 @@ export class SolarisSimulation {
         solarisAudio.playExplosion(false);
         this.vfx.shockwave(this.player.x, this.player.y, rad, '#f97316', 0.42, 6);
         this.vfx.floatingText(this.player.x, this.player.y - 34, 'KOR HALKASI!', '#fb923c', true, 16);
-        for (const other of [...this.enemies]) {
-          if (other.hp <= 0) continue;
-          if (dist(this.player.x, this.player.y, other.x, other.y) <= rad + other.radius) {
-            const a = Math.atan2(other.y - this.player.y, other.x - this.player.x);
-            this.damageEnemy(other, eDmg, Math.cos(a) * 380, Math.sin(a) * 380, true, 0, this.player.x, this.player.y, true);
-          }
-        }
+        this.enemyGrid.forEachInRadius(this.player.x, this.player.y, rad, (other) => {
+          if (other.hp <= 0 || other.dead) return;
+          const a = Math.atan2(other.y - this.player.y, other.x - this.player.x);
+          this.damageEnemy(other, eDmg, Math.cos(a) * 380, Math.sin(a) * 380, true, 0, this.player.x, this.player.y, true);
+        });
       }
     }
 
@@ -4478,7 +4587,7 @@ export class SolarisSimulation {
       this.eclipseDarknessTimer = 0;
 
       // Check if another Boss is still alive (Double Boss Finale in Void!)
-      const otherBossAlive = this.enemies.some((en) => en.kind === 'boss');
+      const otherBossAlive = this.enemies.some((en) => en.kind === 'boss' && !en.dead && en.hp > 0);
       if (otherBossAlive) {
         solarisAudio.playExplosion(true);
         this.showBanner(`${e.name} ALT EDİLDİ!`, 'Diğer Boss hâlâ ayakta!', 2.8);
@@ -4486,12 +4595,15 @@ export class SolarisSimulation {
       }
 
       this.waveEnemiesToSpawn = 0;
-      for (const minion of [...this.enemies]) {
-        if (minion.kind !== 'boss') {
+      for (let m = this.enemies.length - 1; m >= 0; m--) {
+        const minion = this.enemies[m];
+        if (minion.kind !== 'boss' && !minion.dead) {
           this.vfx.burst(minion.x, minion.y, 10, { color: ['#fbbf24', minion.color] });
         }
+        minion.hp = 0;
+        minion.dead = true;
       }
-      this.enemies = [];
+      if (!this.inEnemyLoop) this.enemies.length = 0;
       this.clearEnemyProjectilesInRadius(e.x, e.y, 1500);
 
       if (this.biome.totalWaves > 0 && this.wave >= this.biome.totalWaves) {
@@ -4508,7 +4620,7 @@ export class SolarisSimulation {
           nextBurst: 0.08,
         };
         this.showBanner(`${e.name} ALT EDİLDİ!`, 'Tutulma çöküyor...', 1.8);
-        this.emitHud();
+        this.emitHud(true);
       } else {
         solarisAudio.playExplosion(true);
         solarisAudio.setMusicMode(this.biome.id);
@@ -4553,14 +4665,12 @@ export class SolarisSimulation {
       this.vfx.shockwave(p.x, p.y, blastRad, '#fde047', 0.45, 7);
       this.vfx.burst(p.x, p.y, 26, { color: ['#fde047', '#fbbf24', '#ffffff'], speedMin: 100, speedMax: 320 });
       this.vfx.floatingText(p.x, p.y - 38, 'GÜNEŞ SİPERİ KIRILDI!', '#fde047', true, 16);
-      for (const e of [...this.enemies]) {
-        if (e.hp <= 0) continue;
-        if (dist(p.x, p.y, e.x, e.y) <= blastRad + e.radius) {
-          const pushA = Math.atan2(e.y - p.y, e.x - p.x);
-          e.slowTimer = Math.max(e.slowTimer, 1.8);
-          this.damageEnemy(e, blastDmg, Math.cos(pushA) * 480, Math.sin(pushA) * 480, true, 0, p.x, p.y, true);
-        }
-      }
+      this.enemyGrid.forEachInRadius(p.x, p.y, blastRad, (e) => {
+        if (e.hp <= 0 || e.dead) return;
+        const pushA = Math.atan2(e.y - p.y, e.x - p.x);
+        e.slowTimer = Math.max(e.slowTimer, 1.8);
+        this.damageEnemy(e, blastDmg, Math.cos(pushA) * 480, Math.sin(pushA) * 480, true, 0, p.x, p.y, true);
+      });
     }
 
     p.hp -= remaining;
@@ -4577,12 +4687,12 @@ export class SolarisSimulation {
         this.camera.triggerFlash('#fde047', 0.4);
         this.vfx.shockwave(p.x, p.y, 400, '#fde047', 0.65, 8);
         this.clearEnemyProjectilesInRadius(p.x, p.y, 420);
-        for (const e of [...this.enemies]) {
-          if (e.hp > 0 && e.kind !== 'boss' && dist(p.x, p.y, e.x, e.y) < 400) {
+        this.enemyGrid.forEachInRadius(p.x, p.y, 400, (e) => {
+          if (e.hp > 0 && !e.dead && e.kind !== 'boss' && dist(p.x, p.y, e.x, e.y) < 400) {
             const a = Math.atan2(e.y - p.y, e.x - p.x);
             this.damageEnemy(e, 240, Math.cos(a) * 520, Math.sin(a) * 520);
           }
-        }
+        });
         this.showBanner('ANKA DİRİLİŞİ!', 'Güneşin ateşi seni hayata döndürdü!', 2.6);
       } else {
         p.hp = 0;
@@ -4600,7 +4710,7 @@ export class SolarisSimulation {
     } else {
       solarisAudio.playLevelUp();
     }
-    this.emitHud();
+    this.emitHud(true);
     this.callbacks.onLevelUpChoices(choices);
   }
 
@@ -4613,7 +4723,7 @@ export class SolarisSimulation {
     } else {
       solarisAudio.playLevelUp();
     }
-    this.emitHud();
+    this.emitHud(true);
     return choices;
   }
 
@@ -4878,7 +4988,7 @@ export class SolarisSimulation {
     }
 
     this.paused = false;
-    this.emitHud();
+    this.emitHud(true);
   }
 
   private finishRun(victory: boolean): void {
@@ -4923,7 +5033,7 @@ export class SolarisSimulation {
       }
     }
 
-    this.emitHud();
+    this.emitHud(true);
     this.callbacks.onRunEnd({
       victory,
       heroId: this.hero.id,
@@ -4942,18 +5052,52 @@ export class SolarisSimulation {
     });
   }
 
-  emitHud(): void {
+  emitHud(force = false): void {
     const p = this.player;
-    const bosses = this.enemies.filter((e) => e.kind === 'boss');
-    const bossEntity = bosses[0] ?? null;
-    const totalBossHp = bosses.reduce((s, b) => s + Math.max(0, b.hp), 0);
-    const totalBossMaxHp = bosses.reduce((s, b) => s + b.maxHp, 0);
-    const remaining = this.waveEnemiesToSpawn + this.waveElitesPending + this.enemies.length;
+    let liveEnemies = 0;
+    let bossCount = 0;
+    let totalBossHp = 0;
+    let totalBossMaxHp = 0;
+    let maxBossPhase = 1;
+    let firstBoss: EnemyEntity | null = null;
+    for (let i = 0; i < this.enemies.length; i++) {
+      const e = this.enemies[i];
+      if (e.dead || e.hp <= 0) continue;
+      liveEnemies++;
+      if (e.kind === 'boss') {
+        if (!firstBoss) firstBoss = e;
+        bossCount++;
+        totalBossHp += Math.max(0, e.hp);
+        totalBossMaxHp += e.maxHp;
+        if (e.bossPhase > maxBossPhase) maxBossPhase = e.bossPhase;
+      }
+    }
+
+    const remaining = this.waveEnemiesToSpawn + this.waveElitesPending + liveEnemies;
+    const hpCeil = Math.ceil(p.hp);
+    const maxHpCeil = Math.ceil(p.maxHp);
+    const shieldCeil = Math.ceil(p.shield);
+    const dashRatio = p.dashMaxCooldown > 0 ? clamp(1 - p.dashCooldown / p.dashMaxCooldown, 0, 1) : 1;
+    const activeRatio = p.activeMaxCooldown > 0 ? clamp(1 - p.activeCooldown / p.activeMaxCooldown, 0, 1) : 1;
+    const shrinePct = Math.round((this.shrine?.progress ?? 0) * 100);
+    const bossHpCeil = Math.ceil(totalBossHp);
+
+    // Cheap visible-HUD fingerprint check: skip React re-render & snapshot array allocs when unchanged
+    const sig =
+      `${hpCeil}|${maxHpCeil}|${shieldCeil}|${Math.floor(p.xp)}|${p.level}|${Math.floor(this.elapsed)}|` +
+      `${this.wave}|${remaining}|${this.isIntermission ? Math.ceil(this.intermissionTimer) : 0}|` +
+      `${this.essenceEarned}|${this.comboCount >= 5 ? this.comboCount : 0}|` +
+      `${Math.round(dashRatio * 50)}|${Math.round(activeRatio * 50)}|${Math.round(p.activeCooldown * 10)}|` +
+      `${bossCount}|${bossHpCeil}|${maxBossPhase}|${shrinePct}|${this.bannerText ?? ''}|${p.revivesLeft}|${this.rerollsLeft}|` +
+      `${this.spells.size}|${this.passives.size}`;
+
+    if (!force && sig === this.lastHudSignature) return;
+    this.lastHudSignature = sig;
 
     this.callbacks.onHudUpdate({
-      hp: Math.ceil(p.hp),
-      maxHp: Math.ceil(p.maxHp),
-      shield: Math.ceil(p.shield),
+      hp: hpCeil,
+      maxHp: maxHpCeil,
+      shield: shieldCeil,
       xp: p.xp,
       xpToNext: p.xpToNext,
       level: p.level,
@@ -4970,8 +5114,8 @@ export class SolarisSimulation {
       difficultyName: this.difficulty.name,
       kills: this.kills,
       essenceEarned: this.essenceEarned,
-      dashCooldownRatio: p.dashMaxCooldown > 0 ? clamp(1 - p.dashCooldown / p.dashMaxCooldown, 0, 1) : 1,
-      activeCooldownRatio: p.activeMaxCooldown > 0 ? clamp(1 - p.activeCooldown / p.activeMaxCooldown, 0, 1) : 1,
+      dashCooldownRatio: dashRatio,
+      activeCooldownRatio: activeRatio,
       activeCooldownSeconds: p.activeCooldown,
       activeName: this.hero.activeName,
       comboCount: this.comboCount,
@@ -4983,14 +5127,14 @@ export class SolarisSimulation {
       })),
       passives: Array.from(this.passives.entries()).map(([id, level]) => ({ id, level })),
       boonsCount: Array.from(this.boons.values()).reduce((a, b) => a + b, 0),
-      boss: bossEntity
+      boss: firstBoss
         ? {
-            name: bosses.length > 1 ? 'AZRATH & NOCTIS' : (bossEntity.name ?? this.biome.bossName),
-            title: bosses.length > 1 ? 'Çift Boss Finali' : (bossEntity.title ?? this.biome.bossTitle),
-            hp: Math.ceil(totalBossHp),
+            name: bossCount > 1 ? 'AZRATH & NOCTIS' : (firstBoss.name ?? this.biome.bossName),
+            title: bossCount > 1 ? 'Çift Boss Finali' : (firstBoss.title ?? this.biome.bossTitle),
+            hp: bossHpCeil,
             maxHp: Math.ceil(totalBossMaxHp),
-            phase: Math.max(...bosses.map((b) => b.bossPhase)),
-            count: bosses.length,
+            phase: maxBossPhase,
+            count: bossCount,
           }
         : null,
       shrineProgress: this.shrine?.progress ?? 0,

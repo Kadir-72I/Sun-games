@@ -16,11 +16,35 @@ import {
   drawDynamicShipDetails,
   drawDynamicSpaceBackdrop,
   drawRoomCeilingLights,
+  getRadialGlowSprite,
   getStaticShipCanvas,
+  getVignetteSprite,
   type ViewportBounds,
 } from './shipArt.ts';
 import type { DeadBody, PublicAmongView, WorldVisualEffect } from './types';
 import { computeVisibilityPolygon, hasLineOfSight } from './visibility.ts';
+
+const NAME_WIDTH_CACHE_MAX = 128;
+const nameWidthCache = new Map<string, number>();
+
+function getMeasuredNameWidth(ctx: CanvasRenderingContext2D, label: string): number {
+  const cached = nameWidthCache.get(label);
+  if (cached !== undefined) return cached;
+  const w = ctx.measureText(label).width;
+  if (nameWidthCache.size >= NAME_WIDTH_CACHE_MAX) {
+    const firstKey = nameWidthCache.keys().next().value;
+    if (firstKey !== undefined) nameWidthCache.delete(firstKey);
+  }
+  nameWidthCache.set(label, w);
+  return w;
+}
+
+type RenderableEntity =
+  | { kind: 'actor'; y: number; actor: PublicAmongView['actors'][number] }
+  | { kind: 'pet'; y: number; pet: TrackedPetVisual };
+
+const scratchPets: TrackedPetVisual[] = [];
+const scratchEntities: RenderableEntity[] = [];
 
 /**
  * Fair responsive camera zoom based on a 1180x660 reference viewport so 1080p/2K
@@ -513,13 +537,13 @@ export function drawAstronaut(
     ctx.restore();
   }
 
-  // Crisp pill Nameplate
+  // Crisp pill Nameplate (cached text measurement!)
   if (!opts.hideName && opts.name) {
     ctx.globalAlpha = opts.alive ? 1 : 0.72;
     ctx.font = '800 12px Inter, system-ui, sans-serif';
     ctx.textAlign = 'center';
     const label = opts.name;
-    const tw = ctx.measureText(label).width;
+    const tw = getMeasuredNameWidth(ctx, label);
     ctx.fillStyle = 'rgba(8, 13, 24, 0.88)';
     ctx.strokeStyle = 'rgba(148, 163, 184, 0.36)';
     ctx.lineWidth = 1.2;
@@ -961,14 +985,21 @@ export function renderAmongWorld(
       if (view.myTeam === 'crew') {
         const isCircularPad = t.kind === 'medbay_scan' || t.kind === 'clear_asteroids';
         const rad = isCircularPad ? 34 + pulse * 3 : 24 + pulse * 3;
-        // Soft warm amber halo
-        const halo = ctx.createRadialGradient(t.x, t.y, rad * 0.35, t.x, t.y, rad + 10);
-        halo.addColorStop(0, `rgba(250, 204, 21, ${(0.24 * pulse).toFixed(2)})`);
-        halo.addColorStop(1, 'rgba(250, 204, 21, 0)');
-        ctx.fillStyle = halo;
-        ctx.beginPath();
-        ctx.arc(t.x, t.y, rad + 10, 0, Math.PI * 2);
-        ctx.fill();
+        // Soft warm amber halo (pre-baked radial glow sprite!)
+        const haloSprite =
+          typeof ctx.drawImage === 'function'
+            ? getRadialGlowSprite('task_amber_halo', [
+                [0, 'rgba(250, 204, 21, 1)'],
+                [0.35, 'rgba(250, 204, 21, 0.85)'],
+                [1, 'rgba(250, 204, 21, 0)'],
+              ])
+            : null;
+        if (haloSprite) {
+          const haloR = rad + 10;
+          ctx.globalAlpha = 0.24 * pulse;
+          ctx.drawImage(haloSprite, t.x - haloR, t.y - haloR, haloR * 2, haloR * 2);
+          ctx.globalAlpha = 1;
+        }
 
         if (isCircularPad) {
           // Dark contrast outline + bright golden ring aligned on circular scanner/radar
@@ -1078,46 +1109,52 @@ export function renderAmongWorld(
     drawDeadBody(ctx, body);
   }
 
-  // Build fallback pet visuals when caller (e.g. CCTV) doesn't pass live PetFollowerTracker output
-  const petsToDraw: TrackedPetVisual[] =
-    extra?.pets ??
-    [
-      ...view.actors
-        .filter((a) => a.alive && !a.inVentId && (a.displayPetId || a.petId) && (a.displayPetId || a.petId) !== 'none')
-        .map((a) => ({
-          ownerId: a.id,
-          petId: a.displayPetId || a.petId,
-          ownerColorId: a.displayColorId,
-          x: a.x - a.facing * 30,
-          y: a.y + 8,
-          facing: a.facing,
-          moving: Math.hypot(a.vx, a.vy) > 0.05,
-          sad: false,
-          walkPhase: a.walkPhase,
-        })),
-      ...view.bodies
-        .filter((b) => b.petId && b.petId !== 'none')
-        .map((b) => ({
-          ownerId: b.victimId,
-          petId: b.petId!,
-          ownerColorId: b.colorId,
-          x: b.x - 24,
-          y: b.y + 7,
-          facing: 1 as const,
-          moving: false,
-          sad: true,
-          walkPhase: 0,
-        })),
-    ];
+  // Build fallback pet visuals without .filter().map() allocations when caller (e.g. CCTV) omits live tracker
+  let petsToDraw: TrackedPetVisual[];
+  if (extra?.pets) {
+    petsToDraw = extra.pets;
+  } else {
+    scratchPets.length = 0;
+    for (let i = 0; i < view.actors.length; i++) {
+      const a = view.actors[i];
+      if (!a.alive || a.inVentId) continue;
+      const petId = a.displayPetId || a.petId;
+      if (!petId || petId === 'none') continue;
+      scratchPets.push({
+        ownerId: a.id,
+        petId,
+        ownerColorId: a.displayColorId,
+        x: a.x - a.facing * 30,
+        y: a.y + 8,
+        facing: a.facing,
+        moving: Math.hypot(a.vx, a.vy) > 0.05,
+        sad: false,
+        walkPhase: a.walkPhase,
+      });
+    }
+    for (let i = 0; i < view.bodies.length; i++) {
+      const b = view.bodies[i];
+      if (!b.petId || b.petId === 'none') continue;
+      scratchPets.push({
+        ownerId: b.victimId,
+        petId: b.petId,
+        ownerColorId: b.colorId,
+        x: b.x - 24,
+        y: b.y + 7,
+        facing: 1,
+        moving: false,
+        sad: true,
+        walkPhase: 0,
+      });
+    }
+    petsToDraw = scratchPets;
+  }
 
-  // Unified Y-sorted draw queue of visible actors + living/sad pets!
-  type RenderableEntity =
-    | { kind: 'actor'; y: number; actor: PublicAmongView['actors'][number] }
-    | { kind: 'pet'; y: number; pet: TrackedPetVisual };
+  // Unified Y-sorted draw queue of visible actors + living/sad pets (reusable scratch buffer!)
+  scratchEntities.length = 0;
 
-  const entities: RenderableEntity[] = [];
-
-  for (const a of view.actors) {
+  for (let i = 0; i < view.actors.length; i++) {
+    const a = view.actors[i];
     if (a.inVentId && a.id !== view.myId) continue;
     if (!a.alive && !view.isSpectator && me && me.alive) continue;
     if (
@@ -1129,10 +1166,11 @@ export function renderAmongWorld(
       continue;
     }
     if (a.id !== view.myId && !canSeePoint(a.x, a.y)) continue;
-    entities.push({ kind: 'actor', y: a.y, actor: a });
+    scratchEntities.push({ kind: 'actor', y: a.y, actor: a });
   }
 
-  for (const pet of petsToDraw) {
+  for (let i = 0; i < petsToDraw.length; i++) {
+    const pet = petsToDraw[i];
     if (
       pet.x < bounds.minX - 40 ||
       pet.x > bounds.maxX + 40 ||
@@ -1142,12 +1180,13 @@ export function renderAmongWorld(
       continue;
     }
     if (!canSeePoint(pet.x, pet.y)) continue;
-    entities.push({ kind: 'pet', y: pet.y, pet });
+    scratchEntities.push({ kind: 'pet', y: pet.y, pet });
   }
 
-  entities.sort((a, b) => a.y - b.y);
+  scratchEntities.sort((a, b) => a.y - b.y);
 
-  for (const item of entities) {
+  for (let i = 0; i < scratchEntities.length; i++) {
+    const item = scratchEntities[i];
     if (item.kind === 'pet') {
       const p = item.pet;
       drawPet(ctx, p.x, p.y, {
@@ -1226,6 +1265,8 @@ export function renderAmongWorld(
       ctx.restore();
     }
   }
+  scratchEntities.length = 0;
+  scratchPets.length = 0;
 
   // World visual effects (kill slash, vent poof, shapeshift cocoon, lasers, shield break, sheriff shot)
   if (view.worldEffects && view.worldEffects.length > 0) {
@@ -1279,44 +1320,79 @@ export function renderAmongWorld(
         : 'rgba(8, 13, 24, 0.72)';
       ctx.fill('evenodd');
 
-      // Keep the visible area crisp and brightly lit; feather only the outermost rim of visionRadius
-      const grad = ctx.createRadialGradient(
-        me.x,
-        me.y,
-        visionRadius * (lightsOut ? 0.62 : 0.82),
-        me.x,
-        me.y,
-        visionRadius,
-      );
-      grad.addColorStop(0, 'rgba(8, 13, 24, 0)');
-      grad.addColorStop(
-        1,
-        lightsOut ? 'rgba(4, 7, 14, 0.88)' : 'rgba(8, 13, 24, 0.44)',
-      );
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.arc(me.x, me.y, visionRadius, 0, Math.PI * 2);
-      ctx.fill();
+      // Keep the visible area crisp and brightly lit; feather only the outermost rim via pre-baked sprite!
+      const featherSprite =
+        typeof ctx.drawImage !== 'function'
+          ? null
+          : lightsOut
+            ? getRadialGlowSprite(
+                'vision_feather_lights',
+                [
+                  [0, 'rgba(4, 7, 14, 0)'],
+                  [0.62, 'rgba(4, 7, 14, 0)'],
+                  [1, 'rgba(4, 7, 14, 0.88)'],
+                ],
+                256,
+              )
+            : getRadialGlowSprite(
+                'vision_feather_normal',
+                [
+                  [0, 'rgba(8, 13, 24, 0)'],
+                  [0.82, 'rgba(8, 13, 24, 0)'],
+                  [1, 'rgba(8, 13, 24, 0.44)'],
+                ],
+                256,
+              );
+      if (featherSprite) {
+        ctx.drawImage(
+          featherSprite,
+          me.x - visionRadius,
+          me.y - visionRadius,
+          visionRadius * 2,
+          visionRadius * 2,
+        );
+      }
       ctx.restore();
     }
   }
 
-  // === TACTICAL ORBITING COMPASS ARROW ===
+  // === TACTICAL ORBITING COMPASS ARROW (zero-alloc nearest search!) ===
   if (!cameraOverride && !view.isSpectator && me && !me.inVentId) {
     let targetPoint: { x: number; y: number; color: string } | null = null;
     if (view.sabotage) {
-      const panels = SABOTAGE_PANELS.filter(
-        (p) => p.kind === view.sabotage!.kind && !view.sabotage!.fixedPanels.includes(p.id),
-      ).sort((a, b) => Math.hypot(a.x - me.x, a.y - me.y) - Math.hypot(b.x - me.x, b.y - me.y));
-      if (panels[0] && Math.hypot(panels[0].x - me.x, panels[0].y - me.y) > 130) {
-        targetPoint = { x: panels[0].x, y: panels[0].y, color: '#f43f5e' };
+      const sab = view.sabotage;
+      let bestPanel: (typeof SABOTAGE_PANELS)[number] | null = null;
+      let bestDistSq = Infinity;
+      for (let i = 0; i < SABOTAGE_PANELS.length; i++) {
+        const p = SABOTAGE_PANELS[i];
+        if (p.kind !== sab.kind || sab.fixedPanels.includes(p.id)) continue;
+        const dx = p.x - me.x;
+        const dy = p.y - me.y;
+        const dSq = dx * dx + dy * dy;
+        if (dSq < bestDistSq) {
+          bestDistSq = dSq;
+          bestPanel = p;
+        }
+      }
+      if (bestPanel && bestDistSq > 130 * 130) {
+        targetPoint = { x: bestPanel.x, y: bestPanel.y, color: '#f43f5e' };
       }
     } else if (view.myTeam === 'crew' && !view.commsSabotaged) {
-      const nearestTask = view.myTasks
-        .filter((t) => !t.completed)
-        .sort((a, b) => Math.hypot(a.x - me.x, a.y - me.y) - Math.hypot(b.x - me.x, b.y - me.y))[0];
-      if (nearestTask && Math.hypot(nearestTask.x - me.x, nearestTask.y - me.y) > 140) {
-        targetPoint = { x: nearestTask.x, y: nearestTask.y, color: '#facc15' };
+      let bestTask: PublicAmongView['myTasks'][number] | null = null;
+      let bestDistSq = Infinity;
+      for (let i = 0; i < view.myTasks.length; i++) {
+        const t = view.myTasks[i];
+        if (t.completed) continue;
+        const dx = t.x - me.x;
+        const dy = t.y - me.y;
+        const dSq = dx * dx + dy * dy;
+        if (dSq < bestDistSq) {
+          bestDistSq = dSq;
+          bestTask = t;
+        }
+      }
+      if (bestTask && bestDistSq > 140 * 140) {
+        targetPoint = { x: bestTask.x, y: bestTask.y, color: '#facc15' };
       }
     }
 
@@ -1345,42 +1421,32 @@ export function renderAmongWorld(
 
   ctx.restore();
 
-  // === SCREEN-SPACE CINEMATIC CRISIS PULSE (1.1s Red Emergency Glow) & LIGHTS DARK VIGNETTE ===
+  // === SCREEN-SPACE CINEMATIC CRISIS PULSE (Pre-baked Vignette Sprites!) & LIGHTS DARK VIGNETTE ===
   if (!cameraOverride && view.sabotage) {
     if (view.sabotage.deadlineAt !== null) {
       const pulse = 0.5 + 0.5 * Math.sin((view.simTime * Math.PI * 2) / 1.1);
       ctx.save();
-      const vig = ctx.createRadialGradient(
-        width / 2,
-        height / 2,
-        Math.min(width, height) * 0.35,
-        width / 2,
-        height / 2,
-        Math.max(width, height) * 0.72,
-      );
-      vig.addColorStop(0, 'rgba(239, 68, 68, 0)');
-      vig.addColorStop(1, `rgba(220, 38, 38, ${(0.08 + pulse * 0.22).toFixed(3)})`);
-      ctx.fillStyle = vig;
-      ctx.fillRect(0, 0, width, height);
+      const vigSprite =
+        typeof ctx.drawImage === 'function'
+          ? getVignetteSprite('crisis_red_vignette', 0.48, 'rgba(220, 38, 38, 1)')
+          : null;
+      if (vigSprite) {
+        ctx.globalAlpha = 0.08 + pulse * 0.22;
+        ctx.drawImage(vigSprite, 0, 0, width, height);
+        ctx.globalAlpha = 1;
+      }
       ctx.strokeStyle = `rgba(239, 68, 68, ${(0.18 + pulse * 0.38).toFixed(3)})`;
       ctx.lineWidth = 10;
       ctx.strokeRect(0, 0, width, height);
       ctx.restore();
     } else if (lightsOut && useFog) {
-      ctx.save();
-      const vig = ctx.createRadialGradient(
-        width / 2,
-        height / 2,
-        Math.min(width, height) * 0.22,
-        width / 2,
-        height / 2,
-        Math.max(width, height) * 0.68,
-      );
-      vig.addColorStop(0, 'rgba(0, 0, 0, 0)');
-      vig.addColorStop(1, 'rgba(2, 4, 10, 0.58)');
-      ctx.fillStyle = vig;
-      ctx.fillRect(0, 0, width, height);
-      ctx.restore();
+      const vigSprite =
+        typeof ctx.drawImage === 'function'
+          ? getVignetteSprite('lights_dark_vignette', 0.32, 'rgba(2, 4, 10, 0.58)')
+          : null;
+      if (vigSprite) {
+        ctx.drawImage(vigSprite, 0, 0, width, height);
+      }
     }
   }
 }

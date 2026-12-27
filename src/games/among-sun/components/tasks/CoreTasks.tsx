@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Cloud, Folder } from 'lucide-react';
+import { getRecommended2dDpr } from '../../../../engine/gpuPerf';
 import { amongAudio } from '../../audio';
 import { COLOR_BY_ID } from '../../constants';
 import { drawAstronaut } from '../../renderer';
@@ -25,7 +26,7 @@ const MiniAnimatedCrew: React.FC<{
       const ctx = c.getContext('2d');
       if (!ctx) return;
       const t = (now - t0) / 1000;
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const dpr = getRecommended2dDpr();
       if (c.width !== size * dpr || c.height !== size * dpr) {
         c.width = size * dpr;
         c.height = size * dpr;
@@ -147,6 +148,13 @@ export const FixWiringTask: React.FC<{ taskId: string; onDone: () => void }> = (
   const [sparkId, setSparkId] = useState<string | null>(null);
   const [drag, setDrag] = useState<{ colorId: string; x: number; y: number } | null>(null);
   const boxRef = useRef<HTMLDivElement>(null);
+  const sparkTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (sparkTimerRef.current !== null) window.clearTimeout(sparkTimerRef.current);
+    };
+  }, []);
 
   const rowY = [46, 114, 182, 250];
   const leftAnchorX = 82;
@@ -156,7 +164,11 @@ export const FixWiringTask: React.FC<{ taskId: string; onDone: () => void }> = (
     if (leftId === rightId && !connected.includes(rightId)) {
       amongAudio.playWireSnap();
       setSparkId(rightId);
-      window.setTimeout(() => setSparkId(null), 380);
+      if (sparkTimerRef.current !== null) window.clearTimeout(sparkTimerRef.current);
+      sparkTimerRef.current = window.setTimeout(() => {
+        sparkTimerRef.current = null;
+        setSparkId(null);
+      }, 380);
       const next = [...connected, rightId];
       setConnected(next);
       setSelected(null);
@@ -583,7 +595,14 @@ export const DistributorTask: React.FC<{ onDone: () => void }> = ({ onDone }) =>
   const [errFlash, setErrFlash] = useState(false);
   const anglesRef = useRef([0, 130, 250]);
   const stageRef = useRef(0);
+  const errTimerRef = useRef<number | null>(null);
   stageRef.current = stage;
+
+  useEffect(() => {
+    return () => {
+      if (errTimerRef.current !== null) window.clearTimeout(errTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     let rafId = 0;
@@ -623,7 +642,11 @@ export const DistributorTask: React.FC<{ onDone: () => void }> = ({ onDone }) =>
       amongAudio.playDistributorLock(false);
       setErrFlash(true);
       setStage(0);
-      window.setTimeout(() => setErrFlash(false), 320);
+      if (errTimerRef.current !== null) window.clearTimeout(errTimerRef.current);
+      errTimerRef.current = window.setTimeout(() => {
+        errTimerRef.current = null;
+        setErrFlash(false);
+      }, 320);
     }
   };
 
@@ -756,6 +779,23 @@ export const StartReactorTask: React.FC<{ taskId: string; onDone: () => void }> 
   const [input, setInput] = useState<number[]>([]);
   const [showing, setShowing] = useState(true);
   const [errFlash, setErrFlash] = useState(false);
+  const padTimersRef = useRef<Set<number>>(new Set());
+
+  useEffect(() => {
+    const timers = padTimersRef.current;
+    return () => {
+      timers.forEach((t) => window.clearTimeout(t));
+      timers.clear();
+    };
+  }, []);
+
+  const schedulePadTimer = (fn: () => void, ms: number) => {
+    const id = window.setTimeout(() => {
+      padTimersRef.current.delete(id);
+      fn();
+    }, ms);
+    padTimersRef.current.add(id);
+  };
 
   useEffect(() => {
     let alive = true;
@@ -790,7 +830,7 @@ export const StartReactorTask: React.FC<{ taskId: string; onDone: () => void }> 
   const handlePadPress = (idx: number) => {
     if (showing || errFlash) return;
     setPressedIdx(idx);
-    window.setTimeout(() => setPressedIdx(null), 150);
+    schedulePadTimer(() => setPressedIdx(null), 150);
     const expected = seq[input.length];
     if (idx === expected) {
       amongAudio.playManifoldBeep(idx + 1);
@@ -800,14 +840,14 @@ export const StartReactorTask: React.FC<{ taskId: string; onDone: () => void }> 
         if (round >= 5) {
           onDone();
         } else {
-          window.setTimeout(() => setRound((r) => r + 1), 360);
+          schedulePadTimer(() => setRound((r) => r + 1), 360);
         }
       }
     } else {
       amongAudio.playErrorBuzz();
       setErrFlash(true);
       setInput([]);
-      window.setTimeout(() => {
+      schedulePadTimer(() => {
         setErrFlash(false);
         setReplayKey((k) => k + 1);
       }, 480);
@@ -918,6 +958,13 @@ export const UnlockManifoldsTask: React.FC<{ taskId: string; onDone: () => void 
   }, [taskId]);
   const [nextNum, setNextNum] = useState(1);
   const [err, setErr] = useState(false);
+  const errTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (errTimerRef.current !== null) window.clearTimeout(errTimerRef.current);
+    };
+  }, []);
 
   const press = (num: number) => {
     if (num === nextNum) {
@@ -929,7 +976,11 @@ export const UnlockManifoldsTask: React.FC<{ taskId: string; onDone: () => void 
       amongAudio.playErrorBuzz();
       setErr(true);
       setNextNum(1);
-      window.setTimeout(() => setErr(false), 360);
+      if (errTimerRef.current !== null) window.clearTimeout(errTimerRef.current);
+      errTimerRef.current = window.setTimeout(() => {
+        errTimerRef.current = null;
+        setErr(false);
+      }, 360);
     }
   };
 

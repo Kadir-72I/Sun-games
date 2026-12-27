@@ -10,6 +10,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
+import { getRecommended2dDpr } from '../../../engine/gpuPerf';
 import { amongAudio } from '../audio';
 import { COLOR_BY_ID } from '../constants';
 import {
@@ -36,7 +37,7 @@ const MiniAstronautCanvas: React.FC<{
   useEffect(() => {
     const c = ref.current;
     if (!c) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = getRecommended2dDpr();
     c.width = size * dpr;
     c.height = size * dpr;
     const ctx = c.getContext('2d');
@@ -883,7 +884,7 @@ export const EjectionOverlay: React.FC<{ view: PublicAmongView }> = ({ view }) =
       const c = canvasRef.current;
       if (!c) return;
       const rect = c.getBoundingClientRect();
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const dpr = getRecommended2dDpr();
       const cw = Math.max(1, Math.floor(rect.width * dpr));
       const ch = Math.max(1, Math.floor(rect.height * dpr));
       if (c.width !== cw || c.height !== ch) {

@@ -142,6 +142,19 @@ export class AmongSunSimulation {
   private lastBotChatSimTime = -99;
   private hooks: AmongSimHooks;
   public receivedVotesByActor = new Map<string, number>();
+  private viewEpoch = 0;
+  private viewCache: {
+    epoch: number;
+    taskTotals: { done: number; total: number };
+    camerasActiveCount: number;
+    impostorDoorCooldowns: Partial<Record<RoomId, number>> | null;
+    meetingAlive: MeetingState | null;
+    meetingFull: MeetingState | null;
+    actorsFullReveal: PublicActorView[] | null;
+    actorsImpostor: PublicActorView[] | null;
+    actorsBaseCrew: PublicActorView[] | null;
+    eventsImpostor: AmongNetEvent[] | null;
+  } | null = null;
 
   public isBotControlled(actor: AmongActor): boolean {
     return actor.isBot || this.botTakeoverIds.has(actor.id);
@@ -154,6 +167,7 @@ export class AmongSunSimulation {
   setBotTakeover(actorId: string, active: boolean): void {
     const actor = this.getActor(actorId);
     if (!actor || actor.isBot) return;
+    this.viewEpoch += 1;
     if (active) {
       if (!this.brains.has(actorId)) {
         this.brains.set(actorId, createBotBrain(this.simTime));
@@ -526,10 +540,12 @@ export class AmongSunSimulation {
   skipRoleReveal(): void {
     if (this.phase === 'role_reveal') {
       this.phase = 'playing';
+      this.viewEpoch += 1;
     }
   }
 
   tick(dt: number): void {
+    this.viewEpoch += 1;
     const rawDt = Math.max(0.001, dt);
     const nonPhysicsStep = Math.min(0.5, rawDt);
     const step = Math.min(0.05, rawDt);
@@ -1004,6 +1020,7 @@ export class AmongSunSimulation {
   applyAction(actorId: string, action: AmongClientAction): void {
     const actor = this.getActor(actorId);
     if (!actor) return;
+    this.viewEpoch += 1;
 
     if (action.type === 'move') {
       if (this.phase !== 'playing') return;
@@ -1768,21 +1785,45 @@ export class AmongSunSimulation {
     }
   }
 
-  /** Builds a cheat-proof, role-masked view tailored strictly to viewerId (or spectator) */
-  buildViewForPlayer(viewerId: string, isSpectator = false): PublicAmongView {
-    const me = this.getActor(viewerId) ?? this.actors[0];
-    const revealAllRoles =
-      this.phase === 'game_over' || isSpectator || (!me.alive && !isSpectator);
-    const viewerIsImpostor = !isSpectator && me.team === 'impostor';
-    const canSeeShields = revealAllRoles || (!isSpectator && me.role === 'guardian_angel');
+  private getTickViewCache() {
+    if (this.viewCache && this.viewCache.epoch === this.viewEpoch) {
+      return this.viewCache;
+    }
+    const commsSabotaged = this.sabotage?.kind === 'comms';
+    let camerasActiveCount = 0;
+    if (!commsSabotaged) {
+      for (let i = 0; i < this.actors.length; i++) {
+        const a = this.actors[i];
+        if (a.alive && a.watchingCameras) camerasActiveCount += 1;
+      }
+    }
+    this.viewCache = {
+      epoch: this.viewEpoch,
+      taskTotals: this.getTaskTotals(),
+      camerasActiveCount,
+      impostorDoorCooldowns: null,
+      meetingAlive: null,
+      meetingFull: null,
+      actorsFullReveal: null,
+      actorsImpostor: null,
+      actorsBaseCrew: null,
+      eventsImpostor: null,
+    };
+    return this.viewCache;
+  }
 
-    const actorsView: PublicActorView[] = this.actors.map((a) => {
-      const showRole =
-        revealAllRoles ||
-        a.id === me.id ||
-        (viewerIsImpostor && a.team === 'impostor');
+  private buildBaseActorsView(
+    revealAllRoles: boolean,
+    viewerIsImpostor: boolean,
+    canSeeShields: boolean,
+  ): PublicActorView[] {
+    const simTime = this.simTime;
+    const out: PublicActorView[] = new Array(this.actors.length);
+    for (let i = 0; i < this.actors.length; i++) {
+      const a = this.actors[i];
+      const showRole = revealAllRoles || (viewerIsImpostor && a.team === 'impostor');
       const disguised = Boolean(a.disguise);
-      return {
+      out[i] = {
         id: a.id,
         name: a.name,
         colorId: a.colorId,
@@ -1801,10 +1842,10 @@ export class AmongSunSimulation {
         ventAnimAt: a.ventAnimAt,
         ventAnimDir: a.ventAnimDir,
         ventAnimVentId: a.ventAnimVentId,
-        medbayScanning: a.medbayScanningUntil > this.simTime,
-        workingTask: a.workingTaskUntil > this.simTime,
+        medbayScanning: a.medbayScanningUntil > simTime,
+        workingTask: a.workingTaskUntil > simTime,
         watchingCameras: a.watchingCameras,
-        isProtected: canSeeShields && a.protectedUntil > this.simTime ? true : undefined,
+        isProtected: canSeeShields && a.protectedUntil > simTime ? true : undefined,
         knownRole: showRole ? a.role : undefined,
         displayName: a.disguise ? a.disguise.name : a.name,
         displayColorId: a.disguise ? a.disguise.colorId : a.colorId,
@@ -1814,42 +1855,117 @@ export class AmongSunSimulation {
         isDisguised: viewerIsImpostor || revealAllRoles ? disguised : undefined,
         diedAt: a.diedAt,
       };
-    });
+    }
+    return out;
+  }
 
-    const { done, total } = this.getTaskTotals();
-    const doorCooldowns: Partial<Record<RoomId, number>> = {};
-    for (const rId of LOCKABLE_ROOMS) {
-      const left = Math.max(0, (this.doorCooldownUntil[rId] ?? 0) - this.simTime);
-      if (left > 0) doorCooldowns[rId] = Number(left.toFixed(1));
+  /** Builds a cheat-proof, role-masked view tailored strictly to viewerId (or spectator) */
+  buildViewForPlayer(viewerId: string, isSpectator = false): PublicAmongView {
+    const me = this.getActor(viewerId) ?? this.actors[0];
+    const revealAllRoles =
+      this.phase === 'game_over' || isSpectator || (!me.alive && !isSpectator);
+    const viewerIsImpostor = !isSpectator && me.team === 'impostor';
+    const canSeeShields = revealAllRoles || (!isSpectator && me.role === 'guardian_angel');
+    const cache = this.getTickViewCache();
+
+    let actorsView: PublicActorView[];
+    if (revealAllRoles) {
+      if (!cache.actorsFullReveal) {
+        cache.actorsFullReveal = this.buildBaseActorsView(true, false, true);
+      }
+      actorsView = cache.actorsFullReveal;
+    } else if (viewerIsImpostor) {
+      if (!cache.actorsImpostor) {
+        cache.actorsImpostor = this.buildBaseActorsView(false, true, false);
+      }
+      actorsView = cache.actorsImpostor;
+    } else if (!canSeeShields) {
+      if (!cache.actorsBaseCrew) {
+        cache.actorsBaseCrew = this.buildBaseActorsView(false, false, false);
+      }
+      const myIdx = this.actors.indexOf(me);
+      if (myIdx >= 0) {
+        actorsView = cache.actorsBaseCrew.slice();
+        actorsView[myIdx] = { ...cache.actorsBaseCrew[myIdx], knownRole: me.role };
+      } else {
+        actorsView = cache.actorsBaseCrew;
+      }
+    } else {
+      // Living guardian_angel edge case
+      actorsView = this.buildBaseActorsView(false, false, true);
+      const myIdx = this.actors.indexOf(me);
+      if (myIdx >= 0) {
+        actorsView[myIdx] = { ...actorsView[myIdx], knownRole: me.role };
+      }
+    }
+
+    const { done, total } = cache.taskTotals;
+    let doorCooldowns: Partial<Record<RoomId, number>> = {};
+    if (viewerIsImpostor) {
+      if (!cache.impostorDoorCooldowns) {
+        const dc: Partial<Record<RoomId, number>> = {};
+        for (const rId of LOCKABLE_ROOMS) {
+          const left = Math.max(0, (this.doorCooldownUntil[rId] ?? 0) - this.simTime);
+          if (left > 0) dc[rId] = Number(left.toFixed(1));
+        }
+        cache.impostorDoorCooldowns = dc;
+      }
+      doorCooldowns = cache.impostorDoorCooldowns;
     }
 
     // Hide ghost-only chat from living players!
-    const meetingView: MeetingState | null = this.meeting
-      ? {
-          ...this.meeting,
-          chat: this.meeting.chat.filter((m) => !m.isGhost || !me.alive || isSpectator),
+    let meetingView: MeetingState | null = null;
+    if (this.meeting) {
+      if (!me.alive || isSpectator) {
+        if (!cache.meetingFull) {
+          cache.meetingFull = this.meeting;
         }
-      : null;
+        meetingView = cache.meetingFull;
+      } else {
+        if (!cache.meetingAlive) {
+          cache.meetingAlive = {
+            ...this.meeting,
+            chat: this.meeting.chat.filter((m) => !m.isGhost),
+          };
+        }
+        meetingView = cache.meetingAlive;
+      }
+    }
 
     // Role-safe masking on netEvents so living crew NEVER learn hidden killer/vent/shapeshifter IDs!
-    const safeEvents: AmongNetEvent[] = this.netEvents
-      .filter((ev) => {
-        if (ev.kind === 'chat_pop' && ev.meta === 'ghost' && me.alive && !isSpectator) return false;
-        if (ev.kind === 'guardian_awakened' && ev.actorId !== me.id && !revealAllRoles) return false;
-        if (ev.kind === 'shield_cast' && !canSeeShields) return false;
-        return true;
-      })
-      .map((ev) => {
-        if (
-          (ev.kind === 'kill_confirmed' || ev.kind === 'vent_enter' || ev.kind === 'vent_exit' || ev.kind === 'shapeshift') &&
-          !revealAllRoles &&
-          ev.actorId !== me.id &&
-          !viewerIsImpostor
-        ) {
-          return { ...ev, actorId: undefined };
-        }
-        return ev;
-      });
+    let safeEvents: AmongNetEvent[];
+    if (this.netEvents.length === 0) {
+      safeEvents = this.netEvents;
+    } else if (!revealAllRoles && viewerIsImpostor) {
+      if (!cache.eventsImpostor) {
+        cache.eventsImpostor = this.netEvents.filter((ev) => {
+          if (ev.kind === 'chat_pop' && ev.meta === 'ghost') return false;
+          if (ev.kind === 'guardian_awakened') return false;
+          if (ev.kind === 'shield_cast') return false;
+          return true;
+        });
+      }
+      safeEvents = cache.eventsImpostor;
+    } else {
+      safeEvents = this.netEvents
+        .filter((ev) => {
+          if (ev.kind === 'chat_pop' && ev.meta === 'ghost' && me.alive && !isSpectator) return false;
+          if (ev.kind === 'guardian_awakened' && ev.actorId !== me.id && !revealAllRoles) return false;
+          if (ev.kind === 'shield_cast' && !canSeeShields) return false;
+          return true;
+        })
+        .map((ev) => {
+          if (
+            (ev.kind === 'kill_confirmed' || ev.kind === 'vent_enter' || ev.kind === 'vent_exit' || ev.kind === 'shapeshift') &&
+            !revealAllRoles &&
+            ev.actorId !== me.id &&
+            !viewerIsImpostor
+          ) {
+            return { ...ev, actorId: undefined };
+          }
+          return ev;
+        });
+    }
 
     // Only expose killEvent to killer, victim, fellow impostors, ghosts, or spectators (prevent leaking killerId!)
     const safeKillEvent: KillBannerEvent | null =
@@ -1886,7 +2002,7 @@ export class AmongSunSimulation {
       sabotageCooldownLeft: viewerIsImpostor
         ? Math.max(0, this.sabotageCooldownUntil - this.simTime)
         : 0,
-      doorCooldowns: viewerIsImpostor ? doorCooldowns : {},
+      doorCooldowns,
       commsSabotaged,
       totalTasksCompleted: commsSabotaged && !revealAllRoles ? 0 : done,
       totalTasksCount: commsSabotaged && !revealAllRoles ? 0 : total,
@@ -1902,9 +2018,7 @@ export class AmongSunSimulation {
       killEvent: safeKillEvent,
       gameOver: this.gameOver,
       settings: this.settings,
-      camerasActiveCount: commsSabotaged
-        ? 0
-        : this.actors.filter((a) => a.alive && a.watchingCameras).length,
+      camerasActiveCount: cache.camerasActiveCount,
     };
   }
 }

@@ -1,3 +1,4 @@
+import { detectGpuTier } from '../../engine/gpuPerf';
 import { clamp, TAU } from '../../engine/math';
 import { areAtWar, canMoveInto, getRelation, getVisibleArmyProvinceIds } from './engine';
 import { RESOURCE_META } from './scenarios';
@@ -62,12 +63,14 @@ interface PrecomputedEdge {
   provB: string | null; // null = coastline / outer border
 }
 
-// Keep offscreen canvas safely <= 4096px so 100% of GPUs (including laptop iGPUs)
-// upload it as a hardware-accelerated texture instead of falling back to CPU!
-const BAKE_W = 3840;
-const BAKE_H = 1920;
-const BAKE_SCALE_X = BAKE_W / MAP_W;
-const BAKE_SCALE_Y = BAKE_H / MAP_H;
+// Scale offscreen baked map resolution by GPU tier so integrated/low GPUs save ~55% VRAM
+// and re-bake >2x faster while dedicated GPUs enjoy crisp 3840x1920 atlas resolution!
+function getBakeDimensions(): { w: number; h: number; scaleX: number; scaleY: number } {
+  const tier = detectGpuTier(null);
+  const w = tier === 'high' ? 3840 : 2560;
+  const h = tier === 'high' ? 1920 : 1280;
+  return { w, h, scaleX: w / MAP_W, scaleY: h / MAP_H };
+}
 
 let cachedProvPaths: Map<string, Path2D> | null = null;
 let cachedPrecomputedEdges: PrecomputedEdge[] | null = null;
@@ -75,7 +78,12 @@ let cachedCoastPath: Path2D | null = null;
 let cachedOverlay: CachedOverlayGeometry | null = null;
 let bakedCanvas: HTMLCanvasElement | null = null;
 let bakedKey = '';
+let diploOverlayCanvas: HTMLCanvasElement | null = null;
+let diploOverlayKey = '';
 let cachedAtlasGrainCanvas: HTMLCanvasElement | null = null;
+let cachedNukeSprite: HTMLCanvasElement | null = null;
+let cachedMarchGlowSprite: HTMLCanvasElement | null = null;
+let cachedSeaMarchGlowSprite: HTMLCanvasElement | null = null;
 
 // Fast state-version caches so panning/zooming/hovering does ZERO 2,770-city hashing!
 let lastSigState: ImperiumGameState | null = null;
@@ -101,6 +109,90 @@ const cityTextWidthCache = new Map<string, number>();
 
 // Cached ocean radial gradient per viewport dimensions
 let cachedOceanGrad: { w: number; h: number; grad: CanvasGradient } | null = null;
+
+function releaseCanvas(c: HTMLCanvasElement | null): null {
+  if (c) {
+    c.width = 0;
+    c.height = 0;
+  }
+  return null;
+}
+
+/** Releases all offscreen map canvases, Path2D geometries, and lookup caches on game unmount. */
+export function disposeWorldMapCache(): void {
+  bakedCanvas = releaseCanvas(bakedCanvas);
+  bakedKey = '';
+  diploOverlayCanvas = releaseCanvas(diploOverlayCanvas);
+  diploOverlayKey = '';
+  cachedAtlasGrainCanvas = releaseCanvas(cachedAtlasGrainCanvas);
+  cachedNukeSprite = releaseCanvas(cachedNukeSprite);
+  cachedMarchGlowSprite = releaseCanvas(cachedMarchGlowSprite);
+  cachedSeaMarchGlowSprite = releaseCanvas(cachedSeaMarchGlowSprite);
+  cachedProvPaths = null;
+  cachedPrecomputedEdges = null;
+  cachedCoastPath = null;
+  cachedOverlay = null;
+  lastSigState = null;
+  lastSigVersion = -1;
+  lastSigPlayerId = '';
+  lastSigOwner = '';
+  lastSigOcc = 0;
+  cachedVisKey = '';
+  cachedVisSet = new Set();
+  cachedOceanGrad = null;
+  tonedColorCache.clear();
+  hexRgbaCache.clear();
+  cityTextWidthCache.clear();
+}
+
+function getNukeGlowSprite(): HTMLCanvasElement | null {
+  if (cachedNukeSprite) return cachedNukeSprite;
+  if (typeof document === 'undefined') return null;
+  const sz = 128;
+  const c = document.createElement('canvas');
+  c.width = sz;
+  c.height = sz;
+  const g = c.getContext('2d');
+  if (!g) return null;
+  const half = sz * 0.5;
+  const grad = g.createRadialGradient(half, half, 0, half, half, half);
+  grad.addColorStop(0, '#ffffff');
+  grad.addColorStop(0.28, '#fef9c3');
+  grad.addColorStop(0.62, '#f97316');
+  grad.addColorStop(1, 'rgba(220, 38, 38, 0)');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, sz, sz);
+  cachedNukeSprite = c;
+  return c;
+}
+
+function getMarchGlowSprite(isSea: boolean): HTMLCanvasElement | null {
+  if (isSea && cachedSeaMarchGlowSprite) return cachedSeaMarchGlowSprite;
+  if (!isSea && cachedMarchGlowSprite) return cachedMarchGlowSprite;
+  if (typeof document === 'undefined') return null;
+  const sz = 64;
+  const c = document.createElement('canvas');
+  c.width = sz;
+  c.height = sz;
+  const g = c.getContext('2d');
+  if (!g) return null;
+  const half = sz * 0.5;
+  const grad = g.createRadialGradient(half, half, 0, half, half, half);
+  if (isSea) {
+    grad.addColorStop(0, 'rgba(125, 211, 252, 0.72)');
+    grad.addColorStop(0.5, 'rgba(56, 189, 248, 0.28)');
+    grad.addColorStop(1, 'rgba(56, 189, 248, 0)');
+  } else {
+    grad.addColorStop(0, 'rgba(253, 224, 71, 0.65)');
+    grad.addColorStop(0.5, 'rgba(212, 163, 81, 0.24)');
+    grad.addColorStop(1, 'rgba(212, 163, 81, 0)');
+  }
+  g.fillStyle = grad;
+  g.fillRect(0, 0, sz, sz);
+  if (isSea) cachedSeaMarchGlowSprite = c;
+  else cachedMarchGlowSprite = c;
+  return c;
+}
 
 function formatCompactTroops(n: number): string {
   if (n >= 100_000) return `${Math.round(n / 1000)}K`;
@@ -693,12 +785,13 @@ function ensureBakedMapLayer(
 ): HTMLCanvasElement | null {
   if (typeof document === 'undefined') return null;
 
+  const { w: bakeW, h: bakeH, scaleX, scaleY } = getBakeDimensions();
   const bakeMode = mapMode === 'diplomacy' ? 'diplomacy_base' : mapMode;
   const dynamicTurnKey =
     mapMode === 'economy' || mapMode === 'unrest' || mapMode === 'devastation'
       ? `|T${state.turn}`
       : '';
-  const nextKey = `${overlay.ownerSig}|${bakeMode}|O${occSig}${dynamicTurnKey}`;
+  const nextKey = `${overlay.ownerSig}|${bakeMode}|O${occSig}${dynamicTurnKey}|${bakeW}x${bakeH}`;
 
   if (bakedCanvas && bakedKey === nextKey) {
     return bakedCanvas;
@@ -706,16 +799,18 @@ function ensureBakedMapLayer(
 
   if (!bakedCanvas) {
     bakedCanvas = document.createElement('canvas');
-    bakedCanvas.width = BAKE_W;
-    bakedCanvas.height = BAKE_H;
+  }
+  if (bakedCanvas.width !== bakeW || bakedCanvas.height !== bakeH) {
+    bakedCanvas.width = bakeW;
+    bakedCanvas.height = bakeH;
   }
 
   const bctx = bakedCanvas.getContext('2d');
   if (!bctx) return null;
 
-  bctx.clearRect(0, 0, BAKE_W, BAKE_H);
+  bctx.clearRect(0, 0, bakeW, bakeH);
   bctx.save();
-  bctx.scale(BAKE_SCALE_X, BAKE_SCALE_Y);
+  bctx.scale(scaleX, scaleY);
 
   // A. Soft Shallow-Water Coastal Glow (drawn ONCE behind continents!)
   getPrecomputedEdges();
@@ -857,6 +952,93 @@ function ensureBakedMapLayer(
   bctx.restore();
   bakedKey = nextKey;
   return bakedCanvas;
+}
+
+/**
+ * Caches Diplomacy map-mode colored provinces onto a dedicated offscreen overlay canvas
+ * keyed by (diploFocusId, stateVersion) so panning/zooming/hovering draws ONE blit instead
+ * of live-filling 2,770 Path2Ds every frame!
+ */
+function ensureDiploOverlayLayer(
+  state: ImperiumGameState,
+  diploFocusId: string,
+  ownerSig: string,
+  stateVersion?: number,
+): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  const { w: bakeW, h: bakeH, scaleX, scaleY } = getBakeDimensions();
+  const verKey =
+    stateVersion !== undefined
+      ? `V${stateVersion}`
+      : `${ownerSig}|T${state.turn}|W${state.wars.length}`;
+  const nextKey = `${diploFocusId}|${verKey}|${bakeW}x${bakeH}`;
+  if (diploOverlayCanvas && diploOverlayKey === nextKey) {
+    return diploOverlayCanvas;
+  }
+
+  if (!diploOverlayCanvas) {
+    diploOverlayCanvas = document.createElement('canvas');
+  }
+  if (diploOverlayCanvas.width !== bakeW || diploOverlayCanvas.height !== bakeH) {
+    diploOverlayCanvas.width = bakeW;
+    diploOverlayCanvas.height = bakeH;
+  }
+  const dctx = diploOverlayCanvas.getContext('2d');
+  if (!dctx) return null;
+
+  dctx.clearRect(0, 0, bakeW, bakeH);
+  dctx.save();
+  dctx.scale(scaleX, scaleY);
+
+  const diploColors = new Map<string, string>();
+  diploColors.set(diploFocusId, 'rgba(16, 185, 129, 0.84)'); // Self = Emerald
+  for (let i = 0; i < state.wars.length; i++) {
+    const wr = state.wars[i];
+    if (wr.attackerId === diploFocusId) diploColors.set(wr.defenderId, 'rgba(239, 68, 68, 0.85)');
+    else if (wr.defenderId === diploFocusId) diploColors.set(wr.attackerId, 'rgba(239, 68, 68, 0.85)');
+  }
+  for (const [rk, rel] of Object.entries(state.relations)) {
+    const [aId, bId] = rk.split('|');
+    if (aId !== diploFocusId && bId !== diploFocusId) continue;
+    const other = aId === diploFocusId ? bId : aId;
+    if (diploColors.has(other)) continue;
+    if (rel.allied) {
+      diploColors.set(other, 'rgba(56, 189, 248, 0.82)');
+    } else if (
+      rel.truceUntilTurn > state.turn ||
+      rel.nonAggressionUntilTurn > state.turn ||
+      (rel.tradePactUntilTurn ?? 0) >= state.turn
+    ) {
+      diploColors.set(other, 'rgba(251, 191, 36, 0.72)');
+    }
+  }
+  for (const other of Object.values(state.nations)) {
+    if (other.eliminated || diploColors.has(other.id)) continue;
+    if (other.vassalOf === diploFocusId || other.puppetOf === diploFocusId) {
+      diploColors.set(other.id, 'rgba(167, 139, 250, 0.8)');
+    }
+  }
+
+  const { provinces } = getWorldMap();
+  dctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+  dctx.lineWidth = 0.75;
+  for (let i = 0; i < provinces.length; i++) {
+    const geo = provinces[i];
+    if (geo.isSea) continue;
+    const ps = state.provinces[geo.id];
+    if (!ps) continue;
+    const col = diploColors.get(ps.ownerId);
+    if (!col) continue;
+    const p2d = getProvincePath(geo.id);
+    if (!p2d) continue;
+    dctx.fillStyle = col;
+    dctx.fill(p2d);
+    dctx.stroke(p2d);
+  }
+
+  dctx.restore();
+  diploOverlayKey = nextKey;
+  return diploOverlayCanvas;
 }
 
 export function worldToScreen(
@@ -1064,53 +1246,12 @@ export function renderWorldMap(
     ctx.drawImage(baked, 0, 0, MAP_W, MAP_H);
   }
 
-  // Fast dynamic Diplomacy Overlay: only draws provinces of focused nation, enemies, allies & pacts!
+  // Cached Diplomacy Overlay: single offscreen blit keyed by (diploFocusId, stateVersion)!
   if (mapMode === 'diplomacy') {
-    const diploColors = new Map<string, string>();
-    diploColors.set(diploFocusId, 'rgba(16, 185, 129, 0.84)'); // Self = Emerald
-    for (let i = 0; i < state.wars.length; i++) {
-      const wr = state.wars[i];
-      if (wr.attackerId === diploFocusId) diploColors.set(wr.defenderId, 'rgba(239, 68, 68, 0.85)');
-      else if (wr.defenderId === diploFocusId) diploColors.set(wr.attackerId, 'rgba(239, 68, 68, 0.85)');
-    }
-    for (const [rk, rel] of Object.entries(state.relations)) {
-      const [aId, bId] = rk.split('|');
-      if (aId !== diploFocusId && bId !== diploFocusId) continue;
-      const other = aId === diploFocusId ? bId : aId;
-      if (diploColors.has(other)) continue;
-      if (rel.allied) {
-        diploColors.set(other, 'rgba(56, 189, 248, 0.82)');
-      } else if (
-        rel.truceUntilTurn > state.turn ||
-        rel.nonAggressionUntilTurn > state.turn ||
-        (rel.tradePactUntilTurn ?? 0) >= state.turn
-      ) {
-        diploColors.set(other, 'rgba(251, 191, 36, 0.72)');
-      }
-    }
-    for (const other of Object.values(state.nations)) {
-      if (other.eliminated || diploColors.has(other.id)) continue;
-      if (other.vassalOf === diploFocusId || other.puppetOf === diploFocusId) {
-        diploColors.set(other.id, 'rgba(167, 139, 250, 0.8)');
-      }
-    }
-
-    for (let i = 0; i < provinces.length; i++) {
-      const geo = provinces[i];
-      if (geo.isSea) continue;
-      const [b0, b1, b2, b3] = geo.bounds;
-      if (b2 < viewMinX || b0 > viewMaxX || b3 < viewMinY || b1 > viewMaxY) continue;
-      const ps = state.provinces[geo.id];
-      if (!ps) continue;
-      const col = diploColors.get(ps.ownerId);
-      if (!col) continue;
-      const p2d = getProvincePath(geo.id);
-      if (!p2d) continue;
-      ctx.fillStyle = col;
-      ctx.fill(p2d);
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
-      ctx.lineWidth = 0.65 * invZoom;
-      ctx.stroke(p2d);
+    const diploLayer = ensureDiploOverlayLayer(state, diploFocusId, ownerSig, stateVersion);
+    if (diploLayer) {
+      ctx.imageSmoothingEnabled = true;
+      ctx.drawImage(diploLayer, 0, 0, MAP_W, MAP_H);
     }
   } else if (camera.zoom >= 3.4) {
     // High-zoom crisp vector fills ONLY for ~20–55 visible cities inside viewport
@@ -1490,17 +1631,17 @@ export function renderWorldMap(
         ctx.save();
         ctx.globalCompositeOperation = 'lighter';
         ctx.globalAlpha = Math.max(0, (1 - nt) * 0.96);
-        // Blinding white thermal core
+        // Blinding white thermal core via cached offscreen glow sprite (zero per-frame gradient!)
         const flashR = Math.max(5 * invZoom, (16 + nt * 96) * invZoom);
-        const grad = ctx.createRadialGradient(ev.toX, ev.toY, 0, ev.toX, ev.toY, flashR);
-        grad.addColorStop(0, '#ffffff');
-        grad.addColorStop(0.28, '#fef9c3');
-        grad.addColorStop(0.62, '#f97316');
-        grad.addColorStop(1, 'rgba(220, 38, 38, 0)');
-        ctx.fillStyle = grad;
-        ctx.beginPath();
-        ctx.arc(ev.toX, ev.toY, flashR, 0, TAU);
-        ctx.fill();
+        const nukeSprite = getNukeGlowSprite();
+        if (nukeSprite) {
+          ctx.drawImage(nukeSprite, ev.toX - flashR, ev.toY - flashR, flashR * 2, flashR * 2);
+        } else {
+          ctx.fillStyle = '#fef08a';
+          ctx.beginPath();
+          ctx.arc(ev.toX, ev.toY, flashR * 0.6, 0, TAU);
+          ctx.fill();
+        }
         // Expanding supersonic shockwave ring
         ctx.strokeStyle = '#fef08a';
         ctx.lineWidth = 4.2 * invZoom;
@@ -1545,23 +1686,33 @@ export function renderWorldMap(
         ctx.save();
         ctx.globalAlpha = fade;
 
-        // Fading march wake/trail behind the moving badge
-        const trailGrad = ctx.createLinearGradient(ev.fromX, ev.fromY, cx, cy);
-        trailGrad.addColorStop(0, 'rgba(255,255,255,0)');
-        trailGrad.addColorStop(1, ev.isSea ? 'rgba(56, 189, 248, 0.82)' : hexToRgba(ev.color, 0.82, true));
-        ctx.strokeStyle = trailGrad;
+        // Fading two-stage march wake/trail without per-frame createLinearGradient allocations
+        const trailCtrlX = ev.fromX + (cpx - ev.fromX) * marchT;
+        const trailCtrlY = ev.fromY + (cpy - ev.fromY) * marchT;
+        const midX = 0.25 * ev.fromX + 0.5 * trailCtrlX + 0.25 * cx;
+        const midY = 0.25 * ev.fromY + 0.5 * trailCtrlY + 0.25 * cy;
+        const baseTrailColor = ev.isSea ? 'rgba(56, 189, 248, 0.34)' : hexToRgba(ev.color, 0.34, true);
+        const headTrailColor = ev.isSea ? 'rgba(56, 189, 248, 0.84)' : hexToRgba(ev.color, 0.84, true);
         ctx.lineWidth = 2.6 * invZoom;
         ctx.setLineDash(ev.isSea ? [5 * invZoom, 4 * invZoom] : []);
+        ctx.strokeStyle = baseTrailColor;
         ctx.beginPath();
         ctx.moveTo(ev.fromX, ev.fromY);
-        ctx.quadraticCurveTo(
-          ev.fromX + (cpx - ev.fromX) * marchT,
-          ev.fromY + (cpy - ev.fromY) * marchT,
-          cx,
-          cy,
-        );
+        ctx.lineTo(midX, midY);
+        ctx.stroke();
+        ctx.strokeStyle = headTrailColor;
+        ctx.beginPath();
+        ctx.moveTo(midX, midY);
+        ctx.lineTo(cx, cy);
         ctx.stroke();
         ctx.setLineDash([]);
+
+        // Soft cached glow halo behind the marching army badge
+        const glowSprite = getMarchGlowSprite(Boolean(ev.isSea));
+        if (glowSprite) {
+          const gr = 16 * invZoom;
+          ctx.drawImage(glowSprite, cx - gr, cy - gr, gr * 2, gr * 2);
+        }
 
         if (ev.isSea) {
           ctx.strokeStyle = 'rgba(125, 211, 252, 0.65)';

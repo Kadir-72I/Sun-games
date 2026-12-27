@@ -29,14 +29,57 @@ function raySegmentIntersect(
   return null;
 }
 
+const RADIAL_STEPS = 96;
+const BASE_RADIAL_ANGLES: number[] = Array.from(
+  { length: RADIAL_STEPS },
+  (_, i) => -Math.PI + (Math.PI * 2 * i) / RADIAL_STEPS,
+);
+
+interface CachedDoorKey {
+  doorId: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+let cachedDoorKeys: CachedDoorKey[] = [];
+let cachedOccluders: WallSegment[] = SHADOW_WALLS;
+
+const scratchNearby: WallSegment[] = [];
+const scratchAngles: number[] = [];
+
 function getAllOccluders(lockedDoors: LockedDoor[]): WallSegment[] {
-  if (lockedDoors.length === 0) return SHADOW_WALLS;
-  const doorSegs: WallSegment[] = lockedDoors.map((d) =>
-    d.w >= d.h
-      ? { x1: d.x, y1: d.y + d.h / 2, x2: d.x + d.w, y2: d.y + d.h / 2 }
-      : { x1: d.x + d.w / 2, y1: d.y, x2: d.x + d.w / 2, y2: d.y + d.h },
-  );
-  return [...SHADOW_WALLS, ...doorSegs];
+  const len = lockedDoors.length;
+  if (len === 0) return SHADOW_WALLS;
+
+  if (cachedDoorKeys.length === len) {
+    let same = true;
+    for (let i = 0; i < len; i++) {
+      const a = cachedDoorKeys[i];
+      const b = lockedDoors[i];
+      if (a.doorId !== b.doorId || a.x !== b.x || a.y !== b.y || a.w !== b.w || a.h !== b.h) {
+        same = false;
+        break;
+      }
+    }
+    if (same) return cachedOccluders;
+  }
+
+  const nextKeys: CachedDoorKey[] = new Array(len);
+  const nextWalls = SHADOW_WALLS.slice();
+  for (let i = 0; i < len; i++) {
+    const d = lockedDoors[i];
+    nextKeys[i] = { doorId: d.doorId, x: d.x, y: d.y, w: d.w, h: d.h };
+    nextWalls.push(
+      d.w >= d.h
+        ? { x1: d.x, y1: d.y + d.h / 2, x2: d.x + d.w, y2: d.y + d.h / 2 }
+        : { x1: d.x + d.w / 2, y1: d.y, x2: d.x + d.w / 2, y2: d.y + d.h },
+    );
+  }
+  cachedDoorKeys = nextKeys;
+  cachedOccluders = nextWalls;
+  return cachedOccluders;
 }
 
 /**
@@ -80,48 +123,54 @@ export function computeVisibilityPolygon(
   lockedDoors: LockedDoor[] = [],
 ): Point2D[] {
   const walls = getAllOccluders(lockedDoors);
-  // Pre-filter walls within bounding box of vision circle for blazing speed
-  const nearby: WallSegment[] = [];
+  // Pre-filter walls within bounding box of vision circle using reusable scratch buffer
+  scratchNearby.length = 0;
   const pad = maxRadius + 24;
+  const minBoundX = ox - pad;
+  const maxBoundX = ox + pad;
+  const minBoundY = oy - pad;
+  const maxBoundY = oy + pad;
   for (let i = 0; i < walls.length; i++) {
     const s = walls[i];
-    const minX = Math.min(s.x1, s.x2);
-    const maxX = Math.max(s.x1, s.x2);
-    const minY = Math.min(s.y1, s.y2);
-    const maxY = Math.max(s.y1, s.y2);
-    if (maxX < ox - pad || minX > ox + pad || maxY < oy - pad || minY > oy + pad) {
+    const minX = s.x1 < s.x2 ? s.x1 : s.x2;
+    const maxX = s.x1 > s.x2 ? s.x1 : s.x2;
+    const minY = s.y1 < s.y2 ? s.y1 : s.y2;
+    const maxY = s.y1 > s.y2 ? s.y1 : s.y2;
+    if (maxX < minBoundX || minX > maxBoundX || maxY < minBoundY || minY > maxBoundY) {
       continue;
     }
-    nearby.push(s);
+    scratchNearby.push(s);
   }
 
-  const angles: number[] = [];
-  const radialSteps = 96;
-  for (let i = 0; i < radialSteps; i++) {
-    angles.push(-Math.PI + (Math.PI * 2 * i) / radialSteps);
+  const nearbyCount = scratchNearby.length;
+  scratchAngles.length = 0;
+  for (let i = 0; i < RADIAL_STEPS; i++) {
+    scratchAngles.push(BASE_RADIAL_ANGLES[i]);
   }
-  for (let i = 0; i < nearby.length; i++) {
-    const s = nearby[i];
+  for (let i = 0; i < nearbyCount; i++) {
+    const s = scratchNearby[i];
     const a1 = Math.atan2(s.y1 - oy, s.x1 - ox);
     const a2 = Math.atan2(s.y2 - oy, s.x2 - ox);
-    angles.push(a1 - 0.002, a1 + 0.002, a2 - 0.002, a2 + 0.002);
+    scratchAngles.push(a1 - 0.002, a1 + 0.002, a2 - 0.002, a2 + 0.002);
   }
 
-  angles.sort((a, b) => a - b);
+  scratchAngles.sort((a, b) => a - b);
 
-  const pts: Point2D[] = [];
-  for (let i = 0; i < angles.length; i++) {
-    const ang = angles[i];
+  const angleCount = scratchAngles.length;
+  const pts: Point2D[] = new Array(angleCount);
+  for (let i = 0; i < angleCount; i++) {
+    const ang = scratchAngles[i];
     const dx = Math.cos(ang);
     const dy = Math.sin(ang);
     let bestT = maxRadius;
-    for (let j = 0; j < nearby.length; j++) {
-      const hit = raySegmentIntersect(ox, oy, dx, dy, nearby[j]);
+    for (let j = 0; j < nearbyCount; j++) {
+      const hit = raySegmentIntersect(ox, oy, dx, dy, scratchNearby[j]);
       if (hit !== null && hit < bestT) {
         bestT = hit;
       }
     }
-    pts.push({ x: ox + dx * bestT, y: oy + dy * bestT });
+    pts[i] = { x: ox + dx * bestT, y: oy + dy * bestT };
   }
+  scratchNearby.length = 0;
   return pts;
 }

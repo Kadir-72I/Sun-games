@@ -1,6 +1,7 @@
 import { clamp, TAU } from '../../../engine/math';
 import { getBiomeById, getHeroById } from '../data';
 import { getBiomeFloorCache } from '../floorTextures';
+import { getArenaRimSprite } from '../glowCache';
 import { drawBossSprite, drawCrescentSlash, drawEnemySprite, drawHeroSprite } from '../sprites';
 import type { HeroId } from '../types';
 import type { MpWorldSnapshot } from './protocol';
@@ -54,14 +55,11 @@ export function renderMultiplayerWorld(
   });
   ctx.setLineDash([]);
 
-  // Outward-darkening Eclipse Mist Rim
-  const rimGrad = ctx.createRadialGradient(0, 0, arenaR * 0.82, 0, 0, arenaR);
-  rimGrad.addColorStop(0, 'rgba(0,0,0,0)');
-  rimGrad.addColorStop(1, 'rgba(3, 2, 8, 0.84)');
-  ctx.fillStyle = rimGrad;
-  ctx.beginPath();
-  ctx.arc(0, 0, arenaR, 0, TAU);
-  ctx.fill();
+  // Outward-darkening Eclipse Mist Rim (cached offscreen sprite)
+  const rimSprite = getArenaRimSprite();
+  if (rimSprite) {
+    ctx.drawImage(rimSprite, -arenaR, -arenaR, arenaR * 2, arenaR * 2);
+  }
   ctx.restore();
 
   // Outer glowing rim
@@ -257,25 +255,33 @@ export function renderMultiplayerWorld(
     drawCrescentSlash(ctx, s.x, s.y, s.angle, s.arc, s.r, s.color, s.ratio);
   }
 
-  // 6. High-Contrast Projectiles
-  for (const pr of snap.projectiles) {
-    const isEnemyBullet = pr.ownerId === 'enemy';
+  // 6. High-Contrast Projectiles (Pass 1: enemy bullets, Pass 2: batched additive player projectiles)
+  let hasPlayerProjs = false;
+  for (let i = 0; i < snap.projectiles.length; i++) {
+    const pr = snap.projectiles[i];
+    if (pr.ownerId !== 'enemy') {
+      hasPlayerProjs = true;
+      continue;
+    }
+    ctx.fillStyle = '#14040a';
+    ctx.beginPath();
+    ctx.arc(pr.x, pr.y, pr.r + 3, 0, TAU);
+    ctx.fill();
+    ctx.fillStyle = pr.color;
+    ctx.beginPath();
+    ctx.arc(pr.x, pr.y, pr.r + 0.8, 0, TAU);
+    ctx.fill();
+    ctx.fillStyle = '#fff1f2';
+    ctx.beginPath();
+    ctx.arc(pr.x, pr.y, pr.r * 0.5, 0, TAU);
+    ctx.fill();
+  }
+  if (hasPlayerProjs) {
     ctx.save();
-    if (isEnemyBullet) {
-      ctx.fillStyle = '#14040a';
-      ctx.beginPath();
-      ctx.arc(pr.x, pr.y, pr.r + 3, 0, TAU);
-      ctx.fill();
-      ctx.fillStyle = pr.color;
-      ctx.beginPath();
-      ctx.arc(pr.x, pr.y, pr.r + 0.8, 0, TAU);
-      ctx.fill();
-      ctx.fillStyle = '#fff1f2';
-      ctx.beginPath();
-      ctx.arc(pr.x, pr.y, pr.r * 0.5, 0, TAU);
-      ctx.fill();
-    } else {
-      ctx.globalCompositeOperation = 'lighter';
+    ctx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < snap.projectiles.length; i++) {
+      const pr = snap.projectiles[i];
+      if (pr.ownerId === 'enemy') continue;
       ctx.fillStyle = pr.color;
       ctx.beginPath();
       ctx.arc(pr.x, pr.y, pr.r * 1.25, 0, TAU);

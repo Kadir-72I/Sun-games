@@ -9,7 +9,12 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { calculateNationFinances, getNationProvinces, getNationTotalArmy } from '../engine';
+import {
+  buildNationProvinceIndex,
+  calculateNationFinances,
+  getNationProvinces,
+  getNationTotalArmy,
+} from '../engine';
 import { getNationIdeology } from '../expansionEngine';
 import { ECONOMIC_CYCLE_META } from '../scenarios';
 import type { ImperiumGameState, LedgerPoint } from '../types';
@@ -17,6 +22,7 @@ import { NationFlag } from './NationFlag';
 
 interface LedgerModalProps {
   state: ImperiumGameState;
+  stateVersion?: number;
   onSelectNation?: (nationId: string) => void;
   onClose: () => void;
 }
@@ -33,7 +39,7 @@ const METRICS: { id: ChartMetric; label: string; color: string; suffix?: string 
   { id: 'inflation', label: 'Enflasyon (%)', color: '#f97316', suffix: '%' },
 ];
 
-export const LedgerModal: React.FC<LedgerModalProps> = ({ state, onSelectNation, onClose }) => {
+export const LedgerModal: React.FC<LedgerModalProps> = React.memo(({ state, stateVersion = 0, onSelectNation, onClose }) => {
   const [tab, setTab] = useState<'charts' | 'world'>('charts');
   const [metric, setMetric] = useState<ChartMetric>('treasury');
   const [sortBy, setSortBy] = useState<SortKey>('cities');
@@ -60,15 +66,18 @@ export const LedgerModal: React.FC<LedgerModalProps> = ({ state, onSelectNation,
         inflation: Number(player.inflation.toFixed(1)),
       },
     ];
-  }, [state, player]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state, stateVersion, player]);
 
-  const worldRows = useMemo(() => {
+  // Single O(2,770) pass over provinces + relations for ALL nations instead of O(N * 2,770)!
+  const baseWorldRows = useMemo(() => {
     if (tab !== 'world') return [];
-    const rows = Object.values(state.nations)
+    const index = buildNationProvinceIndex(state);
+    return Object.values(state.nations)
       .filter((n) => !n.eliminated && !n.isRebel)
       .map((n) => {
-        const provs = getNationProvinces(state, n.id);
-        const fin = calculateNationFinances(state, n.id);
+        const provs = index.owned[n.id] ?? [];
+        const fin = calculateNationFinances(state, n.id, index);
         const ideo = getNationIdeology(n);
         return {
           id: n.id,
@@ -79,13 +88,19 @@ export const LedgerModal: React.FC<LedgerModalProps> = ({ state, onSelectNation,
           cities: provs.length,
           economy: Math.round(fin.totalEconomy),
           population: Math.round(fin.totalPopulation),
+          armies: Math.round(index.armies[n.id] ?? 0),
           tech: n.techLevel,
           income: Math.round(fin.netIncome),
         };
       });
-    rows.sort((a, b) => b[sortBy] - a[sortBy]);
-    return rows;
-  }, [state, tab, sortBy]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state, stateVersion, tab]);
+
+  const worldRows = useMemo(() => {
+    const copy = [...baseWorldRows];
+    copy.sort((a, b) => b[sortBy] - a[sortBy]);
+    return copy;
+  }, [baseWorldRows, sortBy]);
 
   const activeMetric = METRICS.find((m) => m.id === metric) ?? METRICS[0];
   const values = points.map((p) => p[metric]);
@@ -406,4 +421,4 @@ export const LedgerModal: React.FC<LedgerModalProps> = ({ state, onSelectNation,
       </div>
     </div>
   );
-};
+});

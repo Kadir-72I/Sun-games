@@ -27,6 +27,71 @@ interface CachedTimelapseGeo {
 }
 
 let cachedTimelapseGeo: CachedTimelapseGeo | null = null;
+let cachedTimelapseBackdrop: HTMLCanvasElement | null = null;
+let cachedTimelapseNukeSprite: HTMLCanvasElement | null = null;
+
+function getTimelapseBackdrop(): HTMLCanvasElement | null {
+  if (cachedTimelapseBackdrop) return cachedTimelapseBackdrop;
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = W;
+  c.height = H;
+  const g = c.getContext('2d');
+  if (!g) return null;
+  const oceanGrad = g.createRadialGradient(W * 0.5, H * 0.45, 40, W * 0.5, H * 0.5, W * 0.72);
+  oceanGrad.addColorStop(0, '#0c1f3c');
+  oceanGrad.addColorStop(0.65, '#071429');
+  oceanGrad.addColorStop(1, '#040b18');
+  g.fillStyle = oceanGrad;
+  g.fillRect(0, 0, W, H);
+  g.strokeStyle = 'rgba(148, 163, 184, 0.06)';
+  g.lineWidth = 1;
+  g.beginPath();
+  for (let x = W / 6; x < W; x += W / 6) {
+    g.moveTo(x, 0);
+    g.lineTo(x, H);
+  }
+  for (let y = H / 4; y < H; y += H / 4) {
+    g.moveTo(0, y);
+    g.lineTo(W, y);
+  }
+  g.stroke();
+  cachedTimelapseBackdrop = c;
+  return c;
+}
+
+function getTimelapseNukeSprite(): HTMLCanvasElement | null {
+  if (cachedTimelapseNukeSprite) return cachedTimelapseNukeSprite;
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = 80;
+  c.height = 80;
+  const g = c.getContext('2d');
+  if (!g) return null;
+  const grad = g.createRadialGradient(40, 40, 2, 40, 40, 38);
+  grad.addColorStop(0, 'rgba(255, 255, 255, 0.98)');
+  grad.addColorStop(0.35, 'rgba(251, 146, 60, 0.92)');
+  grad.addColorStop(0.7, 'rgba(239, 68, 68, 0.5)');
+  grad.addColorStop(1, 'rgba(239, 68, 68, 0)');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 80, 80);
+  cachedTimelapseNukeSprite = c;
+  return c;
+}
+
+export function disposeTimelapseCache(): void {
+  cachedTimelapseGeo = null;
+  if (cachedTimelapseBackdrop) {
+    cachedTimelapseBackdrop.width = 0;
+    cachedTimelapseBackdrop.height = 0;
+    cachedTimelapseBackdrop = null;
+  }
+  if (cachedTimelapseNukeSprite) {
+    cachedTimelapseNukeSprite.width = 0;
+    cachedTimelapseNukeSprite.height = 0;
+    cachedTimelapseNukeSprite = null;
+  }
+}
 
 function getTimelapseGeo(): CachedTimelapseGeo {
   if (cachedTimelapseGeo) return cachedTimelapseGeo;
@@ -218,6 +283,7 @@ export const TimelapseModal: React.FC<TimelapseModalProps> = ({ state, onClose }
   useEffect(() => {
     if (!playing || timeline.length <= 1) return;
     const id = window.setInterval(() => {
+      if (document.hidden) return;
       setFrameIdx((prev) => {
         if (prev + 1 >= timeline.length) {
           setPlaying(false);
@@ -230,32 +296,29 @@ export const TimelapseModal: React.FC<TimelapseModalProps> = ({ state, onClose }
   }, [playing, speed, timeline.length]);
 
   useEffect(() => {
+    return () => {
+      const c = canvasRef.current;
+      if (c) {
+        c.width = 0;
+        c.height = 0;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    // 1. Deep cartographic ocean backdrop
-    const oceanGrad = ctx.createRadialGradient(W * 0.5, H * 0.45, 40, W * 0.5, H * 0.5, W * 0.72);
-    oceanGrad.addColorStop(0, '#0c1f3c');
-    oceanGrad.addColorStop(0.65, '#071429');
-    oceanGrad.addColorStop(1, '#040b18');
-    ctx.fillStyle = oceanGrad;
-    ctx.fillRect(0, 0, W, H);
-
-    // Subtle lat/lon graticule lines
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.06)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    for (let x = W / 6; x < W; x += W / 6) {
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, H);
+    // 1. Deep cartographic ocean backdrop (cached offscreen canvas!)
+    const backdrop = getTimelapseBackdrop();
+    if (backdrop) {
+      ctx.drawImage(backdrop, 0, 0);
+    } else {
+      ctx.fillStyle = '#071429';
+      ctx.fillRect(0, 0, W, H);
     }
-    for (let y = H / 4; y < H; y += H / 4) {
-      ctx.moveTo(0, y);
-      ctx.lineTo(W, y);
-    }
-    ctx.stroke();
 
     const owners = resolveFrameOwners(frameIdx);
     const { provPaths, coastlinePath } = getTimelapseGeo();
@@ -303,16 +366,11 @@ export const TimelapseModal: React.FC<TimelapseModalProps> = ({ state, onClose }
         if (Math.abs(tx - fx) > MAP_W * 0.45) continue;
 
         if (kindCode === 3) {
-          // Nuclear strike shockwave
-          const g = ctx.createRadialGradient(tx, ty, 2, tx, ty, 38);
-          g.addColorStop(0, 'rgba(255, 255, 255, 0.98)');
-          g.addColorStop(0.35, 'rgba(251, 146, 60, 0.92)');
-          g.addColorStop(0.7, 'rgba(239, 68, 68, 0.5)');
-          g.addColorStop(1, 'rgba(239, 68, 68, 0)');
-          ctx.fillStyle = g;
-          ctx.beginPath();
-          ctx.arc(tx, ty, 38, 0, Math.PI * 2);
-          ctx.fill();
+          // Nuclear strike shockwave via cached offscreen sprite
+          const nukeSprite = getTimelapseNukeSprite();
+          if (nukeSprite) {
+            ctx.drawImage(nukeSprite, tx - 40, ty - 40, 80, 80);
+          }
           continue;
         }
 

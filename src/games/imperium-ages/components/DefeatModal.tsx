@@ -41,10 +41,53 @@ export const DefeatModal: React.FC<DefeatModalProps> = ({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
+    // Pre-bake 4 soft ember glow sprites once (eliminates per-particle ctx.shadowBlur = 10!)
+    const emberHues = [10, 20, 30, 40];
+    const emberSprites: HTMLCanvasElement[] = emberHues.map((hue) => {
+      const s = document.createElement('canvas');
+      s.width = 32;
+      s.height = 32;
+      const g = s.getContext('2d');
+      if (g) {
+        const grad = g.createRadialGradient(16, 16, 1.5, 16, 16, 16);
+        grad.addColorStop(0, `hsla(${hue}, 100%, 78%, 1)`);
+        grad.addColorStop(0.32, `hsla(${hue}, 98%, 58%, 0.85)`);
+        grad.addColorStop(0.7, `hsla(${hue}, 95%, 48%, 0.25)`);
+        grad.addColorStop(1, `hsla(${hue}, 95%, 45%, 0)`);
+        g.fillStyle = grad;
+        g.fillRect(0, 0, 32, 32);
+      }
+      return s;
+    });
+
+    // Cached offscreen crimson bottom firelight vignette (rebuilt ONLY on resize!)
+    const vignetteCanvas = document.createElement('canvas');
+    const rebuildVignette = (w: number, h: number) => {
+      vignetteCanvas.width = Math.max(1, w);
+      vignetteCanvas.height = Math.max(1, h);
+      const vctx = vignetteCanvas.getContext('2d');
+      if (!vctx) return;
+      vctx.clearRect(0, 0, w, h);
+      const fireGlow = vctx.createRadialGradient(
+        w * 0.5,
+        h * 1.05,
+        20,
+        w * 0.5,
+        h * 0.85,
+        h * 0.75,
+      );
+      fireGlow.addColorStop(0, 'rgba(225, 29, 72, 1)');
+      fireGlow.addColorStop(0.45, 'rgba(127, 29, 29, 0.53)');
+      fireGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      vctx.fillStyle = fireGlow;
+      vctx.fillRect(0, 0, w, h);
+    };
+
     let raf = 0;
     const resize = () => {
       canvas.width = window.innerWidth;
       canvas.height = window.innerHeight;
+      rebuildVignette(canvas.width, canvas.height);
     };
     resize();
     window.addEventListener('resize', resize);
@@ -58,7 +101,7 @@ export const DefeatModal: React.FC<DefeatModalProps> = ({
       alpha: number;
       decay: number;
       isEmber: boolean;
-      hue: number;
+      spriteIdx: number;
       phase: number;
     }
 
@@ -74,7 +117,7 @@ export const DefeatModal: React.FC<DefeatModalProps> = ({
         alpha: 0.75 + Math.random() * 0.25,
         decay: 0.0035 + Math.random() * 0.004,
         isEmber: true,
-        hue: 8 + Math.random() * 34, // crimson to orange-gold
+        spriteIdx: Math.floor(Math.random() * emberSprites.length),
         phase: Math.random() * Math.PI * 2,
       });
     };
@@ -89,7 +132,7 @@ export const DefeatModal: React.FC<DefeatModalProps> = ({
         alpha: 0.35 + Math.random() * 0.3,
         decay: 0.0018 + Math.random() * 0.002,
         isEmber: false,
-        hue: 0,
+        spriteIdx: 0,
         phase: Math.random() * Math.PI * 2,
       });
     };
@@ -105,27 +148,22 @@ export const DefeatModal: React.FC<DefeatModalProps> = ({
 
     let frame = 0;
     const tick = () => {
+      if (document.hidden) {
+        raf = requestAnimationFrame(tick);
+        return;
+      }
       frame++;
       if (frame % 3 === 0 && particles.length < 240) spawnEmber();
       if (frame % 5 === 0 && particles.length < 240) spawnAsh();
 
       ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-      // Flickering crimson bottom firelight
-      const flicker = 0.16 + Math.sin(frame * 0.06) * 0.04;
-      const fireGlow = ctx.createRadialGradient(
-        canvas.width * 0.5,
-        canvas.height * 1.05,
-        20,
-        canvas.width * 0.5,
-        canvas.height * 0.85,
-        canvas.height * 0.75,
-      );
-      fireGlow.addColorStop(0, `rgba(225, 29, 72, ${flicker * 1.6})`);
-      fireGlow.addColorStop(0.45, `rgba(127, 29, 29, ${flicker * 0.85})`);
-      fireGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
-      ctx.fillStyle = fireGlow;
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      // Flickering crimson bottom firelight from cached vignette canvas
+      const flicker = 0.26 + Math.sin(frame * 0.06) * 0.064;
+      ctx.save();
+      ctx.globalAlpha = flicker;
+      ctx.drawImage(vignetteCanvas, 0, 0);
+      ctx.restore();
 
       for (let i = particles.length - 1; i >= 0; i--) {
         const p = particles[i];
@@ -138,23 +176,21 @@ export const DefeatModal: React.FC<DefeatModalProps> = ({
           continue;
         }
 
-        ctx.save();
         ctx.globalAlpha = Math.max(0, p.alpha);
         if (p.isEmber) {
-          ctx.shadowBlur = 10;
-          ctx.shadowColor = `hsl(${p.hue}, 95%, 55%)`;
-          ctx.fillStyle = `hsl(${p.hue}, 98%, 62%)`;
-          ctx.beginPath();
-          ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
-          ctx.fill();
+          const sprite = emberSprites[p.spriteIdx];
+          const drawR = p.size * 3.4;
+          ctx.drawImage(sprite, p.x - drawR, p.y - drawR, drawR * 2, drawR * 2);
         } else {
+          ctx.save();
           ctx.fillStyle = '#94a3b8';
           ctx.translate(p.x, p.y);
           ctx.rotate(frame * 0.02 + p.phase);
           ctx.fillRect(-p.size * 0.5, -p.size * 0.25, p.size, p.size * 0.5);
+          ctx.restore();
         }
-        ctx.restore();
       }
+      ctx.globalAlpha = 1;
 
       raf = requestAnimationFrame(tick);
     };
@@ -163,6 +199,12 @@ export const DefeatModal: React.FC<DefeatModalProps> = ({
     return () => {
       cancelAnimationFrame(raf);
       window.removeEventListener('resize', resize);
+      vignetteCanvas.width = 0;
+      vignetteCanvas.height = 0;
+      for (const s of emberSprites) {
+        s.width = 0;
+        s.height = 0;
+      }
     };
   }, []);
 

@@ -531,15 +531,30 @@ export const O2SabotagePanel: React.FC<{
   const code = useMemo(() => String(10000 + Math.floor(Math.random() * 89999)), [panelId]);
   const [input, setInput] = useState('');
   const [errFlash, setErrFlash] = useState(false);
+  const errTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (errTimerRef.current !== null) window.clearTimeout(errTimerRef.current);
+    };
+  }, []);
+
+  const triggerErrFlash = () => {
+    setErrFlash(true);
+    if (errTimerRef.current !== null) window.clearTimeout(errTimerRef.current);
+    errTimerRef.current = window.setTimeout(() => {
+      errTimerRef.current = null;
+      setErrFlash(false);
+    }, 360);
+  };
 
   const submit = (val: string) => {
     if (val === code) {
       onFixed();
     } else {
       amongAudio.playErrorBuzz();
-      setErrFlash(true);
+      triggerErrFlash();
       setInput('');
-      window.setTimeout(() => setErrFlash(false), 360);
     }
   };
 
@@ -572,8 +587,7 @@ export const O2SabotagePanel: React.FC<{
             return cur;
           }
           amongAudio.playErrorBuzz();
-          setErrFlash(true);
-          window.setTimeout(() => setErrFlash(false), 360);
+          triggerErrFlash();
           return '';
         });
       }

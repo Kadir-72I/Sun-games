@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Play, RotateCcw, Home } from 'lucide-react';
 import { coreAudio } from '../../engine/audio';
+import { getRecommended2dDpr } from '../../engine/gpuPerf';
 import type { GameComponentProps } from '../../engine/types';
 import { solarisAudio } from './audio';
 import { BIOMES, getSkillUpgradeCost, HEROES, SKILL_TREE, SPELLS } from './data';
+import { clearFloorTextureCache } from './floorTextures';
 import { renderSolaris } from './renderer';
 import { loadSolarisSave, saveSolarisSave } from './save';
 import { SolarisSimulation } from './simulation';
@@ -40,11 +42,27 @@ export function SolarisGame(_props: GameComponentProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const simRef = useRef<SolarisSimulation | null>(null);
   const rafRef = useRef<number>(0);
+  const resizeObserverRef = useRef<ResizeObserver | null>(null);
+  const levelChoicesRef = useRef<UpgradeChoice[] | null>(null);
+  const runSummaryRef = useRef<RunSummary | null>(null);
+
+  levelChoicesRef.current = levelChoices;
+  runSummaryRef.current = runSummary;
 
   const updateAndPersistSave = useCallback((updater: (prev: SolarisSaveData) => SolarisSaveData) => {
     setSave((prev) => {
       const next = updater(prev);
       saveSolarisSave(next);
+      return next;
+    });
+  }, []);
+
+  const handleHudPause = useCallback(() => {
+    if (levelChoicesRef.current || runSummaryRef.current) return;
+    coreAudio.playUiClick(540);
+    setPaused((p) => {
+      const next = !p;
+      if (simRef.current) simRef.current.paused = next;
       return next;
     });
   }, []);
@@ -57,7 +75,10 @@ export function SolarisGame(_props: GameComponentProps) {
       window.removeEventListener('sun-games-save-updated', onSaveSync);
       solarisAudio.stopAll();
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
+      resizeObserverRef.current?.disconnect();
+      resizeObserverRef.current = null;
       simRef.current?.input.detach();
+      clearFloorTextureCache();
     };
   }, []);
 
@@ -229,6 +250,43 @@ export function SolarisGame(_props: GameComponentProps) {
         sim.input.attach(canvas);
         simRef.current = sim;
 
+        // Track canvas dimensions via ResizeObserver (zero per-frame getBoundingClientRect!)
+        let viewW = canvas.clientWidth || window.innerWidth || 1280;
+        let viewH = canvas.clientHeight || window.innerHeight || 720;
+        let currentDpr = getRecommended2dDpr();
+
+        const syncCanvasSize = (w: number, h: number) => {
+          viewW = Math.max(320, w);
+          viewH = Math.max(240, h);
+          currentDpr = getRecommended2dDpr();
+          const targetW = Math.max(320, Math.floor(viewW * currentDpr));
+          const targetH = Math.max(240, Math.floor(viewH * currentDpr));
+          if (canvas.width !== targetW || canvas.height !== targetH) {
+            canvas.width = targetW;
+            canvas.height = targetH;
+          }
+          if (simRef.current) {
+            simRef.current.viewW = viewW;
+            simRef.current.viewH = viewH;
+          }
+        };
+
+        const initRect = canvas.getBoundingClientRect();
+        syncCanvasSize(initRect.width || viewW, initRect.height || viewH);
+
+        resizeObserverRef.current?.disconnect();
+        if (typeof ResizeObserver !== 'undefined') {
+          const ro = new ResizeObserver((entries) => {
+            const entry = entries[0];
+            if (entry) {
+              syncCanvasSize(entry.contentRect.width, entry.contentRect.height);
+            }
+          });
+          ro.observe(canvas);
+          resizeObserverRef.current = ro;
+        }
+
+        const ctx = canvas.getContext('2d');
         let lastTime = performance.now();
         const loop = (now: number) => {
           rafRef.current = requestAnimationFrame(loop);
@@ -244,24 +302,15 @@ export function SolarisGame(_props: GameComponentProps) {
           if (!curCanvas || !curSim) return;
 
           try {
-            const dpr = Math.min(window.devicePixelRatio || 1, 2);
-            const rect = curCanvas.getBoundingClientRect();
-            const targetW = Math.max(320, Math.floor(rect.width * dpr));
-            const targetH = Math.max(240, Math.floor(rect.height * dpr));
-            if (curCanvas.width !== targetW || curCanvas.height !== targetH) {
-              curCanvas.width = targetW;
-              curCanvas.height = targetH;
-            }
-            curSim.viewW = rect.width;
-            curSim.viewH = rect.height;
+            curSim.viewW = viewW;
+            curSim.viewH = viewH;
 
             curSim.update(dt);
 
-            const ctx = curCanvas.getContext('2d');
             if (ctx) {
               ctx.save();
-              ctx.scale(dpr, dpr);
-              renderSolaris(ctx, curSim, rect.width, rect.height);
+              ctx.scale(currentDpr, currentDpr);
+              renderSolaris(ctx, curSim, viewW, viewH);
               ctx.restore();
             }
           } catch (err) {
@@ -279,6 +328,8 @@ export function SolarisGame(_props: GameComponentProps) {
 
   const stopAndReturnToHub = () => {
     if (rafRef.current) cancelAnimationFrame(rafRef.current);
+    resizeObserverRef.current?.disconnect();
+    resizeObserverRef.current = null;
     simRef.current?.input.detach();
     simRef.current = null;
     solarisAudio.setMusicMode('menu');
@@ -332,15 +383,7 @@ export function SolarisGame(_props: GameComponentProps) {
           {hud && (
             <GameHud
               hud={hud}
-              onPause={() => {
-                if (levelChoices || runSummary) return;
-                coreAudio.playUiClick(540);
-                setPaused((p) => {
-                  const next = !p;
-                  if (simRef.current) simRef.current.paused = next;
-                  return next;
-                });
-              }}
+              onPause={handleHudPause}
             />
           )}
 

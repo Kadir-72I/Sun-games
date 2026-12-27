@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Award,
   Banknote,
@@ -86,6 +86,7 @@ function normalizeTab(t: EmpireModalTab): CoreTab {
 
 interface EmpireModalProps {
   state: ImperiumGameState;
+  stateVersion?: number;
   initialTab?: EmpireModalTab;
   onUpdateSliders: (
     taxRate: number,
@@ -150,8 +151,9 @@ const LAW_GROUPS: { group: 'economy' | 'military' | 'governance'; label: string 
 
 const RESOURCE_ORDER: ResourceType[] = ['iron', 'oil', 'gold', 'grain', 'timber', 'silk', 'uranium'];
 
-export const EmpireModal: React.FC<EmpireModalProps> = ({
+export const EmpireModal: React.FC<EmpireModalProps> = React.memo(({
   state,
+  stateVersion = 0,
   initialTab = 'economy',
   onUpdateSliders,
   onTakeLoan,
@@ -191,20 +193,63 @@ export const EmpireModal: React.FC<EmpireModalProps> = ({
   const [showFocusAndFormables, setShowFocusAndFormables] = useState(true);
 
   const player = state.nations[state.playerNationId];
+
+  const {
+    fin,
+    resSummary,
+    ownedProvs,
+    damagedCount,
+    unassimilatedCount,
+    hasReactor,
+    activeWars,
+    myOffers,
+    alliedNations,
+  } = useMemo(() => {
+    const pid = state.playerNationId;
+    const owned = getNationProvinces(state, pid);
+    let damaged = 0;
+    let unassim = 0;
+    let reactor = false;
+    for (let i = 0; i < owned.length; i++) {
+      const p = owned[i];
+      if (p.controllerId === pid) {
+        if ((p.devastation ?? 0) >= 2) damaged++;
+        if (p.assimilation < 100) unassim++;
+      }
+      if ((p.buildings.reactor ?? 0) >= 1) reactor = true;
+    }
+    const wars = state.wars.filter((w) => w.attackerId === pid || w.defenderId === pid);
+    const offers = state.incomingOffers.filter((o) => !o.toNationId || o.toNationId === pid);
+    const allies = Object.entries(state.relations)
+      .filter(([rk, rel]) => {
+        if (!rel.allied) return false;
+        const [a, b] = rk.split('|');
+        return a === pid || b === pid;
+      })
+      .map(([rk]) => {
+        const [a, b] = rk.split('|');
+        return state.nations[a === pid ? b : a];
+      })
+      .filter((n): n is NonNullable<typeof n> => Boolean(n && !n.eliminated));
+    return {
+      fin: calculateNationFinances(state, pid),
+      resSummary: getNationResourceSummary(state, pid),
+      ownedProvs: owned,
+      damagedCount: damaged,
+      unassimilatedCount: unassim,
+      hasReactor: reactor,
+      activeWars: wars,
+      myOffers: offers,
+      alliedNations: allies,
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state, stateVersion, state.playerNationId]);
+
   if (!player) return null;
 
-  const fin = calculateNationFinances(state, state.playerNationId);
   const currentIdeologyId = getNationIdeologyId(player);
   const currentIdeo = getNationIdeology(player);
-  const resSummary = getNationResourceSummary(state, state.playerNationId);
   const unlockedFocuses = player.unlockedFocuses ?? [];
-  const ownedProvs = getNationProvinces(state, state.playerNationId);
-  const damagedCount = ownedProvs.filter(
-    (p) => p.controllerId === state.playerNationId && (p.devastation ?? 0) >= 2,
-  ).length;
-  const unassimilatedCount = ownedProvs.filter(
-    (p) => p.controllerId === state.playerNationId && p.assimilation < 100,
-  ).length;
   const infMult = getInflationMultiplier(player);
   const legacyPts = player.legacyPoints ?? 0;
   const unlockedLegacies = player.unlockedLegacies ?? [];
@@ -215,25 +260,6 @@ export const EmpireModal: React.FC<EmpireModalProps> = ({
   const techPct = Math.min(100, Math.round((player.techProgress / techNeed) * 100));
   const cycleMeta = ECONOMIC_CYCLE_META[state.economicCycle ?? 'stable'];
   const activeDoc = player.doctrine ?? 'balanced';
-  const hasReactor = ownedProvs.some((p) => (p.buildings.reactor ?? 0) >= 1);
-
-  const activeWars = state.wars.filter(
-    (w) => w.attackerId === player.id || w.defenderId === player.id,
-  );
-  const myOffers = state.incomingOffers.filter(
-    (o) => !o.toNationId || o.toNationId === player.id,
-  );
-  const alliedNations = Object.entries(state.relations)
-    .filter(([rk, rel]) => {
-      if (!rel.allied) return false;
-      const [a, b] = rk.split('|');
-      return a === player.id || b === player.id;
-    })
-    .map(([rk]) => {
-      const [a, b] = rk.split('|');
-      return state.nations[a === player.id ? b : a];
-    })
-    .filter((n): n is NonNullable<typeof n> => Boolean(n && !n.eliminated));
 
   const tabs: { id: CoreTab; label: string; badge?: string }[] = [
     { id: 'economy', label: 'Ekonomi & Yatırım' },
@@ -1501,4 +1527,4 @@ export const EmpireModal: React.FC<EmpireModalProps> = ({
       </div>
     </div>
   );
-};
+});

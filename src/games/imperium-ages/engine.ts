@@ -1,5 +1,7 @@
 import { clamp } from '../../engine/math';
 import {
+  buildAllNationResourceSummaries,
+  buildProvincesByOwner,
   bulkBuildStructure,
   bulkRebuildAllProvinces,
   changeNationIdeology,
@@ -7,6 +9,7 @@ import {
   getNationIdeology,
   getNationIdeologyId,
   getNationResourceSummary,
+  type NationResourceSummary,
   proposeResourceTrade,
   setCitySpecialization,
   tickExpansionSystems,
@@ -14,6 +17,8 @@ import {
   unlockNationalFocus,
   upgradeCounterIntel,
 } from './expansionEngine';
+
+export { buildAllNationResourceSummaries, buildProvincesByOwner };
 import { getLeaderInfo } from './leaders';
 import {
   ALT_2026_NATIONS,
@@ -221,6 +226,7 @@ export interface NationProvinceIndex {
   tradePacts: Record<string, number>;
   embargoes: Record<string, number>;
   reparations: Record<string, number>;
+  vassalsByOverlord?: Record<string, NationState[]>;
 }
 
 export function buildNationProvinceIndex(state: ImperiumGameState): NationProvinceIndex {
@@ -232,6 +238,7 @@ export function buildNationProvinceIndex(state: ImperiumGameState): NationProvin
   const tradePacts: Record<string, number> = {};
   const embargoes: Record<string, number> = {};
   const reparations: Record<string, number> = {};
+  const vassalsByOverlord: Record<string, NationState[]> = {};
 
   for (const p of Object.values(state.provinces)) {
     if (p.isSea) {
@@ -253,6 +260,18 @@ export function buildNationProvinceIndex(state: ImperiumGameState): NationProvin
   }
   for (const o of state.pendingOrders) {
     armies[o.nationId] = (armies[o.nationId] ?? 0) + o.troops;
+  }
+  for (const n of Object.values(state.nations)) {
+    if (n.eliminated) continue;
+    const overlord = n.puppetOf || n.vassalOf;
+    if (overlord) {
+      if (!vassalsByOverlord[overlord]) vassalsByOverlord[overlord] = [];
+      vassalsByOverlord[overlord].push(n);
+      if (n.vassalOf && n.puppetOf && n.vassalOf !== n.puppetOf) {
+        if (!vassalsByOverlord[n.vassalOf]) vassalsByOverlord[n.vassalOf] = [];
+        vassalsByOverlord[n.vassalOf].push(n);
+      }
+    }
   }
   // Pre-index relations ONCE per turn instead of O(N * R) inside calculateNationFinances!
   for (const [rk, rel] of Object.entries(state.relations)) {
@@ -277,7 +296,7 @@ export function buildNationProvinceIndex(state: ImperiumGameState): NationProvin
       reparations[payerId] = (reparations[payerId] ?? 0) - repAmt;
     }
   }
-  return { owned, controlled, armies, hasIron, tradePacts, embargoes, reparations };
+  return { owned, controlled, armies, hasIron, tradePacts, embargoes, reparations, vassalsByOverlord };
 }
 
 /**
@@ -496,7 +515,11 @@ export function calculateNationFinances(
       : 0;
 
   let vassalIncome = 0;
-  for (const other of Object.values(state.nations)) {
+  const vassalList = index?.vassalsByOverlord
+    ? (index.vassalsByOverlord[nationId] ?? [])
+    : Object.values(state.nations);
+  for (let i = 0; i < vassalList.length; i++) {
+    const other = vassalList[i];
     if (!other.eliminated && (other.vassalOf === nationId || other.puppetOf === nationId)) {
       const vProvs = index ? (index.owned[other.id] ?? []) : getNationProvinces(state, other.id);
       const puppetBonus = other.puppetOf === nationId ? 1.65 : 1.0;
@@ -2391,10 +2414,17 @@ function countAllies(state: ImperiumGameState, nationId: string): number {
 }
 
 /** Check if two nations share a direct land/sea border */
-function areNeighbors(state: ImperiumGameState, aId: string, bId: string): boolean {
+function areNeighbors(
+  state: ImperiumGameState,
+  aId: string,
+  bId: string,
+  provincesByOwner?: Map<string, ProvinceState[]>,
+): boolean {
   const { byId } = getWorldMap();
-  for (const p of Object.values(state.provinces)) {
-    if (p.ownerId !== aId) continue;
+  const aProvs = provincesByOwner ? (provincesByOwner.get(aId) ?? []) : Object.values(state.provinces);
+  for (let i = 0; i < aProvs.length; i++) {
+    const p = aProvs[i];
+    if (!provincesByOwner && p.ownerId !== aId) continue;
     for (const nid of byId[p.id]?.neighbors ?? []) {
       if (state.provinces[nid]?.ownerId === bId) return true;
     }
@@ -3540,8 +3570,15 @@ export function resolveHistoricalEvent(
  * - Multi-City Wartime Recruitment
  * - Ally-Aware War Evaluation, Size-Based Personalities & Real Multi-Nation Coalitions
  */
-function runAiDecisions(state: ImperiumGameState, index: NationProvinceIndex): void {
+function runAiDecisions(
+  state: ImperiumGameState,
+  index: NationProvinceIndex,
+  provincesByOwnerArg?: Map<string, ProvinceState[]>,
+  allResourceSummariesArg?: Map<string, NationResourceSummary>,
+): void {
   const { byId } = getWorldMap();
+  const provincesByOwner = provincesByOwnerArg ?? buildProvincesByOwner(state);
+  const allResourceSummaries = allResourceSummariesArg ?? buildAllNationResourceSummaries(state);
   const activeNations = Object.values(state.nations).filter(
     (n) => !n.eliminated && !isHumanNation(state, n.id),
   );
@@ -3740,18 +3777,30 @@ function runAiDecisions(state: ImperiumGameState, index: NationProvinceIndex): v
 
     // Strategic Resource Trade Import for AI lacking Iron or Oil!
     if (myWars.length === 0 && ai.treasury > 1400 && (state.turn + ai.id.charCodeAt(0)) % 7 === 0) {
-      const aiRes = getNationResourceSummary(state, ai.id);
+      const aiRes = allResourceSummaries.get(ai.id) ?? getNationResourceSummary(state, ai.id);
       const needed: ('oil' | 'iron' | 'uranium') | null =
         aiRes.effective.oil === 0 ? 'oil' : aiRes.effective.iron === 0 ? 'iron' : null;
       if (needed) {
-        const partner = activeNations.find(
-          (o) =>
-            o.id !== ai.id &&
-            !o.eliminated &&
-            getRelation(state, ai.id, o.id).score >= 0 &&
-            getNationResourceSummary(state, o.id).effective[needed] >= 2,
-        );
-        if (partner) proposeResourceTrade(state, ai.id, partner.id, needed);
+        const partner = activeNations.find((o) => {
+          if (o.id === ai.id || o.eliminated) return false;
+          if (getRelation(state, ai.id, o.id).score < 0) return false;
+          const oRes = allResourceSummaries.get(o.id);
+          return (oRes ? oRes.effective[needed] : 0) >= 2;
+        });
+        if (partner) {
+          const tradeRes = proposeResourceTrade(state, ai.id, partner.id, needed);
+          if (tradeRes.ok) {
+            const pRes = allResourceSummaries.get(partner.id);
+            if (pRes) {
+              pRes.exported[needed]++;
+              pRes.effective[needed] = Math.max(0, pRes.effective[needed] - 1);
+            }
+            if (!aiRes.isBlockaded) {
+              aiRes.imported[needed]++;
+              aiRes.effective[needed]++;
+            }
+          }
+        }
       }
     }
 
@@ -4246,7 +4295,12 @@ function runAiDecisions(state: ImperiumGameState, index: NationProvinceIndex): v
             if (other.id === ai.id || other.id === tid || other.vassalOf === tid) continue;
             if (areAtWar(state, other.id, tid)) continue;
             const oRel = getRelation(state, other.id, tid);
-            if (!oRel.allied && oRel.truceUntilTurn <= state.turn && oRel.score < 10 && areNeighbors(state, other.id, tid)) {
+            if (
+              !oRel.allied &&
+              oRel.truceUntilTurn <= state.turn &&
+              oRel.score < 10 &&
+              areNeighbors(state, other.id, tid, provincesByOwner)
+            ) {
               coalPartners.push(other.id);
               if (coalPartners.length >= 2) break;
             }
@@ -4417,11 +4471,13 @@ export function advanceTurn(state: ImperiumGameState): {
   }
   state.armyRoutes = remainingRoutes;
 
-  // 1. Pre-index provinces once & run Grand Strategy AI v4.0 Decisions
+  // 1. Pre-index provinces & resource summaries once & run Grand Strategy AI v4.0 Decisions
   const preWarIds = new Set(state.wars.map((w) => w.id));
   const preWarMap = new Map(state.wars.map((w) => [w.id, w]));
   const preIndex = buildNationProvinceIndex(state);
-  runAiDecisions(state, preIndex);
+  const preByOwner = buildProvincesByOwner(state);
+  const allResourceSummaries = buildAllNationResourceSummaries(state);
+  runAiDecisions(state, preIndex, preByOwner, allResourceSummaries);
 
   // Emit diplomatic visual pulses for AI wars declared or peace treaties signed this turn!
   const postAiWarIds = new Set(state.wars.map((w) => w.id));
@@ -4712,7 +4768,12 @@ export function advanceTurn(state: ImperiumGameState): {
     const attIdeoCombat = getNationIdeology(attacker).combatMult;
     const attFocusCombat = 1 + getFocusModifiers(attacker).combatBonus;
     const attCmdDebuff = (attacker.commandWeakenedUntilTurn ?? 0) >= state.turn ? 0.86 : 1.0;
-    const attResCombat = getNationResourceSummary(state, attacker.id).combatMult;
+    let attResSummary = allResourceSummaries.get(attacker.id);
+    if (!attResSummary) {
+      attResSummary = getNationResourceSummary(state, attacker.id);
+      allResourceSummaries.set(attacker.id, attResSummary);
+    }
+    const attResCombat = attResSummary.combatMult;
     const attPowerMult =
       attTech * attGen * attLaw * attIron * attExh * attDocMult * navalMult * attAiBonus.combat * attIdeoCombat * attFocusCombat * attCmdDebuff * attResCombat * (1 - attSupplyPenalty);
 
@@ -4762,10 +4823,15 @@ export function advanceTurn(state: ImperiumGameState): {
         const origin = state.provinces[ord.fromId];
         if (origin && origin.controllerId === ord.nationId) origin.armies += attRemaining;
         else repatriateTroopsToHome(state, ord.nationId, attRemaining);
+        if (!target.isSea) allResourceSummaries.delete(target.ownerId);
       } else {
         target.controllerId = ord.nationId;
         target.armies = attRemaining;
         continueRouteAt(target.id, attRemaining);
+        if (!target.isSea) {
+          if (target.ownerId === defenderId) allResourceSummaries.delete(defenderId);
+          else if (target.ownerId === ord.nationId) allResourceSummaries.delete(ord.nationId);
+        }
       }
     } else {
       attackerWon = false;
@@ -4923,11 +4989,16 @@ export function advanceTurn(state: ImperiumGameState): {
     }
 
   // 3. Economy, Inflation, Manpower, Supply Attrition, Research & Unrest tick
+  let activeRebelCount = 0;
+  for (const n of Object.values(state.nations)) {
+    if (n.isRebel && !n.eliminated) activeRebelCount++;
+  }
   for (const nation of Object.values(state.nations)) {
     if (nation.eliminated) continue;
     const owned = postIndex.owned[nation.id] ?? [];
     if (owned.length === 0) {
       nation.eliminated = true;
+      if (nation.isRebel) activeRebelCount = Math.max(0, activeRebelCount - 1);
       continue;
     }
 
@@ -5073,7 +5144,6 @@ export function advanceTurn(state: ImperiumGameState): {
           (nation.warExhaustion > 48 ? 0.55 : 0) +
           garrisonSuppress;
         p.unrest = clamp(p.unrest + (p.assimilation < 60 ? unrestDelta : -2.6 + garrisonSuppress), 0, 100);
-        const activeRebelCount = Object.values(state.nations).filter((n) => n.isRebel && !n.eliminated).length;
         if (
           p.unrest >= 100 &&
           p.assimilation < 55 &&
@@ -5088,6 +5158,7 @@ export function advanceTurn(state: ImperiumGameState): {
           p.population = Math.max(5000, p.population - Math.round(rebelArmy * 0.4));
           const cityName = geo?.nameTr ?? p.id;
           const rebelId = `REB_${p.id.replace(/[^a-zA-Z0-9]/g, '_')}`;
+          const wasActiveRebel = Boolean(state.nations[rebelId] && !state.nations[rebelId].eliminated);
           if (!state.nations[rebelId]) {
             state.nations[rebelId] = {
               id: rebelId,
@@ -5132,6 +5203,7 @@ export function advanceTurn(state: ImperiumGameState): {
           } else {
             state.nations[rebelId].eliminated = false;
           }
+          if (!wasActiveRebel) activeRebelCount++;
           p.ownerId = rebelId;
           p.controllerId = rebelId;
           p.coreOwnerId = rebelId;
@@ -5177,6 +5249,7 @@ export function advanceTurn(state: ImperiumGameState): {
 
   // 6. Final Occupation Integrity Sweep & Proactive AI Diplomatic Offers (ALL Human Players!)
   cleanupInvalidOccupations(state);
+  const finalIndex = buildNationProvinceIndex(state);
   state.activeEvent = null;
 
   // Prune expired or invalid incoming offers
@@ -5240,8 +5313,8 @@ export function advanceTurn(state: ImperiumGameState): {
         const warTurns = state.turn - w.startedTurn;
 
         // A1. AI IS WINNING -> Demands occupied cities from the player (NO MORE WHITE PEACE ONLY!)
-        const playerCitiesOccupiedByAi = Object.values(state.provinces).filter(
-          (p) => p.ownerId === hId && p.controllerId === enemyId,
+        const playerCitiesOccupiedByAi = (finalIndex.owned[hId] ?? []).filter(
+          (p) => p.controllerId === enemyId,
         );
         if (
           playerCitiesOccupiedByAi.length > 0 &&
@@ -5285,8 +5358,8 @@ export function advanceTurn(state: ImperiumGameState): {
 
         // A2. HUMAN IS WINNING (or exhausted stalemate) -> War-weary AI offers peace/concessions!
         if ((pScore >= 20 || (enemy.warExhaustion >= 36 && pScore >= 0) || (warTurns >= 8 && pScore >= 8)) && Math.random() < 0.35) {
-          const occupied = Object.values(state.provinces).filter(
-            (p) => p.ownerId === enemyId && p.controllerId === hId,
+          const occupied = (finalIndex.owned[enemyId] ?? []).filter(
+            (p) => p.controllerId === hId,
           );
           const offeredCities: string[] = [];
           let budget = Math.max(0, Math.round(pScore + enemy.warExhaustion * 0.35));
@@ -5381,9 +5454,9 @@ export function advanceTurn(state: ImperiumGameState): {
   // Record live Player Ledger data point for LedgerModal interactive charts!
   const pl = state.nations[state.playerNationId];
   if (pl && !pl.eliminated) {
-    const pFin = calculateNationFinances(state, pl.id);
-    const pProvs = getNationProvinces(state, pl.id).length;
-    const pArmies = getNationTotalArmy(state, pl.id);
+    const pFin = calculateNationFinances(state, pl.id, finalIndex);
+    const pProvs = (finalIndex.owned[pl.id] ?? []).length;
+    const pArmies = finalIndex.armies[pl.id] ?? 0;
     state.playerLedger = state.playerLedger ?? [];
     state.playerLedger.push({
       turn: state.turn,

@@ -28,25 +28,24 @@ import { GreatPowersModal } from './components/GreatPowersModal';
 import { HotkeysModal } from './components/HotkeysModal';
 import { LedgerModal } from './components/LedgerModal';
 import { Minimap } from './components/Minimap';
-import { NationFlag } from './components/NationFlag';
 import { PeaceMapOverlay } from './components/PeaceMapOverlay';
 import { ProvincePanel } from './components/ProvincePanel';
 import { RightStatusDock } from './components/RightStatusDock';
 import { ScenarioLobby } from './components/ScenarioLobby';
-import { TimelapseModal } from './components/TimelapseModal';
+import { disposeTimelapseCache, TimelapseModal } from './components/TimelapseModal';
 import { TopBar } from './components/TopBar';
 import { WorldConquestModal } from './components/WorldConquestModal';
 import {
   advanceTurn,
-  canSeeProvinceArmy,
   createNewCampaign,
   findNearestSeaZone,
   getCoalitionAlliesAgainst,
   getNationProvinces,
+  getVisibleArmyProvinceIds,
   resolveHistoricalEvent,
 } from './engine';
 import { createCustomCampaign } from './expansionEngine';
-import { renderWorldMap, screenToWorld, type MapCamera } from './mapRenderer';
+import { disposeWorldMapCache, renderWorldMap, screenToWorld, type MapCamera } from './mapRenderer';
 import { applyHumanAction } from './multiplayer/applyAction';
 import { ImperiumMpClient } from './multiplayer/client';
 import type {
@@ -55,7 +54,12 @@ import type {
   ImperiumRoomInfo,
   PublicRoomListing,
 } from './multiplayer/protocol';
-import { loadImperiumSave, saveCampaignToSlot, saveImperiumGlobal } from './save';
+import {
+  addImperiumPlayTime,
+  loadImperiumSave,
+  saveCampaignToSlot,
+  saveImperiumGlobal,
+} from './save';
 import type {
   AdvisorRole,
   AiAggression,
@@ -111,9 +115,36 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
   const [mpTurnSecondsLeft, setMpTurnSecondsLeft] = useState<number | null>(null);
   const mpTurnSecRef = useRef<number | null>(null);
   const mpSyncThrottleRef = useRef<number | null>(null);
+  const mpLastSyncedVersionRef = useRef<number>(-1);
   const mpPendingToastRef = useRef<{ nationId: string; text: string; tone: 'ok' | 'err' | 'war' } | null>(null);
   const modeRef = useRef<'lobby' | 'playing'>('lobby');
   modeRef.current = mode;
+
+  // Lightweight RAM-only play-time accumulator (flushed ONLY on turn end, manual save, hidden/pagehide, unmount)
+  const pendingPlayTimeRef = useRef<number>(0);
+  const playSessionStartMsRef = useRef<number | null>(null);
+
+  const accumulatePlayTime = useCallback(() => {
+    const startMs = playSessionStartMsRef.current;
+    if (startMs !== null) {
+      const elapsedSec = Math.max(0, (Date.now() - startMs) * 0.001);
+      pendingPlayTimeRef.current += elapsedSec;
+      playSessionStartMsRef.current =
+        modeRef.current === 'playing' && !document.hidden ? Date.now() : null;
+    }
+  }, []);
+
+  const consumePendingPlayTime = useCallback((): number => {
+    accumulatePlayTime();
+    const whole = Math.floor(pendingPlayTimeRef.current);
+    if (whole > 0) pendingPlayTimeRef.current -= whole;
+    return whole;
+  }, [accumulatePlayTime]);
+
+  const flushPendingPlayTime = useCallback(() => {
+    const secs = consumePendingPlayTime();
+    if (secs > 0) addImperiumPlayTime(secs);
+  }, [consumePendingPlayTime]);
 
   const [mapMode, setMapMode] = useState<MapMode>('political');
   const mapModeRef = useRef<MapMode>('political');
@@ -123,9 +154,9 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
   const selectedProvRef = useRef<string | null>(null);
   selectedProvRef.current = selectedProvId;
 
-  // Zero-re-render hover refs
+  // Zero-re-render hover refs (direct DOM manipulation — zero React re-renders on mousemove!)
   const hoveredProvRef = useRef<string | null>(null);
-  const [hoveredProvId, setHoveredProvId] = useState<string | null>(null);
+  const hoverVisCacheRef = useRef<{ key: string; set: Set<string> }>({ key: '', set: new Set() });
   const hoverWrapRef = useRef<HTMLDivElement | null>(null);
   const hoverDotRef = useRef<HTMLSpanElement | null>(null);
   const hoverNameRef = useRef<HTMLSpanElement | null>(null);
@@ -149,12 +180,35 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
     }
     const owner = st.nations[p.ownerId];
     wrap.style.display = 'flex';
-    if (hoverDotRef.current) hoverDotRef.current.style.backgroundColor = owner?.color ?? '#94a3b8';
+    if (hoverDotRef.current) {
+      hoverDotRef.current.style.display = g.isSea ? 'none' : 'inline-block';
+      hoverDotRef.current.style.backgroundColor = owner?.color ?? '#94a3b8';
+    }
     if (hoverNameRef.current) hoverNameRef.current.textContent = g.nameTr;
-    if (hoverOwnerRef.current) hoverOwnerRef.current.textContent = `(${owner?.name ?? p.ownerId})`;
+    if (hoverOwnerRef.current) {
+      hoverOwnerRef.current.textContent = g.isSea
+        ? '(Deniz Bölgesi)'
+        : `(${owner?.name ?? p.ownerId})`;
+    }
     if (hoverArmyRef.current) {
-      hoverArmyRef.current.style.display = p.armies > 0 ? 'inline-flex' : 'none';
-      hoverArmyRef.current.textContent = p.armies > 0 ? `⚔ ${p.armies.toLocaleString('tr-TR')}` : '';
+      if (p.armies > 0) {
+        let canSee = p.controllerId === st.playerNationId;
+        if (!canSee) {
+          const visKey = `${st.scenarioId}|${st.playerNationId}|T${st.turn}|V${versionRef.current}`;
+          if (hoverVisCacheRef.current.key !== visKey) {
+            hoverVisCacheRef.current = {
+              key: visKey,
+              set: getVisibleArmyProvinceIds(st, st.playerNationId),
+            };
+          }
+          canSee = hoverVisCacheRef.current.set.has(hitId);
+        }
+        hoverArmyRef.current.style.display = 'inline-flex';
+        hoverArmyRef.current.textContent = `⚔ ${canSee ? p.armies.toLocaleString('tr-TR') : '?'}`;
+      } else {
+        hoverArmyRef.current.style.display = 'none';
+        hoverArmyRef.current.textContent = '';
+      }
     }
   }, []);
 
@@ -324,6 +378,8 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
     (delta?: { turns?: number; warsWon?: number; annexed?: number; formed?: boolean; allied?: boolean }) => {
       const st = stateRef.current;
       const g = loadImperiumSave();
+      const pendingSecs = consumePendingPlayTime();
+      if (pendingSecs > 0) g.totalPlayTimeSeconds += pendingSecs;
       if (delta?.turns) g.totalTurnsPlayed += delta.turns;
       if (delta?.warsWon) g.totalWarsWon += delta.warsWon;
       if (delta?.annexed) g.totalProvincesConquered += delta.annexed;
@@ -350,7 +406,7 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
       saveImperiumGlobal(g);
       setSaveData(g);
     },
-    [],
+    [consumePendingPlayTime],
   );
 
   const focusCameraOnNation = useCallback((nationId: string, zoom = 1.45) => {
@@ -394,7 +450,7 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
     imperiumAudio.setWarMode(inWar);
   }, []);
 
-  // Coalesced Host sync: prevents 20-40x/sec slider drags from spamming multi-MB WS frames
+  // Coalesced Host sync: prevents slider drags & rapid actions from spamming multi-MB WS frames
   const scheduleHostSync = useCallback(
     (
       immediate: boolean,
@@ -415,13 +471,16 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
         if (!curSt || !curRoom || curRoom.hostId !== mpPlayerIdRef.current) return;
         const t = mpPendingToastRef.current;
         mpPendingToastRef.current = null;
+        // Skip redundant broadcast if no state version changed and no toast needs delivery
+        if (!t && mpLastSyncedVersionRef.current === versionRef.current) return;
+        mpLastSyncedVersionRef.current = versionRef.current;
         mpClientRef.current?.syncState({ state: curSt, toastForNation: t });
       };
 
       if (immediate) {
         flush();
       } else if (mpSyncThrottleRef.current === null) {
-        mpSyncThrottleRef.current = window.setTimeout(flush, 150);
+        mpSyncThrottleRef.current = window.setTimeout(flush, 260);
       }
     },
     [],
@@ -460,8 +519,10 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
 
     setMoveFromProvId(null);
     syncGlobalStats({ turns: 1 });
+    bump();
 
     if (room && room.hostId === mpPlayerIdRef.current) {
+      mpLastSyncedVersionRef.current = versionRef.current;
       mpClientRef.current?.syncState({
         state: st,
         visualEvents,
@@ -474,8 +535,6 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
         setMpTurnSecondsLeft(room.turnTimerSec);
       }
     }
-
-    bump();
   }, [bump, startTurnPlayback, syncGlobalStats, syncWarMusic]);
 
   // Connect to /ws/imperium when opening Multiplayer tab
@@ -551,9 +610,40 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
       onSyncState: ({ room, state: synced, visualEvents, battles, turnResolved, toastForNation }) => {
         mpRoomRef.current = room;
         setMpRoom(room);
+        const prev = stateRef.current;
         const me = room.players.find((p) => p.id === mpPlayerIdRef.current);
-        const myNationId = me?.nationId || stateRef.current?.playerNationId || synced.playerNationId;
+        const myNationId = me?.nationId || prev?.playerNationId || synced.playerNationId;
         synced.playerNationId = myNationId;
+
+        // Preserve & incrementally append guest timelapse history when host strips bulky history blobs!
+        if (prev && prev.scenarioId === synced.scenarioId) {
+          if (!synced.historyInitialOwners && prev.historyInitialOwners) {
+            synced.historyInitialOwners = prev.historyInitialOwners;
+            synced.historyInitialTurn = prev.historyInitialTurn;
+            synced.historyInitialYear = prev.historyInitialYear;
+          }
+          if ((!synced.historySnapshots || synced.historySnapshots.length === 0) && prev.historySnapshots?.length) {
+            synced.historySnapshots = prev.historySnapshots;
+          }
+          if (!synced.historyDeltas && prev.historyDeltas) {
+            synced.historyDeltas = prev.historyDeltas;
+          } else if (
+            turnResolved &&
+            synced.historyDeltas &&
+            synced.historyDeltas.length === 1 &&
+            prev.historyDeltas &&
+            prev.historyDeltas.length > 0
+          ) {
+            const incoming = synced.historyDeltas[0];
+            const prevLast = prev.historyDeltas[prev.historyDeltas.length - 1];
+            if (incoming.turn > prevLast.turn) {
+              synced.historyDeltas = [...prev.historyDeltas, incoming];
+            } else {
+              synced.historyDeltas = prev.historyDeltas;
+            }
+          }
+        }
+
         stateRef.current = synced;
         syncWarMusic(synced);
 
@@ -596,11 +686,11 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
           action.kind === 'purchase_province' ||
           action.kind === 'call_ally' ||
           action.kind === 'respond_offer';
+        bump();
         scheduleHostSync(
           urgent || Boolean(res.message),
           res.message ? { nationId, text: res.message, tone: res.tone } : null,
         );
-        bump();
       },
       onAllReady: () => {
         const room = mpRoomRef.current;
@@ -650,15 +740,16 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
       onPromotedHost: () => {
         const st = stateRef.current;
         const room = mpRoomRef.current;
+        bump();
         if (st && room && room.inGame) {
           st.humanNationIds = room.players
             .filter((p) => p.connected && p.nationId)
             .map((p) => p.nationId);
           // Immediately re-broadcast authoritative state so all peers stay synchronized!
+          mpLastSyncedVersionRef.current = versionRef.current;
           mpClientRef.current?.syncState({ state: st });
         }
         showToast('Yeni Oda Sahibi (Host) sensin — bağlantı devralındı!', 'ok');
-        bump();
       },
       onChat: (msg) => {
         setMpChatMessages((prev) => [...prev.slice(-49), msg]);
@@ -797,6 +888,7 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
           });
         }
         if (res.message) showToast(res.message, res.tone);
+        bump();
         if (isMp && isHost) {
           const urgent =
             action.kind === 'declare_war' ||
@@ -809,7 +901,6 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
             action.kind === 'respond_offer';
           scheduleHostSync(urgent);
         }
-        bump();
       } else if (res.message) {
         showToast(res.message, 'err');
       }
@@ -916,6 +1007,7 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
   );
 
   const handleBackToLobby = useCallback(() => {
+    flushPendingPlayTime();
     imperiumAudio.stopMusic();
     setAutoTurn(false);
     setChatOpen(false);
@@ -926,28 +1018,51 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
     }
     setMode('lobby');
     setSaveData(loadImperiumSave());
-  }, []);
+  }, [flushPendingPlayTime]);
 
-  // Cleanup music, timers & WS on unmount
+  // Cleanup music, timers, WS, play-time & offscreen map caches on unmount
   useEffect(() => {
     return () => {
+      flushPendingPlayTime();
       imperiumAudio.stopMusic();
       mpClientRef.current?.disconnect();
+      disposeWorldMapCache();
+      disposeTimelapseCache();
       if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
       if (mpSyncThrottleRef.current !== null) window.clearTimeout(mpSyncThrottleRef.current);
     };
-  }, []);
+  }, [flushPendingPlayTime]);
 
-  // Track play time every 10s
+  // RAM-only play-time tracking: flush ONLY on visibilitychange (document.hidden), pagehide, turn end, save, or unmount!
   useEffect(() => {
-    if (mode !== 'playing') return;
-    const id = window.setInterval(() => {
-      const g = loadImperiumSave();
-      g.totalPlayTimeSeconds += 10;
-      saveImperiumGlobal(g);
-    }, 10000);
-    return () => window.clearInterval(id);
-  }, [mode]);
+    if (mode !== 'playing') {
+      playSessionStartMsRef.current = null;
+      return;
+    }
+    playSessionStartMsRef.current = document.hidden ? null : Date.now();
+
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        flushPendingPlayTime();
+        playSessionStartMsRef.current = null;
+      } else if (modeRef.current === 'playing') {
+        playSessionStartMsRef.current = Date.now();
+      }
+    };
+    const onPageHide = () => {
+      flushPendingPlayTime();
+      playSessionStartMsRef.current = null;
+    };
+
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      flushPendingPlayTime();
+      playSessionStartMsRef.current = null;
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('pagehide', onPageHide);
+    };
+  }, [mode, flushPendingPlayTime]);
 
   const handleToggleTurnReady = useCallback(() => {
     const room = mpRoomRef.current;
@@ -1271,7 +1386,6 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
     const hit = hitTestProvince(wx, wy)?.id ?? null;
     if (hit !== hoveredProvRef.current) {
       hoveredProvRef.current = hit;
-      setHoveredProvId(hit);
       dirtyRef.current = true;
       updateHoverBadge(hit);
     }
@@ -1447,7 +1561,7 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
   const handleSaveToSlot = (slotId: 1 | 2 | 3) => {
     const st = stateRef.current;
     if (!st) return;
-    const { save: updated, ok } = saveCampaignToSlot(slotId, st);
+    const { save: updated, ok } = saveCampaignToSlot(slotId, st, consumePendingPlayTime());
     setSaveData(updated);
     if (ok) {
       imperiumAudio.playCoin();
@@ -1571,7 +1685,6 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
             dragRef.current.active = false;
             if (hoveredProvRef.current !== null) {
               hoveredProvRef.current = null;
-              setHoveredProvId(null);
               dirtyRef.current = true;
               updateHoverBadge(null);
             }
@@ -1907,6 +2020,7 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
         {/* Top-Right Collapsible Dock (Wars / Routes / News) */}
         <RightStatusDock
           state={state}
+          stateVersion={version}
           onOpenPeace={(warId) => setPeaceWarId(warId)}
           onFocusProvince={(provId) => {
             const g = byId[provId];
@@ -1918,34 +2032,11 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
           }}
         />
 
-        {/* Smart Map Hover Tooltip */}
-        {hoveredProvId && state.provinces[hoveredProvId] && !pendingMoveDraft && !pendingRecruitDraft && !pendingInvestDraft && (() => {
-          const hp = state.provinces[hoveredProvId];
-          const hg = byId[hoveredProvId];
-          const ho = state.nations[hp.ownerId];
-          const canSee = hp.controllerId === state.playerNationId || canSeeProvinceArmy(state, state.playerNationId, hoveredProvId);
-          return hg ? (
-            <div className="pointer-events-none absolute bottom-5 left-1/2 z-20 hidden -translate-x-1/2 items-center gap-2 rounded-full border border-white/[0.08] bg-[#131B2E]/92 px-3.5 py-1 text-[11px] text-slate-100 shadow-lg backdrop-blur-md md:flex">
-              {!hg.isSea && <NationFlag nationId={hp.ownerId} color={ho?.color ?? '#64748b'} name={ho?.name} size="xs" />}
-              <span className="font-semibold text-white">{hg.nameTr}</span>
-              <span className="text-slate-600">•</span>
-              <span className="text-slate-300">{hg.isSea ? 'Deniz Bölgesi' : ho?.name ?? hp.ownerId}</span>
-              {hp.armies > 0 && (
-                <>
-                  <span className="text-slate-600">•</span>
-                  <span className="font-mono font-semibold text-[#D4A351] tabular-nums">
-                    ⚔ {canSee ? hp.armies.toLocaleString('tr-TR') : '?'}
-                  </span>
-                </>
-              )}
-            </div>
-          ) : null;
-        })()}
-
         {/* Selected Province Compact Floating Card (Bottom-Left) */}
         {selectedProvId && state.provinces[selectedProvId] && (
           <ProvincePanel
             state={state}
+            stateVersion={version}
             provinceId={selectedProvId}
             offsetRight={Boolean(countryInfoNationId)}
             moveFromProvId={moveFromProvId}
@@ -2192,6 +2283,7 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
       {ledgerOpen && (
         <LedgerModal
           state={state}
+          stateVersion={version}
           onSelectNation={(nid) => {
             setCountryInfoNationId(nid);
             focusCameraOnNation(nid, 1.85);
@@ -2251,6 +2343,7 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
       {countryInfoNationId && state.nations[countryInfoNationId] && (
         <CountryInfoModal
           state={state}
+          stateVersion={version}
           nationId={countryInfoNationId}
           onOpenEmpire={(tab) => {
             setEmpireInitialTab(tab ?? 'economy');
@@ -2389,6 +2482,7 @@ export const ImperiumGame: React.FC<GameComponentProps> = () => {
       {empireModalOpen && (
         <EmpireModal
           state={state}
+          stateVersion={version}
           initialTab={empireInitialTab}
           onUpdateSliders={(taxRate, researchRate, investRate, antiInflationRate) =>
             dispatchAction({ kind: 'sliders', taxRate, researchRate, investRate, antiInflationRate })

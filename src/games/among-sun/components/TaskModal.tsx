@@ -1,4 +1,4 @@
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { amongAudio } from '../audio';
 import type { ActiveSabotage, TaskInstance } from '../types';
 import {
@@ -103,8 +103,18 @@ export const TaskModal: React.FC<TaskModalProps> = ({
 }) => {
   const [doneBanner, setDoneBanner] = useState(false);
   const doneRef = useRef(false);
+  const finishTimerRef = useRef<number | null>(null);
   const cbRef = useRef({ onCompleteTask, onFixSabotagePanel, onClose });
   cbRef.current = { onCompleteTask, onFixSabotagePanel, onClose };
+
+  useEffect(() => {
+    return () => {
+      if (finishTimerRef.current !== null) {
+        window.clearTimeout(finishTimerRef.current);
+        finishTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const taskId = task?.id;
 
@@ -113,7 +123,9 @@ export const TaskModal: React.FC<TaskModalProps> = ({
     doneRef.current = true;
     setDoneBanner(true);
     amongAudio.playTaskComplete();
-    window.setTimeout(() => {
+    if (finishTimerRef.current !== null) window.clearTimeout(finishTimerRef.current);
+    finishTimerRef.current = window.setTimeout(() => {
+      finishTimerRef.current = null;
       cbRef.current.onCompleteTask(taskId);
       cbRef.current.onClose();
     }, 650);
@@ -124,7 +136,9 @@ export const TaskModal: React.FC<TaskModalProps> = ({
     doneRef.current = true;
     setDoneBanner(true);
     amongAudio.playTaskComplete();
-    window.setTimeout(() => {
+    if (finishTimerRef.current !== null) window.clearTimeout(finishTimerRef.current);
+    finishTimerRef.current = window.setTimeout(() => {
+      finishTimerRef.current = null;
       cbRef.current.onFixSabotagePanel(sabotagePanelId);
       cbRef.current.onClose();
     }, 650);

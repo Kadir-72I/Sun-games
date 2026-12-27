@@ -1,4 +1,5 @@
 import { BRAWLERS } from './data';
+import { getGlowSprite, getRespawnBeamSprite } from './mapArt';
 import type { BrawlerId, FighterEntity, TurretEntity } from './types';
 
 export interface BrawlerDrawOpts {
@@ -77,14 +78,17 @@ function drawMuzzleFlash(
   const r = 6 + recoil * 11;
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
-  const g = ctx.createRadialGradient(x, y, 1, x, y, r);
-  g.addColorStop(0, coreCol);
-  g.addColorStop(0.5, outerCol);
-  g.addColorStop(1, 'rgba(255,255,255,0)');
-  ctx.fillStyle = g;
-  ctx.beginPath();
-  ctx.arc(x, y, r, 0, Math.PI * 2);
-  ctx.fill();
+  const flashGlow = getGlowSprite(outerCol, 48);
+  if (flashGlow) {
+    ctx.drawImage(flashGlow, x - r, y - r, r * 2, r * 2);
+  } else {
+    ctx.fillStyle = outerCol;
+    ctx.globalAlpha = 0.45;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
 
   // Sharp arcade flash spikes
   ctx.fillStyle = coreCol;
@@ -509,15 +513,13 @@ export function drawStylizedBrawler(
   // Respawn golden light beam
   if ((opts?.respawnBeam ?? 0) > 0) {
     const beamA = Math.min(1, (opts!.respawnBeam ?? 0) * 1.4);
-    ctx.save();
-    ctx.globalAlpha = beamA * 0.55;
-    const bg = ctx.createLinearGradient(x, y - 130, x, y + 18);
-    bg.addColorStop(0, 'rgba(254, 240, 138, 0)');
-    bg.addColorStop(0.65, 'rgba(250, 204, 21, 0.72)');
-    bg.addColorStop(1, 'rgba(255, 255, 255, 0.92)');
-    ctx.fillStyle = bg;
-    ctx.fillRect(x - 20 * scale, y - 130 * scale, 40 * scale, 148 * scale);
-    ctx.restore();
+    const beamSprite = getRespawnBeamSprite();
+    if (beamSprite) {
+      ctx.save();
+      ctx.globalAlpha = beamA * 0.55;
+      ctx.drawImage(beamSprite, x - 20 * scale, y - 130 * scale, 40 * scale, 148 * scale);
+      ctx.restore();
+    }
   }
 
   // Move to body anchor with jumpZ elevation & gentle tilt
@@ -540,17 +542,14 @@ export function drawStylizedBrawler(
 
   // Active Hypercharge electric purple aura behind character
   if (hyper) {
-    ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
-    const hg = ctx.createRadialGradient(0, -14, 4, 0, -14, 34);
-    hg.addColorStop(0, 'rgba(240, 171, 252, 0.72)');
-    hg.addColorStop(0.55, 'rgba(192, 38, 211, 0.35)');
-    hg.addColorStop(1, 'rgba(192, 38, 211, 0)');
-    ctx.fillStyle = hg;
-    ctx.beginPath();
-    ctx.arc(0, -14, 34, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
+    const hyperGlow = getGlowSprite('#e879f9', 64);
+    if (hyperGlow) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = 0.85;
+      ctx.drawImage(hyperGlow, -34, -48, 68, 68);
+      ctx.restore();
+    }
   }
 
   // If aiming UP, draw weapon BEHIND torso for authentic 2.5D depth
@@ -876,10 +875,13 @@ export function drawStylizedBrawler(
     const ex = faceShiftX;
     const ey = headY + 0.6 + faceShiftY;
     if (brawlerId === 'phantom') {
-      // Glowing neon-green assassin eyes inside shadow hood!
+      // Glowing neon-green assassin eyes inside shadow hood (cached glow sprite, zero shadowBlur!)
+      const eyeGlow = getGlowSprite('#22c55e', 32);
+      if (eyeGlow) {
+        ctx.drawImage(eyeGlow, ex - 10.5, ey - 5.5, 13, 11);
+        ctx.drawImage(eyeGlow, ex - 2.5, ey - 5.5, 13, 11);
+      }
       ctx.fillStyle = '#4ade80';
-      ctx.shadowColor = '#22c55e';
-      ctx.shadowBlur = 7;
       ctx.beginPath();
       ctx.moveTo(ex - 6.2, ey - 1.8);
       ctx.lineTo(ex - 1.6, ey - 0.2);
@@ -890,7 +892,6 @@ export function drawStylizedBrawler(
       ctx.lineTo(ex + 5.2, ey + 1.4);
       ctx.closePath();
       ctx.fill();
-      ctx.shadowBlur = 0;
       // Black cloth face mask below eyes
       ctx.fillStyle = '#1f2937';
       ctx.beginPath();

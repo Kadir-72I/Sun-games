@@ -1,7 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowRight, Coins, Gem, Gift, Sparkles, TrendingUp } from 'lucide-react';
+import { getRecommended2dDpr } from '../../../engine/gpuPerf';
 import { brawlAudio } from '../audio';
 import { BRAWLERS, RARITY_META, scaleStatByLevel, STARR_DROP_META } from '../data';
+import { getGlowSprite } from '../mapArt';
 import {
   resolveStarrDropReward,
   rollNextStarrDropRarity,
@@ -49,6 +51,8 @@ export const StarrDropModal: React.FC<StarrDropModalProps> = ({ save, onClaimed,
   const [animatedCount, setAnimatedCount] = useState(0);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const viewSizeRef = useRef({ width: 800, height: 600 });
+  const timeoutsRef = useRef<number[]>([]);
   const animStateRef = useRef({
     rarityColor: STARR_DROP_META.rare.color,
     rarityBg: RARITY_BG_DARK.rare,
@@ -59,6 +63,22 @@ export const StarrDropModal: React.FC<StarrDropModalProps> = ({ save, onClaimed,
     shake: 0,
     particles: [] as BurstParticle[],
   });
+
+  const scheduleTimeout = (fn: () => void, ms: number) => {
+    const id = window.setTimeout(() => {
+      timeoutsRef.current = timeoutsRef.current.filter((t) => t !== id);
+      fn();
+    }, ms);
+    timeoutsRef.current.push(id);
+    return id;
+  };
+
+  useEffect(() => {
+    return () => {
+      for (const id of timeoutsRef.current) window.clearTimeout(id);
+      timeoutsRef.current = [];
+    };
+  }, []);
 
   const meta = STARR_DROP_META[rarity];
 
@@ -91,13 +111,17 @@ export const StarrDropModal: React.FC<StarrDropModalProps> = ({ save, onClaimed,
   useEffect(() => {
     if (phase === 'revealed' && reward?.rewardKind === 'brawler') {
       setSilhouetteDone(false);
-      const t = setTimeout(() => {
+      let flashId = 0;
+      const t = window.setTimeout(() => {
         setSilhouetteDone(true);
         setFlashOpacity(0.85);
-        setTimeout(() => setFlashOpacity(0), 260);
+        flashId = window.setTimeout(() => setFlashOpacity(0), 260);
         brawlAudio.playStarrReveal('legendary');
       }, 650);
-      return () => clearTimeout(t);
+      return () => {
+        window.clearTimeout(t);
+        if (flashId) window.clearTimeout(flashId);
+      };
     }
     setSilhouetteDone(true);
   }, [phase, reward]);
@@ -108,6 +132,42 @@ export const StarrDropModal: React.FC<StarrDropModalProps> = ({ save, onClaimed,
     if (!canvas) return;
     let raf = 0;
     let lastTs = performance.now();
+    let dpr = getRecommended2dDpr();
+
+    const syncCanvasSize = (width: number, height: number) => {
+      const vw = Math.max(320, width);
+      const vh = Math.max(240, height);
+      viewSizeRef.current.width = vw;
+      viewSizeRef.current.height = vh;
+      dpr = getRecommended2dDpr();
+      const w = Math.max(320, Math.floor(vw * dpr));
+      const h = Math.max(240, Math.floor(vh * dpr));
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+      }
+    };
+
+    const initialRect = canvas.getBoundingClientRect();
+    syncCanvasSize(initialRect.width || window.innerWidth, initialRect.height || window.innerHeight);
+
+    let ro: ResizeObserver | null = null;
+    const onWinResize = () => {
+      const r = canvas.getBoundingClientRect();
+      syncCanvasSize(r.width || window.innerWidth, r.height || window.innerHeight);
+    };
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver((entries) => {
+        const cr = entries[0]?.contentRect;
+        if (cr) syncCanvasSize(cr.width, cr.height);
+      });
+      ro.observe(canvas);
+    } else {
+      window.addEventListener('resize', onWinResize);
+    }
+
+    let cachedBgGrad: CanvasGradient | null = null;
+    let cachedBgKey = '';
 
     const drawStarPath = (ctx: CanvasRenderingContext2D, cx: number, cy: number, outerR: number, innerR: number) => {
       ctx.beginPath();
@@ -124,27 +184,22 @@ export const StarrDropModal: React.FC<StarrDropModalProps> = ({ save, onClaimed,
 
     const loop = (now: number) => {
       raf = requestAnimationFrame(loop);
+      if (document.hidden) {
+        lastTs = now;
+        return;
+      }
       const dt = Math.min(0.05, (now - lastTs) / 1000);
       lastTs = now;
       const t = now * 0.001;
       const st = animStateRef.current;
 
-      const rect = canvas.getBoundingClientRect();
-      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-      const w = Math.max(320, Math.floor(rect.width * dpr));
-      const h = Math.max(240, Math.floor(rect.height * dpr));
-      if (canvas.width !== w || canvas.height !== h) {
-        canvas.width = w;
-        canvas.height = h;
-      }
-
+      const vw = viewSizeRef.current.width;
+      const vh = viewSizeRef.current.height;
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
 
       ctx.save();
       ctx.scale(dpr, dpr);
-      const vw = rect.width;
-      const vh = rect.height;
       const cx = vw * 0.5;
       const cy = st.phase === 'revealed' ? vh * 0.44 : vh * 0.48;
 
@@ -154,12 +209,17 @@ export const StarrDropModal: React.FC<StarrDropModalProps> = ({ save, onClaimed,
       const sy = st.shake > 0.3 ? (Math.random() - 0.5) * st.shake : 0;
       ctx.translate(sx, sy);
 
-      // Rich radial rarity background
-      const bgGrad = ctx.createRadialGradient(cx, cy, 30, cx, cy, Math.max(vw, vh) * 0.78);
-      bgGrad.addColorStop(0, st.rarityColor);
-      bgGrad.addColorStop(0.42, st.rarityBg);
-      bgGrad.addColorStop(1, '#060a1a');
-      ctx.fillStyle = bgGrad;
+      // Rich radial rarity background (cached across frames until size/rarity/phase changes)
+      const bgKey = `${Math.round(vw)}_${Math.round(vh)}_${Math.round(cy)}_${st.rarityColor}_${st.rarityBg}`;
+      if (!cachedBgGrad || cachedBgKey !== bgKey) {
+        const bgGrad = ctx.createRadialGradient(cx, cy, 30, cx, cy, Math.max(vw, vh) * 0.78);
+        bgGrad.addColorStop(0, st.rarityColor);
+        bgGrad.addColorStop(0.42, st.rarityBg);
+        bgGrad.addColorStop(1, '#060a1a');
+        cachedBgGrad = bgGrad;
+        cachedBgKey = bgKey;
+      }
+      ctx.fillStyle = cachedBgGrad;
       ctx.fillRect(-30, -30, vw + 60, vh + 60);
 
       // Rotating Sunburst Rays!
@@ -213,15 +273,22 @@ export const StarrDropModal: React.FC<StarrDropModalProps> = ({ save, onClaimed,
         ctx.rotate(idleTilt + (st.phase === 'exploding' ? Math.sin(t * 55) * 0.16 : 0));
         ctx.scale(scaleX, scaleY);
 
-        // Soft glowing aura halo
-        ctx.shadowColor = st.rarityColor;
-        ctx.shadowBlur = 45;
+        // Soft glowing aura halo (cached radial glow sprite + translucent outer star, zero shadowBlur!)
+        const starGlow = getGlowSprite(st.rarityColor, 128);
+        if (starGlow) {
+          ctx.drawImage(starGlow, -155, -155, 310, 310);
+        }
+        ctx.save();
+        ctx.globalAlpha = 0.32;
+        drawStarPath(ctx, 0, 0, 108, 55);
+        ctx.fillStyle = st.rarityColor;
+        ctx.fill();
+        ctx.restore();
 
         // Outer cartoon black outline + rarity fill
         drawStarPath(ctx, 0, 0, 96, 48);
         ctx.fillStyle = st.rarityColor;
         ctx.fill();
-        ctx.shadowBlur = 0;
         ctx.lineWidth = 10;
         ctx.lineJoin = 'round';
         ctx.strokeStyle = '#0f172a';
@@ -305,13 +372,16 @@ export const StarrDropModal: React.FC<StarrDropModalProps> = ({ save, onClaimed,
     };
 
     raf = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(raf);
+    return () => {
+      cancelAnimationFrame(raf);
+      if (ro) ro.disconnect();
+      else window.removeEventListener('resize', onWinResize);
+    };
   }, []);
 
   const spawnTapBurst = (color: string, count: number, ring = true) => {
-    const canvas = canvasRef.current;
-    const vw = canvas ? canvas.getBoundingClientRect().width : 800;
-    const vh = canvas ? canvas.getBoundingClientRect().height : 600;
+    const vw = viewSizeRef.current.width;
+    const vh = viewSizeRef.current.height;
     const cx = vw * 0.5;
     const cy = vh * 0.48;
     const st = animStateRef.current;
@@ -350,9 +420,8 @@ export const StarrDropModal: React.FC<StarrDropModalProps> = ({ save, onClaimed,
   };
 
   const spawnConfettiExplosion = (mainColor: string) => {
-    const canvas = canvasRef.current;
-    const vw = canvas ? canvas.getBoundingClientRect().width : 800;
-    const vh = canvas ? canvas.getBoundingClientRect().height : 600;
+    const vw = viewSizeRef.current.width;
+    const vh = viewSizeRef.current.height;
     const cx = vw * 0.5;
     const cy = vh * 0.46;
     const st = animStateRef.current;
@@ -425,8 +494,8 @@ export const StarrDropModal: React.FC<StarrDropModalProps> = ({ save, onClaimed,
         st.shake = 30;
         setFlashOpacity(0.55);
         setUpgradedBanner(`${STARR_DROP_META[nextRarity].name}!`);
-        setTimeout(() => setFlashOpacity(0), 220);
-        setTimeout(() => setUpgradedBanner(null), 780);
+        scheduleTimeout(() => setFlashOpacity(0), 220);
+        scheduleTimeout(() => setUpgradedBanner(null), 780);
       }
     } else {
       // Final 4th tap -> Dramatic charge & explode into reward!
@@ -439,13 +508,13 @@ export const StarrDropModal: React.FC<StarrDropModalProps> = ({ save, onClaimed,
       const res = resolveStarrDropReward(save, rarity);
       onClaimed(res.save);
 
-      setTimeout(() => {
+      scheduleTimeout(() => {
         setFlashOpacity(0.95);
         spawnConfettiExplosion(STARR_DROP_META[rarity].color);
         brawlAudio.playStarrReveal(rarity);
         setReward(res);
         setPhase('revealed');
-        setTimeout(() => setFlashOpacity(0), 340);
+        scheduleTimeout(() => setFlashOpacity(0), 340);
       }, 420);
     }
   };

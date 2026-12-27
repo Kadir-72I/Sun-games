@@ -149,7 +149,14 @@ const ROOM_WALL_STRIPE: Record<RoomId, string> = {
   medbay: '#45A39B',
 };
 
+const TWINKLE_STARS = SPACE_STARS.slice(204);
+const STATIC_STARS = SPACE_STARS.slice(0, 204);
+
 let cachedShipCanvas: HTMLCanvasElement | null = null;
+const cachedSpaceBackdrops = new Map<string, HTMLCanvasElement>();
+const cachedGlowSprites = new Map<string, HTMLCanvasElement>();
+const cachedVignetteSprites = new Map<string, HTMLCanvasElement>();
+const cachedFlameSprites = new Map<string, HTMLCanvasElement>();
 
 function inBounds(bounds: ViewportBounds, x: number, y: number, pad = 90): boolean {
   return (
@@ -161,53 +168,161 @@ function inBounds(bounds: ViewportBounds, x: number, y: number, pad = 90): boole
 }
 
 /**
- * LAYER 0: Live animated deep-space nebula, curved sunlit planet horizon & parallax stars.
- * Drawn in screen space behind the thick black-framed transparent-windowed Skeld hull!
+ * Returns a pre-baked offscreen radial glow sprite (cached by key) so 60 FPS paths
+ * blit via drawImage instead of calling ctx.createRadialGradient dozens of times per frame.
  */
-export function drawDynamicSpaceBackdrop(
-  ctx: CanvasRenderingContext2D,
-  width: number,
-  height: number,
-  camX: number,
-  camY: number,
-  simTime: number,
-): void {
+export function getRadialGlowSprite(
+  key: string,
+  stops: [number, string][],
+  size = 128,
+): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  const existing = cachedGlowSprites.get(key);
+  if (existing) return existing;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  const half = size / 2;
+  const grad = ctx.createRadialGradient(half, half, 0, half, half, half);
+  for (let i = 0; i < stops.length; i++) {
+    grad.addColorStop(stops[i][0], stops[i][1]);
+  }
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+
+  if (cachedGlowSprites.size >= 32) {
+    const firstKey = cachedGlowSprites.keys().next().value;
+    if (firstKey !== undefined) cachedGlowSprites.delete(firstKey);
+  }
+  cachedGlowSprites.set(key, canvas);
+  return canvas;
+}
+
+/**
+ * Returns a pre-baked screen-space vignette canvas (transparent center, colored corners)
+ * so crisis & lights-out vignettes never allocate radial gradients at 60 FPS.
+ */
+export function getVignetteSprite(
+  key: string,
+  innerRatio: number,
+  edgeColor: string,
+  size = 256,
+): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  const existing = cachedVignetteSprites.get(key);
+  if (existing) return existing;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  const half = size / 2;
+  const outerR = Math.SQRT2 * half;
+  const grad = ctx.createRadialGradient(half, half, outerR * innerRatio, half, half, outerR);
+  grad.addColorStop(0, 'rgba(0, 0, 0, 0)');
+  grad.addColorStop(1, edgeColor);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+
+  if (cachedVignetteSprites.size >= 8) {
+    const firstKey = cachedVignetteSprites.keys().next().value;
+    if (firstKey !== undefined) cachedVignetteSprites.delete(firstKey);
+  }
+  cachedVignetteSprites.set(key, canvas);
+  return canvas;
+}
+
+function getEngineFlameSprite(kind: 'outer' | 'inner'): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  const existing = cachedFlameSprites.get(kind);
+  if (existing) return existing;
+
+  const w = 64;
+  const h = 40;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  const grad = ctx.createLinearGradient(w, h / 2, 0, h / 2);
+  if (kind === 'outer') {
+    grad.addColorStop(0, 'rgba(251, 146, 60, 0.95)');
+    grad.addColorStop(0.55, 'rgba(245, 158, 11, 0.65)');
+    grad.addColorStop(1, 'rgba(245, 158, 11, 0)');
+  } else {
+    grad.addColorStop(0, 'rgba(255, 255, 255, 0.95)');
+    grad.addColorStop(0.5, 'rgba(56, 189, 248, 0.85)');
+    grad.addColorStop(1, 'rgba(56, 189, 248, 0)');
+  }
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.moveTo(w, 0);
+  ctx.lineTo(0, h / 2);
+  ctx.lineTo(w, h);
+  ctx.closePath();
+  ctx.fill();
+
+  cachedFlameSprites.set(kind, canvas);
+  return canvas;
+}
+
+function getBakedSpaceBackdrop(width: number, height: number): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  const bw = Math.max(1, Math.ceil(width));
+  const bh = Math.max(1, Math.ceil(height));
+  const key = `${bw}x${bh}`;
+  const existing = cachedSpaceBackdrops.get(key);
+  if (existing) return existing;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = bw;
+  canvas.height = bh;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
   const bg = ctx.createRadialGradient(
-    width * 0.55,
-    height * 0.32,
+    bw * 0.55,
+    bh * 0.32,
     40,
-    width * 0.5,
-    height * 0.5,
-    Math.max(width, height) * 0.9,
+    bw * 0.5,
+    bh * 0.5,
+    Math.max(bw, bh) * 0.9,
   );
   bg.addColorStop(0, '#0D1728');
   bg.addColorStop(0.55, '#070B13');
   bg.addColorStop(1, '#04060A');
   ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, width, height);
+  ctx.fillRect(0, 0, bw, bh);
 
-  const neb1X = width * 0.25 - camX * 0.032;
-  const neb1Y = height * 0.24 - camY * 0.032;
-  const neb1 = ctx.createRadialGradient(neb1X, neb1Y, 15, neb1X, neb1Y, width * 0.44);
+  const neb1X = bw * 0.25;
+  const neb1Y = bh * 0.24;
+  const neb1 = ctx.createRadialGradient(neb1X, neb1Y, 15, neb1X, neb1Y, bw * 0.44);
   neb1.addColorStop(0, 'rgba(56, 189, 248, 0.13)');
   neb1.addColorStop(0.55, 'rgba(99, 102, 241, 0.05)');
   neb1.addColorStop(1, 'rgba(0,0,0,0)');
   ctx.fillStyle = neb1;
-  ctx.fillRect(0, 0, width, height);
+  ctx.fillRect(0, 0, bw, bh);
 
-  const neb2X = width * 0.8 - camX * 0.025;
-  const neb2Y = height * 0.74 - camY * 0.025;
-  const neb2 = ctx.createRadialGradient(neb2X, neb2Y, 10, neb2X, neb2Y, width * 0.36);
+  const neb2X = bw * 0.8;
+  const neb2Y = bh * 0.74;
+  const neb2 = ctx.createRadialGradient(neb2X, neb2Y, 10, neb2X, neb2Y, bw * 0.36);
   neb2.addColorStop(0, 'rgba(249, 115, 22, 0.10)');
   neb2.addColorStop(0.6, 'rgba(192, 132, 252, 0.04)');
   neb2.addColorStop(1, 'rgba(0,0,0,0)');
   ctx.fillStyle = neb2;
-  ctx.fillRect(0, 0, width, height);
+  ctx.fillRect(0, 0, bw, bh);
 
   // Curved glowing sunlit planet horizon (seen through Cafeteria, Weapons, Bridge & Shields windows!)
-  const planetX = width * 0.78 - (camX - MAP_WIDTH * 0.5) * 0.04;
-  const planetY = height * 0.28 - (camY - MAP_HEIGHT * 0.5) * 0.04;
-  const planetR = Math.max(105, Math.min(width, height) * 0.22);
+  const planetX = bw * 0.78;
+  const planetY = bh * 0.28;
+  const planetR = Math.max(105, Math.min(bw, bh) * 0.22);
 
   const atmo = ctx.createRadialGradient(
     planetX,
@@ -261,17 +376,56 @@ export function drawDynamicSpaceBackdrop(
   ctx.arc(planetX, planetY, planetR, -Math.PI * 0.92, -Math.PI * 0.08);
   ctx.stroke();
 
-  // Twinkling parallax stars
-  for (const s of SPACE_STARS) {
+  // Pre-baked deep background starfield
+  for (let i = 0; i < STATIC_STARS.length; i++) {
+    const s = STATIC_STARS[i];
+    ctx.fillStyle = s.tint;
+    ctx.globalAlpha = 0.35 + (i % 5) * 0.12;
+    ctx.beginPath();
+    ctx.arc(s.x * bw, s.y * bh, s.r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+
+  if (cachedSpaceBackdrops.size >= 4) {
+    const firstKey = cachedSpaceBackdrops.keys().next().value;
+    if (firstKey !== undefined) cachedSpaceBackdrops.delete(firstKey);
+  }
+  cachedSpaceBackdrops.set(key, canvas);
+  return canvas;
+}
+
+/**
+ * LAYER 0: Pre-baked deep-space nebula & sunlit planet horizon + cheap foreground twinkling stars.
+ * Rebuilds the offscreen backdrop ONLY when viewport dimensions change!
+ */
+export function drawDynamicSpaceBackdrop(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  camX: number,
+  camY: number,
+  simTime: number,
+): void {
+  const backdrop = typeof ctx.drawImage === 'function' ? getBakedSpaceBackdrop(width, height) : null;
+  if (backdrop) {
+    ctx.drawImage(backdrop, 0, 0, width, height);
+  } else {
+    ctx.fillStyle = '#070B13';
+    ctx.fillRect(0, 0, width, height);
+  }
+
+  // Lightweight parallax twinkle overlay for 36 foreground stars (fillRect, zero arc/clip overhead)
+  for (let i = 0; i < TWINKLE_STARS.length; i++) {
+    const s = TWINKLE_STARS[i];
     const sx =
       (((s.x * width - camX * s.depth * 0.18 + simTime * s.depth * 4) % width) + width) % width;
     const sy = (((s.y * height - camY * s.depth * 0.18) % height) + height) % height;
     const a = 0.34 + 0.62 * (0.5 + 0.5 * Math.sin(simTime * 2.2 + s.twinkle));
+    const sz = s.r * 2;
     ctx.fillStyle = s.tint;
     ctx.globalAlpha = a;
-    ctx.beginPath();
-    ctx.arc(sx, sy, s.r, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.fillRect(sx - s.r, sy - s.r, sz, sz);
   }
   ctx.globalAlpha = 1;
 }
@@ -296,6 +450,10 @@ export function getStaticShipCanvas(): HTMLCanvasElement | null {
 
 export function resetStaticShipCache(): void {
   cachedShipCanvas = null;
+  cachedSpaceBackdrops.clear();
+  cachedGlowSprites.clear();
+  cachedVignetteSprites.clear();
+  cachedFlameSprites.clear();
 }
 
 /* =========================================================================
@@ -2970,24 +3128,24 @@ export function drawDynamicShipDetails(
   const t = view.simTime;
   const commsOut = view.commsSabotaged;
 
+  const canDrawImage = typeof ctx.drawImage === 'function';
+
   // 1. Cafeteria Glass-Domed Red Emergency Button Glow
   if (inBounds(bounds, CAFETERIA_TABLE.x, CAFETERIA_TABLE.y, 70)) {
     const pulse = 0.72 + 0.28 * Math.sin(t * 3.8);
     ctx.save();
-    const glow = ctx.createRadialGradient(
-      CAFETERIA_TABLE.x,
-      CAFETERIA_TABLE.y,
-      3,
-      CAFETERIA_TABLE.x,
-      CAFETERIA_TABLE.y,
-      24,
-    );
-    glow.addColorStop(0, `rgba(239, 68, 68, ${(0.34 * pulse).toFixed(2)})`);
-    glow.addColorStop(1, 'rgba(239, 68, 68, 0)');
-    ctx.fillStyle = glow;
-    ctx.beginPath();
-    ctx.arc(CAFETERIA_TABLE.x, CAFETERIA_TABLE.y, 24, 0, Math.PI * 2);
-    ctx.fill();
+    const glowSprite = canDrawImage
+      ? getRadialGlowSprite('cafeteria_red_btn', [
+          [0, 'rgba(239, 68, 68, 1)'],
+          [0.2, 'rgba(239, 68, 68, 0.85)'],
+          [1, 'rgba(239, 68, 68, 0)'],
+        ])
+      : null;
+    if (glowSprite) {
+      ctx.globalAlpha = 0.34 * pulse;
+      ctx.drawImage(glowSprite, CAFETERIA_TABLE.x - 24, CAFETERIA_TABLE.y - 24, 48, 48);
+      ctx.globalAlpha = 1;
+    }
 
     ctx.fillStyle = '#DC2626';
     ctx.strokeStyle = INK;
@@ -3013,18 +3171,24 @@ export function drawDynamicShipDetails(
     const isReactorCrisis = view.sabotage?.kind === 'reactor';
     const pulse = 0.65 + 0.35 * Math.sin(t * (isReactorCrisis ? 12 : 4.2));
     ctx.save();
-    const glow = ctx.createRadialGradient(156, 765, 10, 156, 765, 88);
-    glow.addColorStop(
-      0,
-      isReactorCrisis
-        ? `rgba(244, 63, 94, ${(0.62 * pulse).toFixed(2)})`
-        : `rgba(56, 189, 248, ${(0.46 * pulse).toFixed(2)})`,
-    );
-    glow.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = glow;
-    ctx.beginPath();
-    ctx.arc(156, 765, 88, 0, Math.PI * 2);
-    ctx.fill();
+    const glowSprite = !canDrawImage
+      ? null
+      : isReactorCrisis
+        ? getRadialGlowSprite('reactor_crisis_red', [
+            [0, 'rgba(244, 63, 94, 1)'],
+            [0.15, 'rgba(244, 63, 94, 0.9)'],
+            [1, 'rgba(244, 63, 94, 0)'],
+          ])
+        : getRadialGlowSprite('reactor_cyan', [
+            [0, 'rgba(56, 189, 248, 1)'],
+            [0.15, 'rgba(56, 189, 248, 0.9)'],
+            [1, 'rgba(56, 189, 248, 0)'],
+          ]);
+    if (glowSprite) {
+      ctx.globalAlpha = (isReactorCrisis ? 0.62 : 0.46) * pulse;
+      ctx.drawImage(glowSprite, 156 - 88, 765 - 88, 176, 176);
+      ctx.globalAlpha = 1;
+    }
 
     ctx.fillStyle = isReactorCrisis ? '#FB7185' : '#38BDF8';
     ctx.beginPath();
@@ -3048,34 +3212,18 @@ export function drawDynamicShipDetails(
   }
 
   // 3. Upper & Lower Engine Plasma Exhaust Flames!
+  const outerFlameSprite = canDrawImage ? getEngineFlameSprite('outer') : null;
+  const innerFlameSprite = canDrawImage ? getEngineFlameSprite('inner') : null;
   for (const ey of [218, 1332]) {
     if (!inBounds(bounds, 420, ey, 140)) continue;
     const flick = 34 + Math.sin(t * 28 + ey) * 9;
-    ctx.save();
-    const outer = ctx.createLinearGradient(422, ey, 422 - flick, ey);
-    outer.addColorStop(0, 'rgba(251, 146, 60, 0.95)');
-    outer.addColorStop(0.55, 'rgba(245, 158, 11, 0.65)');
-    outer.addColorStop(1, 'rgba(245, 158, 11, 0)');
-    ctx.fillStyle = outer;
-    ctx.beginPath();
-    ctx.moveTo(422, ey - 17);
-    ctx.lineTo(422 - flick, ey);
-    ctx.lineTo(422, ey + 17);
-    ctx.closePath();
-    ctx.fill();
-
-    const inner = ctx.createLinearGradient(422, ey, 422 - flick * 0.62, ey);
-    inner.addColorStop(0, 'rgba(255, 255, 255, 0.95)');
-    inner.addColorStop(0.5, 'rgba(56, 189, 248, 0.85)');
-    inner.addColorStop(1, 'rgba(56, 189, 248, 0)');
-    ctx.fillStyle = inner;
-    ctx.beginPath();
-    ctx.moveTo(422, ey - 9);
-    ctx.lineTo(422 - flick * 0.62, ey);
-    ctx.lineTo(422, ey + 9);
-    ctx.closePath();
-    ctx.fill();
-    ctx.restore();
+    if (outerFlameSprite) {
+      ctx.drawImage(outerFlameSprite, 422 - flick, ey - 17, flick, 34);
+    }
+    if (innerFlameSprite) {
+      const innerLen = flick * 0.62;
+      ctx.drawImage(innerFlameSprite, 422 - innerLen, ey - 9, innerLen, 18);
+    }
   }
 
   // 4. MedBay Animated Live Green EKG Wave & Emerald Scanner Pulse
@@ -3226,13 +3374,18 @@ export function drawDynamicShipDetails(
   if (inBounds(bounds, 2225, 1295, 150)) {
     const pulse = 0.55 + 0.45 * Math.sin(t * 3.4);
     ctx.save();
-    const glow = ctx.createRadialGradient(2185, 1340, 6, 2185, 1340, 48);
-    glow.addColorStop(0, `rgba(253, 224, 71, ${(0.28 * pulse).toFixed(2)})`);
-    glow.addColorStop(1, 'rgba(253, 224, 71, 0)');
-    ctx.fillStyle = glow;
-    ctx.beginPath();
-    ctx.arc(2185, 1340, 48, 0, Math.PI * 2);
-    ctx.fill();
+    const glowSprite = canDrawImage
+      ? getRadialGlowSprite('shields_gold', [
+          [0, 'rgba(253, 224, 71, 1)'],
+          [0.2, 'rgba(253, 224, 71, 0.88)'],
+          [1, 'rgba(253, 224, 71, 0)'],
+        ])
+      : null;
+    if (glowSprite) {
+      ctx.globalAlpha = 0.28 * pulse;
+      ctx.drawImage(glowSprite, 2185 - 48, 1340 - 48, 96, 96);
+      ctx.globalAlpha = 1;
+    }
 
     for (const ly of [1195, 1245, 1295]) {
       ctx.fillStyle = `rgba(254, 240, 138, ${(0.28 * pulse).toFixed(2)})`;
@@ -3485,49 +3638,85 @@ export function drawDynamicShipDetails(
 }
 
 /**
- * Soft per-room ceiling light pools (clean & bright in normal play, red emergency wave in crisis!)
+ * Soft per-room ceiling light pools (pre-baked radial glow sprites, zero per-frame createRadialGradient!)
  */
 export function drawRoomCeilingLights(
   ctx: CanvasRenderingContext2D,
   view: PublicAmongView,
   bounds: ViewportBounds,
 ): void {
+  if (typeof ctx.drawImage !== 'function') return;
   const lightsOut = view.sabotage?.kind === 'lights';
   const isCritical = Boolean(view.sabotage && view.sabotage.deadlineAt !== null);
+  const alarmAlpha = isCritical
+    ? 0.08 + (0.5 + 0.5 * Math.sin((view.simTime * Math.PI * 2) / 1.1)) * 0.14
+    : 0;
 
-  for (const r of ROOMS) {
+  for (let i = 0; i < ROOMS.length; i++) {
+    const r = ROOMS[i];
     const cx = r.rect.x + r.rect.w / 2;
     const cy = r.rect.y + r.rect.h / 2;
     const rad = Math.max(r.rect.w, r.rect.h) * 0.56;
     if (!inBounds(bounds, cx, cy, rad)) continue;
 
+    let sprite: HTMLCanvasElement | null = null;
+    let alpha = 0.08;
+    if (isCritical) {
+      sprite = getRadialGlowSprite('room_crisis', [
+        [0, 'rgba(239, 68, 68, 1)'],
+        [0.12, 'rgba(239, 68, 68, 0.92)'],
+        [1, 'rgba(239, 68, 68, 0)'],
+      ]);
+      alpha = alarmAlpha;
+    } else if (lightsOut) {
+      sprite = getRadialGlowSprite('room_lights_out', [
+        [0, 'rgba(56, 189, 248, 1)'],
+        [1, 'rgba(56, 189, 248, 0)'],
+      ]);
+      alpha = 0.05;
+    } else if (r.id === 'cafeteria') {
+      sprite = getRadialGlowSprite('room_cafeteria', [
+        [0, 'rgba(255, 250, 224, 1)'],
+        [1, 'rgba(255, 250, 224, 0)'],
+      ]);
+      alpha = 0.08;
+    } else if (r.id === 'medbay') {
+      sprite = getRadialGlowSprite('room_medbay', [
+        [0, 'rgba(236, 253, 245, 1)'],
+        [1, 'rgba(236, 253, 245, 0)'],
+      ]);
+      alpha = 0.09;
+    } else if (r.id === 'reactor' || r.id === 'navigation' || r.id === 'communications') {
+      sprite = getRadialGlowSprite('room_tech', [
+        [0, 'rgba(186, 230, 253, 1)'],
+        [1, 'rgba(186, 230, 253, 0)'],
+      ]);
+      alpha = 0.08;
+    } else if (
+      r.id === 'shields' ||
+      r.id === 'storage' ||
+      r.id === 'upper_engine' ||
+      r.id === 'lower_engine'
+    ) {
+      sprite = getRadialGlowSprite('room_warm', [
+        [0, 'rgba(254, 243, 199, 1)'],
+        [1, 'rgba(254, 243, 199, 0)'],
+      ]);
+      alpha = 0.08;
+    } else {
+      sprite = getRadialGlowSprite('room_neutral', [
+        [0, 'rgba(241, 245, 249, 1)'],
+        [1, 'rgba(241, 245, 249, 0)'],
+      ]);
+      alpha = 0.06;
+    }
+
+    if (!sprite) continue;
     ctx.save();
     tracePolygon(ctx, r.polygon);
     ctx.clip();
-    const grad = ctx.createRadialGradient(cx, cy, 16, cx, cy, rad);
-    if (isCritical) {
-      const alarm = 0.5 + 0.5 * Math.sin((view.simTime * Math.PI * 2) / 1.1);
-      grad.addColorStop(0, `rgba(239, 68, 68, ${(0.08 + alarm * 0.14).toFixed(3)})`);
-      grad.addColorStop(1, 'rgba(239, 68, 68, 0)');
-    } else if (lightsOut) {
-      grad.addColorStop(0, 'rgba(56, 189, 248, 0.05)');
-      grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    } else {
-      const tint =
-        r.id === 'cafeteria'
-          ? 'rgba(255, 250, 224, 0.08)'
-          : r.id === 'medbay'
-            ? 'rgba(236, 253, 245, 0.09)'
-            : r.id === 'reactor' || r.id === 'navigation' || r.id === 'communications'
-              ? 'rgba(186, 230, 253, 0.08)'
-              : r.id === 'shields' || r.id === 'storage' || r.id === 'upper_engine' || r.id === 'lower_engine'
-                ? 'rgba(254, 243, 199, 0.08)'
-                : 'rgba(241, 245, 249, 0.06)';
-      grad.addColorStop(0, tint);
-      grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    }
-    ctx.fillStyle = grad;
-    ctx.fillRect(r.rect.x, r.rect.y, r.rect.w, r.rect.h);
+    ctx.globalAlpha = alpha;
+    ctx.drawImage(sprite, cx - rad, cy - rad, rad * 2, rad * 2);
     ctx.restore();
   }
 }
